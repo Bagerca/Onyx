@@ -22,9 +22,7 @@ const copies = [
 ['node_modules/@capacitor/share/dist/esm', 'js/vendor/capacitor/share'],
 ['node_modules/@capawesome/capacitor-file-picker/dist/esm', 'js/vendor/capacitor/file-picker'],
 ['node_modules/@capgo/native-audio/dist/esm', 'js/vendor/capacitor/native-audio'],
-['node_modules/@capgo/capacitor-media-session/dist/esm', 'js/vendor/capacitor/media-session'],
-['node_modules/@capacitor/local-notifications/dist/esm', 'js/vendor/capacitor/local-notifications'],
-['node_modules/capacitor-scoped-storage/dist/esm', 'js/vendor/capacitor/scoped-storage']
+['node_modules/@capgo/capacitor-media-session/dist/esm', 'js/vendor/capacitor/media-session']
 ];
 let ok = 0, miss = 0;
 for (const [from, to] of copies) {

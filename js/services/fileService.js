@@ -1,8 +1,10 @@
 /* ============================================================
 ONYX · Файловый сервис.
 Web: File System Access API (readwrite, персист) + webkitdirectory.
-Native: SAF-дерево (ScopedStorage) для рекурсивного скана и
-перезаписи; fallback FilePicker (множественный выбор) для плеера.
+Native: FilePicker (множественный выбор) → content:// URI.
+Чтение байтов на native: SAF (если появится) → content-прокси
+Capacitor через fetch → Filesystem. Перезапись без SAF недоступна,
+редактор в этом случае сохраняет копию через Share.
 Демо-источник удалён.
 ============================================================ */
 import db from '../utils/db.js';
@@ -54,7 +56,7 @@ else if (isAudio(entry.name)) { try { out.push({ path, file: await entry.getFile
 await walk(handle, '');
 return out;
 }
-/* --- SAF нормализация ответов плагина --- */
+/* --- SAF нормализация ответов плагина (если он появится) --- */
 function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
 function isDir(f) { return f.type === 'directory' || f.isDirectory === true || f.mime === 'vnd.android.document/directory'; }
 async function walkSaf(treeUri) {
@@ -94,7 +96,11 @@ async function nativePickFiles() {
 const FilePicker = capPlugin('FilePicker');
 if (!FilePicker) { const e = new Error('nativeMissing'); e.code = 'nativeMissing'; throw e; }
 const res = await FilePicker.pickFiles({ types: ['audio/*'], multiple: true, readData: false });
-const entries = (res.files || []).filter(f => isAudio(f.name)).map(f => ({ path: f.path || f.name, name: f.name, size: f.size || 0, mtime: f.mtime || 0, uri: f.path, native: true }));
+const entries = (res.files || []).filter(f => isAudio(f.name)).map(f => ({
+path: f.path || f.uri || f.name, name: f.name, size: f.size || 0, mtime: f.mtime || 0,
+uri: f.path || f.uri, native: true
+}));
+console.log(`[FS] FilePicker: выбрано ${entries.length}`);
 return { entries, name: 'Выбранные файлы', kind: 'native' };
 }
 async function nativePickFolder() {
@@ -107,7 +113,7 @@ try { await db.kv.set('safTree', uri); } catch (e) { console.warn('[FS] safTree 
 const entries = await walkSaf(uri);
 return { entries, name: decodeURIComponent(String(uri).split('/').pop() || 'Music'), kind: 'native' };
 }
-console.warn('[FS] ScopedStorage недоступен, fallback FilePicker');
+console.log('[FS] SAF недоступен — системный выбор файлов');
 return nativePickFiles();
 }
 export async function pickFolder() {
@@ -187,9 +193,15 @@ export async function readBytes(track) {
 if (track.source === 'native') {
 const SS = capPlugin('ScopedStorage');
 if (SS && track.uri && typeof SS.readFile === 'function') {
-const res = await SS.readFile({ uri: track.uri });
-return b64ToBytes(res.data);
+try { const res = await SS.readFile({ uri: track.uri }); return b64ToBytes(res.data); }
+catch (e) { console.warn('[FS] SAF readFile', e && e.message); }
 }
+// content:// читается через WebView-прокси Capacitor — без плагинов
+try {
+const res = await fetch(nativeUrl(track));
+if (res.ok) return new Uint8Array(await res.arrayBuffer());
+console.warn('[FS] fetch bytes HTTP', res.status);
+} catch (e) { console.warn('[FS] fetch bytes', e && e.message); }
 const FS = capPlugin('Filesystem'); if (!FS) throw new Error('Filesystem plugin missing');
 const res = await FS.readFile({ path: track.uri || track.path });
 return b64ToBytes(res.data);

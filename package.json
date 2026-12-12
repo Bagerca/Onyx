@@ -9,9 +9,7 @@
 "dev": "node dev-server.mjs",
 "vendor": "node scripts/vendor.mjs",
 "build:web": "node scripts/build-web.mjs",
-"native": "node scripts/native-assets.mjs",
-"icon": "node scripts/make-icon.mjs",
-"sync": "npm run vendor && npm run build:web && npm run native && npx cap sync android",
+"sync": "npm run vendor && npm run build:web && npx cap sync android",
 "android": "npm run sync && npx cap open android",
 "apk": "npm run sync && cd android && gradlew assembleDebug"
 },
@@ -19,7 +17,6 @@
 "@capacitor/android": "^7.0.0",
 "@capacitor/core": "^7.0.0",
 "@capacitor/filesystem": "^7.0.0",
-"@capacitor/local-notifications": "^7.0.0",
 "@capacitor/share": "^7.0.0",
 "@capawesome/capacitor-file-picker": "^7.0.0",
 "@capgo/capacitor-media-session": "^7.0.0",
@@ -28,7 +25,6 @@
 "@ffmpeg/ffmpeg": "^0.12.15",
 "@ffmpeg/util": "^0.12.2",
 "browser-id3-writer": "^4.4.0",
-"capacitor-scoped-storage": "^1.0.0",
 "jsmediatags": "^3.9.7",
 "tslib": "^2.6.0",
 "wavesurfer.js": "^7.8.0"

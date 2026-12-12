@@ -2,8 +2,8 @@
 ONYX · Нативный мост. Гарантирует наличие JS-обёрток плагинов
 в window.Capacitor.Plugins без бандлера (через import map).
 В браузере no-op. Каждый плагин опционален — ядро не ломается.
-LocalNotifications нужен только для запроса POST_NOTIFICATIONS
-(Android 13+), сами уведомления рисует foreground service.
+ScopedStorage убран: пакета нет в npm. Выбор файлов — FilePicker,
+чтение байтов — через content-прокси Capacitor (см. fileService).
 ============================================================ */
 import { isNative } from '../utils/helpers.js';
 const SPECS = [
@@ -11,9 +11,7 @@ const SPECS = [
 ['Share', '@capacitor/share', 'Share'],
 ['FilePicker', '@capawesome/capacitor-file-picker', 'FilePicker'],
 ['NativeAudio', '@capgo/native-audio', 'NativeAudio'],
-['MediaSession', '@capgo/capacitor-media-session', 'MediaSession'],
-['LocalNotifications', '@capacitor/local-notifications', 'LocalNotifications'],
-['ScopedStorage', 'capacitor-scoped-storage', 'ScopedStorage']
+['MediaSession', '@capgo/capacitor-media-session', 'MediaSession']
 ];
 export async function initNativeBridge() {
 if (!isNative()) { console.log('[NativeBridge] web-режим, пропуск'); return; }
