@@ -1,0 +1,45 @@
+/* ONYX · настройка треков */
+.health-scroll { display: flex; flex-direction: column; }
+.health-dash { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: center; }
+.health-ring { --pct: 0; width: clamp(64px, 20vw, 84px); height: clamp(64px, 20vw, 84px); border-radius: var(--radius-l); flex: none; position: relative;
+  background: conic-gradient(var(--accent) calc(var(--pct) * 1%), var(--surface-3) 0);
+  display: flex; align-items: center; justify-content: center; box-shadow: var(--glow-accent); }
+.health-ring::after { content: ''; position: absolute; inset: 7px; border-radius: var(--radius-m); background: var(--surface-1); }
+.health-ring span { position: relative; z-index: 1; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); }
+.health-stats { display: flex; gap: var(--space-4); flex-wrap: wrap; min-width: 0; }
+.health-stat { display: flex; flex-direction: column; }
+.health-stat b { font-family: var(--font-display); font-size: var(--fs-xl); }
+.health-stat span { font-size: var(--fs-xs); color: var(--text-2); }
+.health-stat.ok b { color: var(--success); }
+.health-stat.warn b { color: var(--warning); }
+.health-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.health-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--success)); box-shadow: 0 0 10px var(--accent-glow); transition: width var(--motion-med) var(--ease); }
+.health-actions { grid-column: 1 / -1; display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.health-actions .btn { flex: 1 1 auto; }
+.health-filters { padding-top: var(--space-3); }
+.chip-n { font-size: var(--fs-xs); background: var(--surface-3); border-radius: 4px; padding: 1px 5px; color: var(--text-2); flex: none; }
+.chip.is-active .chip-n { background: var(--accent); color: var(--on-accent); }
+.health-list { height: min(52dvh, 560px); flex: none; }
+.health-row { height: var(--health-row-h); align-items: flex-start; padding-top: var(--space-2); padding-bottom: var(--space-2); cursor: pointer; overflow: hidden; }
+.health-row .track-cover { width: var(--cover-s); height: var(--cover-s); }
+.health-row .track-cover.is-missing { color: var(--warning); border-color: var(--warning); background: var(--warning-soft); }
+.health-row .track-title.is-missing { color: var(--warning); }
+.hbadges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; max-height: 40px; overflow: hidden; }
+.hbadge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; border-radius: 5px; padding: 2px 5px;
+  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); max-width: 100%; }
+.hbadge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbadge svg { width: 10px; height: 10px; flex: none; }
+.hbadge.title { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.hbadge.artist, .hbadge.album { color: var(--warning); border-color: var(--warning); background: var(--warning-soft); }
+.hbadge.cover { color: var(--info); border-color: var(--info); background: var(--info-soft); }
+.hbadge.ok { color: var(--success); border-color: var(--success); background: var(--success-soft); }
+.hbadge.more { color: var(--text-1); border-color: var(--border-strong); }
+.health-fix { flex: none; align-self: center; }
+.health-pill { color: var(--warning); }
+.health-pill.is-ok { color: var(--success); }
+@media (max-width: 560px) {
+  .health-dash { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+  .health-stats { justify-content: center; }
+  .health-fix span { display: none; }
+  .health-fix { padding: 0 var(--space-2); }
+}

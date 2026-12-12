@@ -1,0 +1,34 @@
+/* ============================================================
+   ONYX · Слой 2 — СКИН «Onyx Green». Только присвоения токенам.
+   Dark: неон #39FF14 на черном (контраст 14.6:1, AAA).
+   Light: акцент ремапится на #2E7D00 (5.19:1 на белом, AA),
+   брендовый неон сохраняется в --accent-neon.
+   ============================================================ */
+[data-theme="onyx-green"][data-mode="dark"] {
+  --bg: #0A0A0B; --surface-1: #131316; --surface-2: #1A1A1F; --surface-3: #232329;
+  --border: rgba(255,255,255,0.08); --border-strong: rgba(255,255,255,0.16);
+  --text-1: #F4F4F5; --text-2: #9B9BA3; --text-3: #63636B;
+  --accent: #39FF14; --accent-neon: #39FF14; --on-accent: #0A0A0B;
+  --accent-soft: rgba(57,255,20,0.12); --accent-glow: rgba(57,255,20,0.35);
+  --danger: #FF4D5E; --danger-soft: rgba(255,77,94,0.14);
+  --warning: #FFB020; --warning-soft: rgba(255,176,32,0.14);
+  --info: #4DA3FF; --info-soft: rgba(77,163,255,0.14);
+  --success: #2EE59D; --success-soft: rgba(46,229,157,0.14);
+  --scrim: rgba(5,5,6,0.72); --shadow-1: 0 4px 16px rgba(0,0,0,0.4);
+  --shadow-2: 0 12px 40px rgba(0,0,0,0.55); --glow-accent: 0 0 24px var(--accent-glow);
+  --track-fill: var(--surface-3); color-scheme: dark;
+}
+[data-theme="onyx-green"][data-mode="light"] {
+  --bg: #F2F2EF; --surface-1: #FAFAF8; --surface-2: #FFFFFF; --surface-3: #E7E7E2;
+  --border: rgba(16,16,18,0.10); --border-strong: rgba(16,16,18,0.20);
+  --text-1: #101012; --text-2: #55555E; --text-3: #8A8A93;
+  --accent: #2E7D00; --accent-neon: #39FF14; --on-accent: #FFFFFF;
+  --accent-soft: rgba(46,125,0,0.10); --accent-glow: rgba(46,125,0,0.22);
+  --danger: #D62839; --danger-soft: rgba(214,40,57,0.10);
+  --warning: #B26A00; --warning-soft: rgba(178,106,0,0.12);
+  --info: #1D6FD1; --info-soft: rgba(29,111,209,0.10);
+  --success: #178A5B; --success-soft: rgba(23,138,91,0.12);
+  --scrim: rgba(20,20,22,0.45); --shadow-1: 0 4px 16px rgba(20,20,22,0.10);
+  --shadow-2: 0 12px 40px rgba(20,20,22,0.18); --glow-accent: 0 0 20px var(--accent-glow);
+  --track-fill: var(--surface-3); color-scheme: light;
+}

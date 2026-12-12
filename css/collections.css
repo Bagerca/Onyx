@@ -1,0 +1,87 @@
+/* ============================================================
+ONYX · Коллекции v2 — альбомный вид.
+Типы коллекций убраны: коллекция = альбом. Детальная страница
+получила живой фон из обложки, крупный герой, нумерованный
+треклист с эквалайзером у играющей строки.
+============================================================ */
+.col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
+.col-card { position: relative; display: flex; gap: var(--space-3); align-items: center; background: var(--surface-1);
+border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-3); cursor: pointer; min-width: 0;
+transition: transform var(--motion-fast) var(--ease), border-color var(--motion-fast), background var(--motion-fast); }
+.col-card:hover { border-color: var(--accent); background: var(--surface-2); transform: translateY(-2px); }
+.col-card-cover { width: var(--cover-l); height: var(--cover-l); border-radius: var(--radius-m); background: var(--surface-3); flex: none;
+overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--accent); }
+.col-card-cover img { width: 100%; height: 100%; object-fit: cover; }
+.col-card-cover svg { width: 42%; height: 42%; }
+.col-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-right: var(--tap-s); }
+.col-card-name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-m); }
+.col-card-artist { font-size: var(--fs-s); color: var(--text-2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.col-card-meta { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-card-more { position: absolute; top: 4px; right: 4px; width: var(--tap-s); height: var(--tap-s); }
+.col-card-more svg { width: var(--icon-s); height: var(--icon-s); }
+/* --- Детальная страница: живой фон + альбомный герой --- */
+.col-detail { position: relative; overflow: hidden; }
+.col-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.col-backdrop img { position: absolute; inset: -16%; width: 132%; height: 132%; object-fit: cover;
+filter: blur(clamp(26px, 8vw, 44px)) saturate(1.25); transform: scale(1.08) translateZ(0);
+opacity: 0; transition: opacity var(--motion-slow) var(--ease); }
+.col-backdrop img.is-visible { opacity: 0.5; }
+.col-backdrop-dim { position: absolute; inset: 0; background: var(--bg); opacity: 0.55; }
+.col-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 8%, var(--bg) 62%); }
+.col-head { position: relative; z-index: 1; }
+.col-head-label { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); text-align: center;
+overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-hero { position: relative; z-index: 1; display: flex; gap: var(--space-4); align-items: flex-end; padding: var(--space-2) 0 var(--space-3); flex: none; min-width: 0; }
+.col-hero-cover { width: clamp(104px, 30vw, 168px); height: clamp(104px, 30vw, 168px); border-radius: var(--radius-l); background: var(--surface-2);
+border: 1px solid var(--border-strong); overflow: hidden; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent);
+box-shadow: var(--shadow-2), var(--glow-accent); }
+.col-hero-cover img { width: 100%; height: 100%; object-fit: cover; }
+.col-hero-cover svg { width: 40%; height: 40%; }
+.col-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.col-hero-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-xl); line-height: 1.25;
+display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 2px 18px var(--scrim); }
+.col-hero-artist { color: var(--accent); font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+text-shadow: 0 0 12px var(--accent-glow); }
+.col-meta-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.col-meta-chip { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border);
+border-radius: var(--radius-s); padding: 3px 8px; font-variant-numeric: tabular-nums; }
+.col-hero-actions { position: relative; z-index: 1; display: flex; gap: var(--space-2); flex-wrap: wrap; padding-bottom: var(--space-3); flex: none; }
+.col-hero-actions .btn { flex: 1 1 auto; }
+.col-hero-actions .col-play { flex: 2 1 140px; }
+.col-hero-actions .btn.is-playing { box-shadow: 0 0 34px var(--accent-glow); }
+.col-list { position: relative; z-index: 1; }
+.col-detail .empty { position: relative; z-index: 1; }
+.col-row { border-bottom: 1px solid var(--border); border-radius: 0; }
+.col-row .col-handle { color: var(--text-3); display: flex; align-items: center; flex: none; cursor: grab; }
+.col-row .col-handle svg { width: var(--icon-s); height: var(--icon-s); }
+.col-num { width: 22px; flex: none; display: flex; align-items: center; justify-content: center; text-align: center;
+font-size: var(--fs-s); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.col-row.is-current .col-num { color: var(--accent); }
+.col-num .eq { height: 14px; width: 16px; }
+.col-row.is-dragging { opacity: 0.4; }
+.col-row.is-dragover { background: var(--accent-soft); box-shadow: inset 0 2px 0 var(--accent); }
+/* --- Форма и пикер --- */
+.col-cover-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.col-cover-preview { width: var(--cover-l); height: var(--cover-l); border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border);
+overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
+.col-cover-preview img { width: 100%; height: 100%; object-fit: cover; }
+.col-cover-preview svg { width: 40%; height: 40%; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-3); }
+.form-grid .form-full { grid-column: 1 / -1; }
+.picker { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.picker-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.picker-list { height: min(46dvh, 420px); flex: none; }
+.picker-row { height: 64px; }
+.picker-row .picker-check { width: 24px; height: 24px; border-radius: var(--radius-s); border: 1px solid var(--border-strong);
+background: var(--surface-2); display: flex; align-items: center; justify-content: center; color: var(--on-accent); flex: none; }
+.picker-row .picker-check svg { width: 14px; height: 14px; }
+.picker-row.is-selected { background: var(--accent-soft); }
+.picker-row.is-selected .picker-check { background: var(--accent); border-color: var(--accent); }
+.picker-row .track-cover { width: var(--cover-s); height: var(--cover-s); }
+@media (max-width: 560px) {
+.col-hero { align-items: center; gap: var(--space-3); }
+.col-hero-cover { width: clamp(88px, 26vw, 120px); height: clamp(88px, 26vw, 120px); }
+}
+@media (max-width: 400px) {
+.col-row .col-handle { display: none; }
+}

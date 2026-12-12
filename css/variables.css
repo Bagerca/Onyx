@@ -1,0 +1,107 @@
+/* ============================================================
+ONYX · Слой 1 — КОНТРАКТ ТОКЕНОВ.
+Размеры текучие (clamp) + три ступени плотности:
+auto (адаптив по вьюпорту), comfortable, compact.
+Новое: токены плеера v2 (--player-*).
+============================================================ */
+:root {
+/* Типографика — текучая */
+--fs-xs: clamp(10px, 2.6vw, 11px);
+--fs-s: clamp(11.5px, 3vw, 13px);
+--fs-m: clamp(13px, 3.5vw, 15px);
+--fs-l: clamp(15px, 4.2vw, 18px);
+--fs-xl: clamp(17px, 5.2vw, 24px);
+--fs-2xl: clamp(23px, 7.4vw, 32px);
+--font-body: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+--font-display: 'Unbounded', 'Manrope', system-ui, sans-serif;
+/* Отступы */
+--space-1: clamp(3px, 0.9vw, 4px);
+--space-2: clamp(6px, 1.7vw, 8px);
+--space-3: clamp(9px, 2.6vw, 12px);
+--space-4: clamp(12px, 3.4vw, 16px);
+--space-5: clamp(15px, 4.3vw, 20px);
+--space-6: clamp(18px, 5.2vw, 24px);
+--space-8: clamp(22px, 7vw, 32px);
+--space-10: clamp(28px, 9vw, 40px);
+/* Формы */
+--radius-s: clamp(6px, 1.8vw, 8px);
+--radius-m: clamp(9px, 2.6vw, 12px);
+--radius-l: clamp(12px, 3.4vw, 16px);
+--radius-xl: clamp(15px, 5vw, 24px);
+/* Контролы и метрики */
+--tap: clamp(38px, 10.5vw, 44px);
+--tap-s: clamp(31px, 8.6vw, 36px);
+--field-h: clamp(40px, 11.5vw, 46px);
+--cover: clamp(42px, 12vw, 52px);
+--cover-s: clamp(34px, 10vw, 44px);
+--cover-l: clamp(52px, 15vw, 64px);
+--row-h: clamp(60px, 17vw, 76px);
+--health-row-h: clamp(88px, 25vw, 108px);
+--nav-h: clamp(52px, 15vw, 64px);
+--mini-h: clamp(54px, 16vw, 64px);
+--play-btn: clamp(54px, 17vw, 76px);
+--ctrl-btn: clamp(40px, 12vw, 52px);
+--wave-h: clamp(104px, 30vw, 150px);
+--icon: clamp(18px, 5vw, 22px);
+--icon-s: clamp(14px, 4vw, 16px);
+/* Плеер v2: обложка-герой и живой фон */
+--player-cover: min(clamp(240px, 78vw, 360px), 42dvh);
+--player-blur: clamp(26px, 8vw, 40px);
+--player-backdrop-opacity: 0.6;
+--player-dim: 0.45;
+/* Движение */
+--motion-fast: 140ms; --motion-med: 240ms; --motion-slow: 420ms;
+--ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+--safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+/* Семантические цвета — дефолт, скин переопределяет */
+--bg: #0A0A0B; --surface-1: #131316; --surface-2: #1A1A1F; --surface-3: #232329;
+--border: rgba(255,255,255,0.08); --border-strong: rgba(255,255,255,0.16);
+--text-1: #F4F4F5; --text-2: #9B9BA3; --text-3: #63636B;
+--accent: #39FF14; --accent-neon: #39FF14; --on-accent: #0A0A0B;
+--accent-soft: rgba(57,255,20,0.12); --accent-glow: rgba(57,255,20,0.35);
+--danger: #FF4D5E; --danger-soft: rgba(255,77,94,0.14);
+--warning: #FFB020; --warning-soft: rgba(255,176,32,0.14);
+--info: #4DA3FF; --info-soft: rgba(77,163,255,0.14);
+--success: #2EE59D; --success-soft: rgba(46,229,157,0.14);
+--scrim: rgba(5,5,6,0.72); --shadow-1: 0 4px 16px rgba(0,0,0,0.4);
+--shadow-2: 0 12px 40px rgba(0,0,0,0.55); --glow-accent: 0 0 24px var(--accent-glow);
+--track-fill: var(--surface-3); color-scheme: dark;
+}
+/* --- Плотность: компактная --- */
+[data-density="compact"] {
+--fs-xs: 10px; --fs-s: 11px; --fs-m: 12.5px; --fs-l: 14px; --fs-xl: 16px; --fs-2xl: 21px;
+--space-1: 3px; --space-2: 5px; --space-3: 8px; --space-4: 10px; --space-5: 13px; --space-6: 16px; --space-8: 20px; --space-10: 26px;
+--radius-s: 6px; --radius-m: 8px; --radius-l: 11px; --radius-xl: 14px;
+--tap: 36px; --tap-s: 30px; --field-h: 38px;
+--cover: 40px; --cover-s: 34px; --cover-l: 50px;
+--row-h: 56px; --health-row-h: 86px; --nav-h: 50px; --mini-h: 52px;
+--play-btn: 54px; --ctrl-btn: 38px; --wave-h: 104px;
+--icon: 18px; --icon-s: 14px;
+--player-cover: min(300px, 36dvh); --player-blur: 26px;
+}
+/* --- Плотность: просторная --- */
+[data-density="comfortable"] {
+--fs-xs: 11px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: 24px; --fs-2xl: 32px;
+--space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+--radius-s: 8px; --radius-m: 12px; --radius-l: 16px; --radius-xl: 24px;
+--tap: 44px; --tap-s: 36px; --field-h: 46px;
+--cover: 52px; --cover-s: 44px; --cover-l: 64px;
+--row-h: 76px; --health-row-h: 108px; --nav-h: 64px; --mini-h: 64px;
+--play-btn: 76px; --ctrl-btn: 52px; --wave-h: 150px;
+--icon: 22px; --icon-s: 16px;
+--player-cover: min(360px, 44dvh); --player-blur: 40px;
+}
+/* --- Авто: узкие/низкие экраны получают компактную ступень --- */
+@media (max-width: 380px), (max-height: 680px) {
+[data-density="auto"] {
+--fs-xs: 10px; --fs-s: 11px; --fs-m: 12.5px; --fs-l: 14px; --fs-xl: 16px; --fs-2xl: 21px;
+--space-1: 3px; --space-2: 5px; --space-3: 8px; --space-4: 10px; --space-5: 13px; --space-6: 16px; --space-8: 20px; --space-10: 26px;
+--radius-s: 6px; --radius-m: 8px; --radius-l: 11px; --radius-xl: 14px;
+--tap: 36px; --tap-s: 30px; --field-h: 38px;
+--cover: 40px; --cover-s: 34px; --cover-l: 50px;
+--row-h: 56px; --health-row-h: 86px; --nav-h: 50px; --mini-h: 52px;
+--play-btn: 54px; --ctrl-btn: 38px; --wave-h: 104px;
+--icon: 18px; --icon-s: 14px;
+--player-cover: min(300px, 36dvh); --player-blur: 26px;
+}
+}

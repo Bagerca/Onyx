@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ONYX · силуэт для статус-бара и медиа-уведомления.
+     Только белый + прозрачность: система сама тонирует иконку.
+     Источник правды — этот файл; в android/ копируется через npm run native. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M8,3 H16 A5,5 0 0 1 21,8 V16 A5,5 0 0 1 16,21 H8 A5,5 0 0 1 3,16 V8 A5,5 0 0 1 8,3 Z M11,9 H13 A2,2 0 0 1 15,11 V13 A2,2 0 0 1 13,15 H11 A2,2 0 0 1 9,13 V11 A2,2 0 0 1 11,9 Z" />
+</vector>
