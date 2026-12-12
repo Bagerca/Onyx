@@ -31,4 +31,4 @@ xml = xml.replace('<application', block + '\n    <application');
 fs.writeFileSync(MANIFEST, xml);
 missing.forEach(([name]) => console.log('[ci-android] + ' + name));
 }
-console.log('[ci-android] манифест готов'); 
+console.log('[ci-android] манифест готов');
