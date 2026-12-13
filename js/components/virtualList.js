@@ -1,9 +1,15 @@
 /* ============================================================
 ONYX · Виртуальный список с ПЕРЕИСПОЛЬЗОВАНИЕМ DOM.
-Раньше каждый кадр скролла пересобирал ~20 строк через innerHTML
-(≈300 узлов создавалось и уничтожалось). Теперь строки keyed по id:
-при сдвиге на одну строку создаётся один узел и удаляется один,
-остальные живут и просто меняют transform.
+Строки keyed по id: при сдвиге окна создаётся один узел и
+удаляется один, остальные живут и меняют только transform.
+
+ФИКС: узел создаётся с index = -1, иначе первое позиционирование
+не срабатывало (index === i, force === false при скролле) и все
+новые строки оставались в top:0 — стопка в начале списка.
+
+Содержимое строки пересобирается только когда изменилась ссылка
+на объект данных (Store меняет её точечно) — без полного
+перерендера окна на каждый батч сканирования.
 Высота строки измеряется probe-элементом (clamp-токены, плотность).
 overscan берётся из тира устройства.
 ============================================================ */
@@ -36,8 +42,10 @@ export class VirtualList {
     this.overscan = overscan != null ? overscan : perf.caps().overscan;
     this.raf = 0;
     this.rowH = this.readRowH();
-    this.nodes = new Map();       // key → { el, index, html }
+    this.nodes = new Map();       // key → { el, index, html, item }
+    this._start = -1; this._end = -1;
     this.onPaint = null;
+
     this.onPerf = () => {
       this.overscan = overscan != null ? overscan : perf.caps().overscan;
       this.render(true);
@@ -75,7 +83,8 @@ export class VirtualList {
     this.render(true);
   }
 
-  /* Данные изменились (теги/текущий трек) — пересобрать содержимое видимых. */
+  /* Принудительная пересборка содержимого видимых строк
+     (смена выделения, режима строки и т.п.). */
   update() {
     this.nodes.forEach(n => { n.html = null; });
     this.render(true);
@@ -100,33 +109,36 @@ export class VirtualList {
       if (!wanted.has(key)) { node.el.remove(); this.nodes.delete(key); }
     }
 
-    const fresh = [];
+    const painted = [];
     for (const [key, { it, i }] of wanted) {
       let node = this.nodes.get(key);
-      const y = i * this.rowH;
       if (!node) {
         const el = document.createElement('div');
         el.style.cssText = 'position:absolute;left:0;right:0;top:0;will-change:transform;';
         el.style.height = this.rowH + 'px';
-        node = { el, index: i, html: null };
+        // index = -1 → первое позиционирование применится обязательно
+        node = { el, index: -1, html: null, item: null };
         this.nodes.set(key, node);
         this.win.appendChild(el);
-        fresh.push(it);
       }
-      if (node.html === null) {
+
+      if (node.html === null || node.item !== it) {
         let html = '';
         try { html = this.renderRow(it, i); } catch (e) { console.error('[VList] renderRow', e); }
         node.el.innerHTML = html;
         node.html = html;
+        node.item = it;
+        painted.push(it);
       }
+
       if (node.index !== i || force) {
         node.index = i;
-        node.el.style.transform = `translate3d(0,${y}px,0)`;
+        node.el.style.transform = `translate3d(0,${i * this.rowH}px,0)`;
       }
     }
 
-    if (this.onPaint && fresh.length) {
-      try { this.onPaint(fresh); } catch (e) { console.warn('[VList] onPaint', e); }
+    if (this.onPaint && painted.length) {
+      try { this.onPaint(painted); } catch (e) { console.warn('[VList] onPaint', e); }
     }
   }
 

@@ -1,8 +1,10 @@
 /* ============================================================
-ONYX · Редактор тегов — студийный пульт.
-ОПТИМИЗАЦИЯ: липкая панель больше не использует backdrop-filter
-(непрерывный ре-blur области под ней при скролле). Вместо него —
-плотный полупрозрачный слой поверх токена --bg.
+ONYX · Редактор тегов — студийный пульт без дублей.
+Обложка: одна зона-кнопка, подпись действия видна всегда,
+крестик удаления — в углу. Имя файла живёт только в поле сохранения.
+Панель «В файл будет записано» показывает строки TPE1/TALB
+с зелёными запятыми и «Ft.» — как в библиотеке.
+Липкая панель без backdrop-filter (не блюрит область под собой).
 ============================================================ */
 .editor-view { gap: 0; }
 .editor-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 0; flex: none; min-width: 0; }
@@ -24,38 +26,47 @@ border: 1px solid var(--border); border-radius: var(--radius-s); padding: 2px 7p
 .lg-main { background: var(--accent); box-shadow: 0 0 6px var(--accent-glow); }
 .lg-feat { background: var(--info); }
 .lg-album { background: var(--warning); }
-/* --- Hero: обложка слева, живой предпросмотр справа --- */
+
+/* --- Hero: обложка-кнопка слева, живой предпросмотр справа --- */
 .editor-hero { display: grid; grid-template-columns: clamp(116px, 30vw, 200px) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .editor-cover-zone { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--radius-l); overflow: hidden; cursor: pointer;
 background: var(--surface-2); border: 1px dashed var(--border-strong); display: flex; align-items: center; justify-content: center;
 color: var(--text-3); transition: border-color var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast) var(--ease); }
 .editor-cover-zone:hover { border-color: var(--accent); box-shadow: var(--glow-accent); }
 .editor-cover-zone:active { transform: scale(0.98); }
+.editor-cover-zone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.editor-cover-zone.has-image { border-style: solid; border-color: var(--border); }
 .editor-cover-zone.is-dragover { border-color: var(--accent); border-style: solid; box-shadow: 0 0 0 3px var(--accent-soft), var(--glow-accent); }
 .editor-cover-zone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .editor-cover-ph { width: 36%; height: 36%; display: flex; align-items: center; justify-content: center; }
 .editor-cover-ph svg { width: 100%; height: 100%; }
+/* Подпись действия видна ВСЕГДА — на тач-экранах hover не работает */
 .editor-cover-hint { position: absolute; inset: auto 0 0 0; display: flex; align-items: center; justify-content: center; gap: 6px;
-padding: var(--space-1); font-size: var(--fs-xs); font-weight: 700; color: var(--text-1);
-background: linear-gradient(180deg, transparent, var(--scrim)); opacity: 0; transition: opacity var(--motion-fast); }
+padding: var(--space-2) var(--space-1); font-size: var(--fs-xs); font-weight: 800; color: var(--text-1);
+background: linear-gradient(180deg, transparent, var(--scrim)); pointer-events: none; }
 .editor-cover-hint svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
 .editor-cover-hint span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.editor-cover-zone:hover .editor-cover-hint, .editor-cover-zone.is-dragover .editor-cover-hint { opacity: 1; }
+.editor-cover-clear { position: absolute; top: 6px; right: 6px; width: var(--tap-s); height: var(--tap-s); flex: none;
+display: flex; align-items: center; justify-content: center; border-radius: var(--radius-s);
+background: var(--scrim); color: var(--text-1); border: 1px solid var(--border-strong);
+transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast); }
+.editor-cover-clear:hover { background: var(--danger); color: var(--bg); border-color: var(--danger); }
+.editor-cover-clear svg { width: var(--icon-s); height: var(--icon-s); }
 .editor-hero-side { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .editor-live-label { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
-.editor-preview-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1);
+.editor-preview-row { display: flex; align-items: center; gap: var(--space-2);
 background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-2); min-width: 0; }
 .editor-preview-cover { width: var(--cover-s); height: var(--cover-s); border-radius: var(--radius-s); overflow: hidden; flex: none;
 background: var(--surface-3); display: flex; align-items: center; justify-content: center; color: var(--text-3); }
 .editor-preview-cover img { width: 100%; height: 100%; object-fit: cover; }
 .editor-preview-cover svg { width: var(--icon-s); height: var(--icon-s); }
-.editor-cover-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.editor-cover-actions .btn { flex: 1 1 auto; }
-.editor-filechip { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2);
-background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-s); padding: 6px 9px;
-overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-cover-note { font-size: var(--fs-xs); color: var(--text-3); font-weight: 600; }
+.editor-cover-note.is-ok { color: var(--accent); }
+.editor-cover-note.is-warn { color: var(--warning); }
+
 .editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--space-3); }
 .editor-fields .field:first-child { grid-column: 1 / -1; }
+
 /* --- Авторство: чип-инпуты --- */
 .editor-credits { display: flex; flex-direction: column; gap: var(--space-4); }
 .taginput { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
@@ -100,11 +111,20 @@ font-size: var(--fs-s); font-weight: 700; transition: all var(--motion-fast) var
 .collab-add:active { transform: scale(0.95); }
 .collab-add svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
 .collab-add span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- «В файл будет записано»: кадры TPE1/TALB, зелёные разделители --- */
 .editor-preview { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3);
 background: var(--surface-2); border: 1px dashed var(--border-strong); border-radius: var(--radius-m); font-size: var(--fs-s); }
 .editor-preview > svg { width: var(--icon); height: var(--icon); flex: none; color: var(--accent); margin-top: 2px; }
-.editor-preview b { color: var(--text-1); word-break: break-word; }
-.editor-preview .muted { word-break: break-word; }
+.editor-preview-title { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+color: var(--text-3); margin-bottom: var(--space-2); }
+.tagline { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.tagline + .tagline { margin-top: var(--space-2); }
+.tagframe { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs); font-weight: 700;
+color: var(--text-3); background: var(--surface-3); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; }
+.tagval { flex: 1; min-width: 0; color: var(--text-1); font-weight: 600; word-break: break-word; line-height: 1.5; }
+.tagval .credit-album { color: var(--text-2); }
+
 /* --- Сохранение --- */
 .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .mode-card { display: flex; align-items: flex-start; gap: var(--space-2); text-align: left; padding: var(--space-3);
@@ -123,25 +143,29 @@ transition: border-color var(--motion-fast), background var(--motion-fast), box-
 .editor-progress { margin-top: var(--space-3); }
 .editor-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
 .editor-actions .btn { flex: 1 1 auto; }
-/* --- Липкая панель: плотный слой вместо backdrop-filter --- */
+
+/* --- Липкая панель: плотный слой, без backdrop-filter --- */
 .editor-bar { flex: none; display: flex; align-items: center; gap: var(--space-2);
 padding: var(--space-3) 0 calc(var(--safe-b) + var(--space-3)); border-top: 1px solid var(--border);
 background: color-mix(in srgb, var(--bg) 94%, transparent);
 box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.22); }
-[data-perf="low"] .editor-bar { background: var(--bg); box-shadow: none; }
-.editor-bar .grow { display: none; }
 .editor-bar [data-cancel] { flex: 0 0 auto; }
 .editor-bar [data-save] { flex: 1 1 auto; min-width: 0; }
 .dirty-chip { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--fs-xs); font-weight: 700; color: var(--warning);
 background: var(--warning-soft); border: 1px solid var(--warning); border-radius: var(--radius-s); padding: 5px 9px; max-width: 40%; }
 .dirty-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirty-chip svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
+
+[data-perf="low"] .editor-bar { background: var(--bg); box-shadow: none; }
+[data-perf="low"] .mode-card.is-active { box-shadow: none; }
+[data-perf="low"] .editor-cover-zone:hover { box-shadow: none; }
+
 @media (max-width: 480px) {
 .mode-cards { grid-template-columns: 1fr; }
-.editor-cover-hint span { display: none; }
 }
 @media (max-width: 400px) {
 .dirty-chip span { display: none; }
+.editor-cover-hint span { font-size: 10px; }
 }
 @media (max-width: 340px) {
 .editor-hero { grid-template-columns: minmax(0, 1fr); }

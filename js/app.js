@@ -1,11 +1,10 @@
 /* ============================================================
 ONYX · Точка входа.
-ОПТИМИЗАЦИЯ: мини-плеер больше не перепарсивает SVG каждые 500 мс
-(иконки меняются только при реальном переключении состояния),
-прогресс идёт через transform: scaleX (композитинг, не layout),
-подписки — с селекторами, позиция — отдельным каналом.
-perf.init() задаёт тир устройства; отладочный оверлей доступен
-через window.__ONYX__.perf.toggleOverlay().
+Нижняя навигация: только иконки, без подсветки при удержании.
+Мини-плеер скрывается на задачах-экранах (плеер, редактор, триммер):
+иначе он перекрывает липкую панель действий и кнопку «Сохранить».
+Мини-плеер: иконки не перепарсиваются на тик позиции, прогресс —
+transform: scaleX, подписки с селекторами.
 ============================================================ */
 import store from './store.js';
 import router from './router.js';
@@ -35,6 +34,12 @@ import * as trimmerView from './views/trimmerView.js';
 import * as healthView from './views/healthView.js';
 import * as equalizerView from './views/equalizerView.js';
 
+const NAV = [
+  ['library', '/library', 'music'],
+  ['collections', '/collections', 'grid'],
+  ['settings', '/settings', 'settings']
+];
+
 function buildShell() {
   const app = $('#app');
   const shell = document.createElement('div');
@@ -50,9 +55,11 @@ function buildShell() {
 <button class="icon-btn" data-mini-play aria-label="play/pause">${icon('play')}</button>
 <button class="icon-btn" data-mini-next aria-label="next">${icon('next')}</button>
 </div>
-<nav class="bottom-nav" aria-label="main">
-${[['library', '/library', 'music'], ['collections', '/collections', 'grid'], ['settings', '/settings', 'settings']].map(([k, path, ic]) =>
-    `<button class="nav-item" data-nav="${path}">${icon(ic)}<span>${esc(t('nav.' + k))}</span></button>`).join('')}
+<nav class="bottom-nav" aria-label="${esc(t('app.name'))}">
+${NAV.map(([k, path, ic]) => {
+    const label = esc(t('nav.' + k));
+    return `<button type="button" class="nav-item" data-nav="${path}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
+  }).join('')}
 </nav>`;
   app.appendChild(shell);
   return shell;
@@ -63,7 +70,27 @@ function syncNav(path) {
   if (path === '/player' || path === '/equalizer' || path.startsWith('/track') || path.startsWith('/editor') || path.startsWith('/trim')) base = null;
   else if (path.startsWith('/collections')) base = '/collections';
   else if (path.startsWith('/health')) base = '/settings';
-  $$('.nav-item').forEach(b => b.classList.toggle('is-active', base !== null && b.dataset.nav === base));
+  $$('.nav-item').forEach(b => {
+    const on = base !== null && b.dataset.nav === base;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+
+function wireNav(shell) {
+  const nav = $('.bottom-nav', shell);
+  if (!nav) return;
+  const swallow = e => { e.preventDefault(); };
+  nav.addEventListener('contextmenu', swallow);
+  nav.addEventListener('selectstart', swallow);
+  nav.addEventListener('dragstart', swallow);
+  $$('.nav-item', nav).forEach(b => {
+    b.addEventListener('contextmenu', swallow);
+    b.addEventListener('click', () => {
+      const path = b.dataset.nav;
+      if (path) router.navigate(path);
+    });
+  });
 }
 
 function wireScanline(shell) {
@@ -91,11 +118,17 @@ function wireMini(shell) {
   let drag = null, suppressClick = false, dismissing = false, lastArmed = false;
   let lastPlaying = null, lastPct = -1;
   const DRAG_START_PX = 10;
-  const onPlayerScreen = () => currentPath === '/player' || currentPath.startsWith('/track');
+
+  /* Экраны-задачи: своя нижняя панель, мини-плеер не должен её перекрывать */
+  const isTaskScreen = () =>
+    currentPath === '/player' ||
+    currentPath.startsWith('/track') ||
+    currentPath.startsWith('/editor') ||
+    currentPath.startsWith('/trim');
 
   function applyVisibility() {
     const tr = store.get().player.currentId && store.findTrack(store.get().player.currentId);
-    const show = !!tr && !onPlayerScreen();
+    const show = !!tr && !isTaskScreen();
     mini.classList.toggle('hidden', !show);
     document.documentElement.style.setProperty('--mini-inset', show ? 'calc(var(--mini-h) + var(--space-3))' : '0px');
   }
@@ -127,7 +160,7 @@ function wireMini(shell) {
       refs.artist.innerHTML = creditsHtml(tr);
       refs.artist.title = creditsText(tr);
       refs.cover.innerHTML = icon('music');
-      tagService.coverUrl(tr).then(url => { if (url && shownId === tr.id) refs.cover.innerHTML = `<img src="${url}" alt="">`; });
+      tagService.ensureCover(tr).then(url => { if (url && shownId === tr.id) refs.cover.innerHTML = `<img src="${url}" alt="">`; });
     }
     if (p.playing !== lastPlaying) {
       lastPlaying = p.playing;
@@ -251,7 +284,11 @@ async function boot() {
       }
     } catch (e) { console.warn('[Onyx] demo cleanup', e); }
 
-    await initNativeBridge();
+    const nativeDiag = await initNativeBridge();
+    if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
+      console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
+      toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
+    }
     if (isNative()) {
       mediaSession.ensurePermission()
         .then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы'))
@@ -264,8 +301,7 @@ async function boot() {
     await collectionService.init();
 
     const shell = buildShell();
-    wireScanline(shell); wireMini(shell);
-    $$('.nav-item', shell).forEach(b => b.addEventListener('click', () => router.navigate(b.dataset.nav)));
+    wireScanline(shell); wireMini(shell); wireNav(shell);
     window.addEventListener('onyx:route', e => syncNav(e.detail.path));
 
     await fileService.init();
@@ -289,6 +325,7 @@ async function boot() {
     router.setNotFound(notFoundView);
     if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/library');
     router.start($('#outlet', shell));
+    syncNav(router.current());
 
     let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
     store.subscribe(['settings'], () => {
