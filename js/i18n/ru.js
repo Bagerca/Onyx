@@ -1,3 +1,4 @@
+// js/i18n/ru.js
 /* ONYX · Словарь RU. */
 export default {
 'app.name': 'Onyx',
@@ -105,7 +106,7 @@ export default {
 'settings.keepQueue': 'Сохранять очередь', 'settings.keepQueueDesc': 'Очередь переживёт перезапуск приложения',
 'settings.storage': 'Хранилище', 'settings.tracks': 'Треков в индексе', 'settings.covers': 'Обложек в кэше', 'settings.collections': 'Коллекций',
 'settings.clearCovers': 'Очистить кэш обложек', 'settings.resetLibrary': 'Сбросить библиотеку',
-'settings.resetConfirm': 'Удалить индекс библиотеки и кэш? Аудиофайлы на диске не затрагиваются.',
+'settings.resetConfirm': 'Удалить индекс библиотеки, коллекции и кэш? Аудиофайлы на диске не затрагиваются.',
 'settings.coversCleared': 'Кэш обложек очищен', 'settings.libraryReset': 'Библиотека сброшена',
 'settings.about': 'О приложении', 'settings.aboutText': 'Локальный плеер, редактор тегов и обрезка аудио. HTML5 + Capacitor.',
 'settings.version': 'Версия',
@@ -117,6 +118,7 @@ export default {
 'editor.overwrite': 'Перезаписать оригинал', 'editor.overwriteDesc': 'Заменить исходный файл без перекодирования',
 'editor.copy': 'Сохранить как новый', 'editor.copyDesc': 'Создать новый файл, оригинал не тронут',
 'editor.fileName': 'Имя файла', 'editor.processing': 'Запись тегов…',
+'editor.stage.read': 'Чтение файла…', 'editor.stage.save': 'Сохранение на диск…',
 'editor.nameAuto': 'Имя собирается из названия автоматически',
 'editor.nameManual': 'Имя задано вручную',
 'editor.nameSync': 'Собрать из названия',
