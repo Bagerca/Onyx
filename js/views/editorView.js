@@ -6,15 +6,16 @@ ONYX · Редактор тегов — «студийный пульт», бе�
 · «Как в библиотеке» — живой WYSIWYG строки списка.
 · «В файл будет записано» — реальные строки TPE1/TALB.
 · FFmpeg грузится только при сохранении, не при открытии экрана.
-ФИКС СОХРАНЕНИЯ:
-· если обложку не трогали — в запись передаётся существующая
-обложка из кэша (иначе ffmpeg -map 0:a молча вырезает её);
-· пошаговые логи и метки этапов (чтение → запись → диск),
-чтобы любая ошибка была видна в консоли с указанием этапа.
+НОВОЕ: в режиме «Перезаписать оригинал» имя применяется к САМОМУ
+файлу (SAF renameDocument / web copy+delete). Подсказка под полем
+имени живая: показывает будущее переименование. После переименования
+id трека переносится в индексе/коллекциях/очереди, редактор продолжает
+работать с новым треком, играющий плеер пересинхронизируется.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
 import db from '../utils/db.js';
+import player from '../components/player.js';
 import fileService from '../services/fileService.js';
 import tagService from '../services/tagService.js';
 import audioService from '../services/audioService.js';
@@ -45,7 +46,7 @@ return list.map(n => `<span class="credit-name">${esc(n)}</span>`)
 }
 
 export function mount(outlet, ctx) {
-const track = resolveTrack(ctx);
+let track = resolveTrack(ctx);
 const view = document.createElement('section');
 view.className = 'view editor-view';
 
@@ -191,8 +192,19 @@ function autoName() {
 const base = slugifyName(titleInput.value.trim() || track.title || baseName(track.name));
 return sanitizeFileName(base + '.' + track.ext);
 }
+function refreshNameHint() {
+const desired = sanitizeFileName(nameInput.value || autoName());
+if (mode === 'overwrite') {
+nameHint.textContent = desired !== track.name
+? t('editor.nameWillRename', { from: track.name, to: desired })
+: t('editor.nameSame');
+} else {
+nameHint.textContent = nameDirty ? t('editor.nameManual') : t('editor.nameAuto');
+}
+}
 function syncName(force = false) {
-if (!nameDirty || force) { nameInput.value = autoName(); nameHint.textContent = t('editor.nameAuto'); }
+if (!nameDirty || force) { nameInput.value = autoName(); }
+refreshNameHint();
 }
 
 /* --- Обложка: одна зона, одно действие --- */
@@ -312,14 +324,13 @@ if (b) { featuredInput.add(b.dataset.collab); refreshCollabs(); }
 });
 titleInput.addEventListener('input', () => { syncName(); refreshLive(); markDirty(); });
 yearInput.addEventListener('input', markDirty);
-nameInput.addEventListener('input', () => {
-nameDirty = true; nameHint.textContent = t('editor.nameManual'); markDirty();
-});
+nameInput.addEventListener('input', () => { nameDirty = true; refreshNameHint(); markDirty(); });
 $('[data-name-sync]', view).addEventListener('click', () => { nameDirty = false; syncName(true); markDirty(); });
 $('[data-mode]', view).addEventListener('click', e => {
 const b = e.target.closest('[data-mode-v]'); if (!b) return;
 mode = b.dataset.modeV;
 view.querySelectorAll('[data-mode-v]').forEach(x => x.classList.toggle('is-active', x === b));
+refreshNameHint();
 });
 
 syncName(true);
@@ -361,10 +372,10 @@ artist: composeArtist(artists, featured),
 album: composeAlbums(albums),
 genre: track.genre || ''
 };
-console.log('[Editor] save: старт', { id: track.id, ext: track.ext, mode });
+console.log('[Editor] save: старт', { id: track.id, ext: track.ext, mode, name: track.name });
 console.log('[Editor] save credits', tags);
 
-// Обложка: новая / удалить / сохранить существующую.
+// Обложка: новая / удалить / сохранить существующую (иначе -map 0:a вырежет её).
 let cover = removeCover ? null : coverBlob;
 if (!cover && !removeCover) {
 try {
@@ -401,34 +412,67 @@ setProgress(p);
 });
 console.log('[Editor] теги записаны, выход ' + result.bytes.byteLength + ' Б');
 const blob = audioService.blobFrom(result.bytes, track.ext);
-const newName = sanitizeFileName(nameInput.value || autoName());
+const desiredName = sanitizeFileName(nameInput.value || autoName());
 
 stage = 'save';
 progressLabel.textContent = t('editor.stage.save');
+
 if (mode === 'overwrite') {
+let overwritten = false;
 try {
 await fileService.overwrite(track, result.bytes);
+overwritten = true;
 console.log('[Editor] оригинал перезаписан:', track.name);
 toast(t('toast.savedOverwrite'), 'success');
 } catch (e) {
 if (e && e.code === 'overwriteUnsupported') {
 console.warn('[Editor] перезапись недоступна → экспорт копией');
-await fileService.exportBlob(newName, blob);
+await fileService.exportBlob(desiredName, blob);
 toast(t('toast.savedCopyFallback'), 'info');
 } else throw e;
+}
+
+// Переименование САМОГО файла, если имя отличается.
+if (overwritten && desiredName !== track.name) {
+stage = 'rename';
+try {
+const p = store.get().player;
+const wasCurrent = p.currentId === track.id;
+const wasPlaying = p.playing;
+const pos = p.position || 0;
+const oldId = track.id;
+const next = await fileService.rename(track, desiredName, result.bytes);
+track = next;
+history.replaceState(null, '', '#/editor/' + next.id);
+nameHint.textContent = t('editor.nameApplied', { name: next.name });
+toast(t('editor.renameDone', { name: next.name }), 'success');
+console.log('[Editor] переименование выполнено:', oldId, '→', next.id);
+if (wasCurrent) {
+try { await player.playTrack(next.id, { autoplay: wasPlaying, position: pos }); }
+catch (e) { console.warn('[Editor] resync плеера после переименования', e && e.message); }
+}
+} catch (e) {
+if (e && e.code === 'renameUnsupported') {
+console.warn('[Editor] переименование недоступно для источника');
+toast(t('toast.renameUnsupported'), 'warning');
+} else {
+console.error('[Editor] rename', e);
+toast(t('toast.renameFail'), 'warning');
+}
+}
 }
 } else {
 let local = false;
 if (track.source === 'native') {
 try {
-await fileService.saveToFolder(newName, blob);
+await fileService.saveToFolder(desiredName, blob);
 local = true;
-console.log('[Editor] сохранено в папку:', newName);
+console.log('[Editor] сохранено в папку:', desiredName);
 } catch (e) { console.warn('[Editor] saveToFolder → Share fallback', e && e.message); }
 }
 if (!local) {
-await fileService.exportBlob(newName, blob);
-console.log('[Editor] экспорт через Share/скачивание:', newName);
+await fileService.exportBlob(desiredName, blob);
+console.log('[Editor] экспорт через Share/скачивание:', desiredName);
 }
 toast(t('toast.savedCopy'), 'success');
 if (local) fileService.rescan().catch(e => console.warn('[Editor] rescan после сохранения', e));

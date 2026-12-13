@@ -1,3 +1,4 @@
+// plugins/onyx-saf/android/src/main/java/com/onyx/saf/ScopedStoragePlugin.kt
 package com.onyx.saf
 
 import android.app.Activity
@@ -25,15 +26,17 @@ import java.io.InputStream
  *
  * ОПТИМИЗАЦИЯ:
  * · listFiles — ОДИН курсор на каталог с проекцией всех колонок.
- *   DocumentFile.listFiles() делал отдельный ContentResolver-query
- *   на каждый getName()/length()/lastModified()/getType() — это
- *   ~7500 IPC-запросов на 1500 файлов. Теперь ~1 запрос на каталог.
  * · readFile(offset,length) — частичное чтение головы под теги.
  * · getMetadataBatch — один вызов моста на батч, один retriever.
  * · persistPermissions — персистентные права на одиночные URI.
+ *
+ * НОВОЕ: renameFile — настоящее переименование документа через
+ * DocumentsContract.renameDocument. Дерево, выбранное пользователем,
+ * даёт write-доступ, поэтому переименование работает без доп. разрешений.
  */
 @CapacitorPlugin(name = "ScopedStorage")
 class ScopedStoragePlugin : Plugin() {
+
     companion object {
         private const val TAG = "OnyxSaf"
         private val CHILD_PROJECTION = arrayOf(
@@ -60,7 +63,7 @@ class ScopedStoragePlugin : Plugin() {
                 val granted = (result.data?.flags ?: 0) and
                     (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 val take = if (granted != 0) granted
-                else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    else Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 try {
                     context.contentResolver.takePersistableUriPermission(uri, take)
                     Log.i(TAG, "Персистентный доступ сохранён: $uri")
@@ -89,9 +92,9 @@ class ScopedStoragePlugin : Plugin() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
             )
         }
         try { launcher.launch(intent) } catch (e: Exception) {
@@ -151,13 +154,11 @@ class ScopedStoragePlugin : Plugin() {
         return out
     }
 
-    /* ФИКС: if-выражение обёрнуто в скобки — иначе `?: throw` привязывался
-       только к ветке else, и doc оставался nullable (fromTreeUri → DocumentFile?). */
     private fun listViaDocumentFile(uri: Uri): JSONArray {
         val doc = (
             if (DocumentsContract.isTreeUri(uri)) DocumentFile.fromTreeUri(context, uri)
             else DocumentFile.fromSingleUri(context, uri)
-            ) ?: throw IOException("not_found")
+        ) ?: throw IOException("not_found")
         if (!doc.exists()) throw IOException("not_found")
         val out = JSONArray()
         for (f in doc.listFiles()) {
@@ -330,6 +331,31 @@ class ScopedStoragePlugin : Plugin() {
             } catch (e: Exception) {
                 Log.e(TAG, "createFile", e)
                 call.reject(e.message ?: "create_failed")
+            }
+        }.start()
+    }
+
+    /**
+     * Настоящее переименование файла на диске.
+     * renameDocument меняет DISPLAY_NAME документа; провайдер может
+     * вернуть новый Uri (docId зависит от имени) — он возвращается в JS,
+     * чтобы индекс и очередь плеера ссылались на актуальный документ.
+     */
+    @PluginMethod
+    fun renameFile(call: PluginCall) {
+        val uriStr = call.getString("uri")
+        val name = call.getString("name")
+        if (uriStr.isNullOrEmpty() || name.isNullOrEmpty()) { call.reject("uri_and_name_required"); return }
+        Thread {
+            try {
+                val uri = Uri.parse(uriStr)
+                val newUri = DocumentsContract.renameDocument(context.contentResolver, uri, name)
+                    ?: throw IOException("rename_returned_null")
+                Log.i(TAG, "renameFile: $name → $newUri")
+                call.resolve(JSObject().put("uri", newUri.toString()).put("name", name))
+            } catch (e: Exception) {
+                Log.e(TAG, "renameFile", e)
+                call.reject(e.message ?: "rename_failed")
             }
         }.start()
     }
