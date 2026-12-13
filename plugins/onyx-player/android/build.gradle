@@ -3,6 +3,8 @@ ONYX · Локальный Capacitor-плагин: нативный аудио-�
 Media3 запинен на 1.5.1: в 1.10.x регрессия Equalizer
 (androidx/media#3241). Kotlin/AGP объявлены здесь локально —
 плагин самодостаточен и переживает регенерацию android/ в CI.
+namespace ОТЛИЧАЕТСЯ от appId приложения (com.onyx.player),
+иначе manifest merger ругается на дублирующийся namespace.
 ============================================================ */
 ext {
     media3Version = project.hasProperty('media3Version') ? rootProject.ext.media3Version : '1.5.1'
@@ -24,7 +26,7 @@ apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
 android {
-    namespace 'com.onyx.player'
+    namespace 'com.onyx.player.plugin'
     compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 35
 
     defaultConfig {

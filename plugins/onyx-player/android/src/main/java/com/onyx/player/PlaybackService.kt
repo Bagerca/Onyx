@@ -13,7 +13,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.io.File
@@ -24,6 +23,11 @@ import java.io.File
  * отдаёт Media3. Очередь, shuffle, repeat живут здесь; JS получает
  * события и рисует UI. Плагин общается с сервисом напрямую (один
  * процесс), все обращения к плееру — строго на main looper.
+ *
+ * Иконка уведомления: DefaultMediaNotificationProvider берёт
+ * R.drawable.media3_notification_small_icon; одноимённый ресурс
+ * приложения (native-res/drawable/) перекрывает библиотечный при
+ * слиянии ресурсов — код для иконки не нужен и не зависит от версии Media3.
  */
 class PlaybackService : MediaSessionService() {
 
@@ -137,17 +141,6 @@ class PlaybackService : MediaSessionService() {
         p.addListener(listener)
         player = p
         effects.onFft = { bands -> emit("fft", mapOf("bands" to bands.toList())) }
-        try {
-            // Иконка из native-res/ (копируется npm run native). 0 = ресурса нет → дефолт Media3.
-            val iconId = resources.getIdentifier("ic_stat_onyx", "drawable", packageName)
-            if (iconId != 0) {
-                setMediaNotificationProvider(
-                    DefaultMediaNotificationProvider.Builder(this).setSmallIcon(iconId).build()
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "notification icon", e)
-        }
         session = MediaSession.Builder(this, p).setId("onyx").build().also { addSession(it) }
         Log.i(TAG, "PlaybackService создан (Media3)")
     }

@@ -1,9 +1,16 @@
 /* ============================================================
 ONYX · SAF-плагин. Самодостаточен: Kotlin/AGP объявлены локально,
-переживает регенерацию android/ в CI. Зависимостей минимум:
-documentfile + capacitor-android. Разрешения не нужны — доступ
-даёт сам пользователь через ACTION_OPEN_DOCUMENT_TREE.
+переживает регенерацию android/ в CI.
+ВАЖНО: capacitor-android подключает appcompat/activity как
+implementation — транзитивно они НЕ видны. Объявляем явно,
+иначе registerForActivityResult / AppCompatActivity не резолвятся.
+Разрешения не нужны — доступ даёт системный пикер дерева.
 ============================================================ */
+ext {
+    androidxAppCompatVersion = project.hasProperty('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.0'
+    androidxActivityVersion = project.hasProperty('androidxActivityVersion') ? rootProject.ext.androidxActivityVersion : '1.9.2'
+}
+
 buildscript {
     repositories {
         google()
@@ -55,6 +62,8 @@ repositories {
 
 dependencies {
     implementation project(':capacitor-android')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.activity:activity:$androidxActivityVersion"
     implementation 'androidx.documentfile:documentfile:1.0.1'
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
 }
