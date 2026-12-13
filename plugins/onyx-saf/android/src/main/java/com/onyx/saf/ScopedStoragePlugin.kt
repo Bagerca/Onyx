@@ -151,10 +151,13 @@ class ScopedStoragePlugin : Plugin() {
         return out
     }
 
+    /* ФИКС: if-выражение обёрнуто в скобки — иначе `?: throw` привязывался
+       только к ветке else, и doc оставался nullable (fromTreeUri → DocumentFile?). */
     private fun listViaDocumentFile(uri: Uri): JSONArray {
-        val doc = if (DocumentsContract.isTreeUri(uri)) DocumentFile.fromTreeUri(context, uri)
-        else DocumentFile.fromSingleUri(context, uri)
-            ?: throw IOException("not_found")
+        val doc = (
+            if (DocumentsContract.isTreeUri(uri)) DocumentFile.fromTreeUri(context, uri)
+            else DocumentFile.fromSingleUri(context, uri)
+            ) ?: throw IOException("not_found")
         if (!doc.exists()) throw IOException("not_found")
         val out = JSONArray()
         for (f in doc.listFiles()) {
