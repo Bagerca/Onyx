@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ONYX · SAF не требует runtime-разрешений: доступ к дереву
+     выдаёт пользователь системным пикером, права персистентны. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

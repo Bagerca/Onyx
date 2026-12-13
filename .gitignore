@@ -1,8 +1,13 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+# Платформа генерируется cap add — игнорируем ТОЛЬКО корневые папки.
+# Без ведущего слэша паттерн "android/" глушил и plugins/*/android/ —
+# именно из-за этого CI не нашёл Kotlin-исходники плагинов.
+/android/
+/ios/
 node_modules/
-www/
-android/
-ios/
-js/vendor/
-assets/ffmpeg/
+/www/
+/js/vendor/
+/assets/ffmpeg/
 *.log
 .DS_Store
