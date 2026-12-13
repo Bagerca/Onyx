@@ -1,0 +1,11 @@
+{
+  "name": "onyx-saf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Onyx · Storage Access Framework: выбор папки, персистентные URI, чтение/запись/создание файлов",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}

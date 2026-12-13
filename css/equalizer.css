@@ -1,0 +1,14 @@
+/* ============================================================
+ONYX · Эквалайзер. Полосы — строки set-row с частотой-лейблом,
+пресеты — чипы. Всё на существующих токенах, тач-цели ≥ --tap-s.
+============================================================ */
+.eq-presets { margin-bottom: var(--space-3); }
+.eq-bands { display: flex; flex-direction: column; }
+.eq-bands .set-row { gap: var(--space-3); }
+.eq-bands .set-row-name { font-variant-numeric: tabular-nums; min-width: 64px; }
+.eq-bands .mono { min-width: 58px; text-align: right; font-size: var(--fs-s); }
+.eq-bands .range { flex: 1 1 120px; }
+@media (max-width: 360px) {
+.eq-bands .set-row-name { min-width: 48px; }
+.eq-bands .mono { min-width: 48px; }
+}

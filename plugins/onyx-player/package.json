@@ -1,0 +1,11 @@
+{
+  "name": "onyx-player",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Onyx · нативный аудио-движок: Media3/ExoPlayer, MediaSessionService, Equalizer, BassBoost, Visualizer",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}
