@@ -1,13 +1,8 @@
 /* ============================================================
-ONYX · Источник данных для спектра. Четыре режима:
-1) NATIVE — реальный FFT из Kotlin-Visualizer (APK, OnyxPlayer):
-   16 лог-полос приходят событием "fft", свежесть ≤600 мс.
-2) REAL — AnalyserNode поверх HTML5 Audio (браузер): честный FFT.
-3) PROFILE — аудио-отпечаток трека (fallback без анализатора):
-   RMS-огибающая = ритм/энергия, zero-crossing rate = яркость.
-4) SIGNATURE — детерминированная сигнатура из хеша трека.
-Плюс: хуки графа для web-эквалайзера (setEqChain / context).
-Сервис не знает про UI и никогда не бросает наружу — только числа.
+ONYX · Источник данных для спектра.
+ОПТИМИЗАЦИЯ: computeProfile читает только голову файла (768 КБ)
+вместо всего файла; setTrack вызывается плеером только когда
+профиль действительно нужен (нет нативного FFT и спектр включён).
 ============================================================ */
 import db from '../utils/db.js';
 import fileService from './fileService.js';
@@ -25,15 +20,12 @@ let nativeArr = null, nativeTs = 0;
 const mem = new Map();
 const sigCache = new Map();
 
-/* ---------- 0. Нативный FFT (OnyxPlayer) ---------- */
 export function pushNativeBands(arr) {
   if (!arr || !arr.length) return;
   nativeArr = Float32Array.from(arr, v => clamp(Number(v) || 0, 0, 1));
   nativeTs = performance.now();
 }
-
 function nativeFresh() { return nativeArr && performance.now() - nativeTs < NATIVE_TTL_MS; }
-
 function resampleNative(n) {
   const L = nativeArr.length, out = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -44,14 +36,8 @@ function resampleNative(n) {
   return out;
 }
 
-/* ---------- Граф Web Audio: хуки для EQ ---------- */
 export function context() { return ctx; }
-
-export function setEqChain(input, output) {
-  eqIn = input || null; eqOut = output || null;
-  rewire();
-}
-
+export function setEqChain(input, output) { eqIn = input || null; eqOut = output || null; rewire(); }
 function rewire() {
   if (!srcNode || !ctx) return;
   try { srcNode.disconnect(); } catch {}
@@ -68,7 +54,6 @@ function rewire() {
   } catch (e) { console.warn('[Viz] rewire', e); }
 }
 
-/* ---------- 1. Реальный FFT (web-движок) ---------- */
 export async function attachAudio(el) {
   if (srcNode || attachTried || !el) return !!analyser;
   attachTried = true;
@@ -90,10 +75,9 @@ export async function attachAudio(el) {
       analyser.smoothingTimeConstant = 0.72;
       freq = new Uint8Array(analyser.frequencyBinCount);
     } catch (e) { analyser = null; freq = null; console.warn('[Viz] analyser не создан', e); }
-    rewire(); // звук гарантированно идёт дальше (через EQ-цепь, если есть)
+    rewire();
     console.log('[Viz] web-граф подключён' + (analyser ? ', реальный FFT' : ''));
     window.dispatchEvent(new CustomEvent('onyx:audiograph'));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
     return !!analyser;
   } catch (e) {
     console.warn('[Viz] attachAudio не удался', e);
@@ -101,17 +85,14 @@ export async function attachAudio(el) {
     return false;
   }
 }
-
 export function resume() { try { if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch {} }
 export function hasAnalyser() { return !!analyser; }
 
-/* ---------- 2. Отпечаток трека ---------- */
 async function computeProfile(track) {
   if (track.size && track.size > MAX_SOURCE_BYTES) { console.log('[Viz] файл крупный, профиль пропущен'); return null; }
-  const bytes = await fileService.readBytes(track);
+  const bytes = await fileService.readBytes(track, { head: SLICE_BYTES });
   if (!bytes) return null;
-  const part = bytes.subarray(0, Math.min(bytes.length, SLICE_BYTES));
-  const ab = part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength);
+  const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   const c = new AC();
@@ -137,7 +118,7 @@ async function computeProfile(track) {
   const norm = env.map(v => Math.round(clamp(v / peak, 0, 1) * 100) / 100);
   const zcr = zc / Math.max(1, data.length / 8);
   const tilt = clamp((zcr - 0.02) / 0.12, 0, 1);
-  console.log(`[Viz] профиль «${track.title}»: tilt=${tilt.toFixed(2)}, окон=${norm.length}`);
+  console.log(`[Viz] профиль «${track.title}»: tilt=${tilt.toFixed(2)}`);
   return { id: track.id, env: norm, tilt, dur: buf.duration || 0 };
 }
 
@@ -167,7 +148,6 @@ export async function setTrack(track) {
   } finally { loadingFor = null; }
 }
 
-/* ---------- 3. Сигнатура (стабильна для трека) ---------- */
 function signature(id) {
   if (sigCache.has(id)) return sigCache.get(id);
   const rng = mulberry32(parseInt(hashId(id || 'x').slice(1), 36) || 1);
@@ -182,15 +162,11 @@ function signature(id) {
   return sig;
 }
 
-/* ---------- Выдача полос ---------- */
 const EDGES = [0, 4, 10, 22, 48, 96, 128];
-
 export function bands(id, position, n = 5) {
   const out = new Array(n).fill(0.16);
   const pos = Number.isFinite(position) ? position : 0;
-  // 0) нативный FFT — приоритет в APK
   if (nativeFresh()) return resampleNative(n);
-  // 1) реальный спектр (web)
   if (analyser && freq) {
     try {
       analyser.getByteFrequencyData(freq);
@@ -207,7 +183,6 @@ export function bands(id, position, n = 5) {
       return out;
     } catch (e) { console.warn('[Viz] getByteFrequencyData', e); }
   }
-  // 2) отпечаток трека
   if (profile && profile.id === id && profile.env && profile.env.length) {
     const N = profile.env.length;
     const step = Math.max(0.05, (profile.dur || 30) / N);
@@ -223,10 +198,8 @@ export function bands(id, position, n = 5) {
     }
     return out;
   }
-  // 3) сигнатура
   return signatureBands(id, pos, n);
 }
-
 function signatureBands(id, pos, n) {
   const sig = signature(id), out = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -235,11 +208,9 @@ function signatureBands(id, pos, n) {
   }
   return out;
 }
-
 export function mode() {
   if (nativeFresh()) return 'native';
   if (analyser) return 'real';
   return profile ? 'profile' : 'signature';
 }
-
 export default { attachAudio, resume, hasAnalyser, setTrack, bands, mode, pushNativeBands, context, setEqChain };

@@ -1,29 +1,26 @@
 /* ============================================================
-ONYX · Секция «Воспроизведение»: громкость (живая двусторонняя
-синхронизация с плеером), постоянная громкость + целевой уровень,
-resume, очередь. Применение gain делает сам плеер — секция
-только пишет настройки в Store.
+ONYX · Секция «Воспроизведение» + «Производительность».
+ОПТИМИЗАЦИЯ: подписки с селекторами — секция больше не делает
+~15 DOM-записей на каждый тик позиции. Управление тиром устройства
+и отладочный оверлей (fps / long tasks / DOM / notify-в-сек).
 ============================================================ */
 import store from '../../../store.js';
 import player from '../../../components/player.js';
-import { sectionCard, rangeRow, toggleRow, segmentedRow, hintText } from '../../../components/controls.js';
+import perf from '../../../utils/perf.js';
+import { sectionCard, rangeRow, toggleRow, segmentedRow, hintText, infoRow, actionsRow } from '../../../components/controls.js';
 import { TARGET_KEYS } from '../../../services/normalizationService.js';
 import { t } from '../../../utils/strings.js';
+
+const MODE_LABEL = { auto: 'Авто', eco: 'Экономный', max: 'Максимум' };
 
 export function create() {
   const s = () => store.get().settings;
   const p = () => store.get().player;
-  const card = sectionCard(t('settings.playback'));
 
-  const volume = rangeRow({
-    name: t('settings.volume'),
-    value: p().muted ? 0 : p().volume,
-    onChange: v => player.setVolume(v)
-  });
+  const card = sectionCard(t('settings.playback'));
+  const volume = rangeRow({ name: t('settings.volume'), value: p().muted ? 0 : p().volume, onChange: v => player.setVolume(v) });
   const normalize = toggleRow({
-    name: t('settings.normalize'),
-    desc: t('settings.normalizeDesc'),
-    value: s().normalize,
+    name: t('settings.normalize'), desc: t('settings.normalizeDesc'), value: s().normalize,
     onChange: v => store.setSettings({ normalize: v })
   });
   const target = segmentedRow({
@@ -34,28 +31,63 @@ export function create() {
   });
   const hint = hintText(t('settings.normalizeHint'));
   const resume = toggleRow({
-    name: t('settings.resume'),
-    desc: t('settings.resumeDesc'),
-    value: s().resume,
+    name: t('settings.resume'), desc: t('settings.resumeDesc'), value: s().resume,
     onChange: v => store.setSettings({ resume: v })
   });
   const keepQueue = toggleRow({
-    name: t('settings.keepQueue'),
-    desc: t('settings.keepQueueDesc'),
-    value: s().keepQueue,
+    name: t('settings.keepQueue'), desc: t('settings.keepQueueDesc'), value: s().keepQueue,
     onChange: v => store.setSettings({ keepQueue: v })
   });
   card.add(volume, normalize, target, hint, resume, keepQueue);
 
+  /* --- Производительность --- */
+  const perfCard = sectionCard('Производительность');
+  const perfMode = segmentedRow({
+    name: 'Режим',
+    desc: 'Экономный отключает фоновые анимации и снижает частоту спектра',
+    options: ['auto', 'eco', 'max'].map(m => ({ value: m, label: MODE_LABEL[m] })),
+    value: perf.getMode(),
+    onChange: v => { perf.setMode(v); syncPerf(); }
+  });
+  const tierRow = infoRow({ name: 'Устройство', desc: 'Определено по ядрам, памяти и DPI', value: '…' });
+  const fpsRow = infoRow({ name: 'Кадров в секунду', desc: 'Обновляется раз в секунду', value: '…' });
+  const loadRow = infoRow({ name: 'Нагрузка', desc: 'DOM-узлы · длинные задачи · обновлений/с', value: '…' });
+  const perfActions = actionsRow([
+    { icon: 'wave', label: 'Показать счётчики', onClick: () => { const on = perf.toggleOverlay(); syncPerf(); console.log('[Perf] оверлей:', on); } }
+  ]);
+  perfCard.add(perfMode, tierRow, fpsRow, loadRow, perfActions, hintText('Если список дёргается — включите «Экономный». Счётчики показывают реальную частоту кадров на экране.'));
+
+  let lastNorm = null;
   function sync() {
     const st = s();
     normalize.set(st.normalize);
     target.set(st.normalizeTarget);
-    // Целевой уровень и подсказка видны только при включённой нормализации
-    [...target.nodes, ...hint.nodes].forEach(n => n.classList.toggle('hidden', !st.normalize));
+    if (st.normalize !== lastNorm) {
+      lastNorm = st.normalize;
+      [...target.nodes, ...hint.nodes].forEach(n => n.classList.toggle('hidden', !st.normalize));
+    }
     volume.set(p().muted ? 0 : p().volume);
   }
-  sync();
-  const un = store.subscribe(['settings', 'player'], sync);
-  return { el: card.el, destroy: un };
+  function syncPerf() {
+    perfMode.set(perf.getMode());
+    tierRow.set(`${perf.getTier()} (авто: ${perf.detectedTier()})`);
+    const st = perf.stats();
+    fpsRow.set(String(st.fps));
+    fpsRow.valueEl.classList.toggle('health-pill', st.fps > 0 && st.fps < 45);
+    loadRow.set(`${st.nodes} · ${st.longTasks} · ${st.notifyRate}`);
+  }
+
+  sync(); syncPerf();
+  const un1 = store.subscribe(['settings', 'player'], sync,
+    st => [st.settings.normalize, st.settings.normalizeTarget, st.player.volume, st.player.muted]);
+  const un2 = store.subscribe(['player'], () => volume.set(p().muted ? 0 : p().volume),
+    st => [st.player.volume, st.player.muted]);
+  const unPerf = perf.onStats(() => syncPerf());
+  const onPerfChange = () => syncPerf();
+  window.addEventListener('onyx:perf', onPerfChange);
+
+  return {
+    el: (() => { const wrap = document.createDocumentFragment(); wrap.appendChild(card.el); wrap.appendChild(perfCard.el); return wrap; })(),
+    destroy() { un1(); un2(); unPerf(); window.removeEventListener('onyx:perf', onPerfChange); }
+  };
 }

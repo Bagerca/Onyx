@@ -1,12 +1,15 @@
 /* ============================================================
-ONYX · IndexedDB v4: треки, обложки (LRU), kv, demo, коллекции,
-аудио-отпечатки (profiles) для спектра, громкость (loudness)
-для постоянной громкости. Graceful fallback в память.
-Миграции аддитивные — данные не теряются.
+ONYX · IndexedDB v4.
+ОПТИМИЗАЦИЯ: LRU-эвикция амортизирована — раньше count() + обход
+курсора выполнялись на КАЖДУЮ запись обложки (1500 count-запросов
+за скан). Теперь проверка раз в 40 записей или по явному вызову.
 ============================================================ */
 const NAME = 'onyx', VER = 4;
 let db = null;
 const mem = { tracks: new Map(), covers: new Map(), kv: new Map(), demo: new Map(), collections: new Map(), profiles: new Map(), loudness: new Map() };
+const putCounters = { covers: 0, profiles: 0, loudness: 0 };
+const EVICT_EVERY = 40;
+
 function req(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 function tx(store, mode, fn) {
   return new Promise((res, rej) => {
@@ -16,6 +19,7 @@ function tx(store, mode, fn) {
     t.onerror = () => rej(t.error);
   });
 }
+
 export async function init() {
   try {
     db = await new Promise((res, rej) => {
@@ -27,9 +31,7 @@ export async function init() {
         if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv', { keyPath: 'k' });
         if (!d.objectStoreNames.contains('demo')) d.createObjectStore('demo', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('collections')) d.createObjectStore('collections', { keyPath: 'id' });
-        // v3: отпечатки энергии трека для визуализатора
         if (!d.objectStoreNames.contains('profiles')) { const s = d.createObjectStore('profiles', { keyPath: 'id' }); s.createIndex('ts', 'ts'); }
-        // v4: средняя громкость трека для нормализации
         if (!d.objectStoreNames.contains('loudness')) { const s = d.createObjectStore('loudness', { keyPath: 'id' }); s.createIndex('ts', 'ts'); }
       };
       r.onsuccess = () => res(r.result);
@@ -38,6 +40,7 @@ export async function init() {
     console.log('[DB] IndexedDB готова (v4)');
   } catch (e) { db = null; console.warn('[DB] IndexedDB недоступна, fallback в память', e); }
 }
+
 async function getAll(store) {
   if (!db) return [...mem[store].values()];
   try { return await req(db.transaction(store).objectStore(store).getAll()); } catch (e) { console.warn('[DB] getAll', store, e); return []; }
@@ -58,13 +61,14 @@ async function del(store, key) {
 }
 async function clear(store) {
   if (!db) { mem[store].clear(); return; }
+  putCounters[store] = 0;
   try { await tx(store, 'readwrite', s => s.clear()); } catch (e) { console.warn('[DB] clear', store, e); }
 }
 async function count(store) {
   if (!db) return mem[store].size;
   try { return await req(db.transaction(store).objectStore(store).count()); } catch { return 0; }
 }
-/* LRU-эвикция по индексу ts — общий помощник для кэш-сторов */
+
 async function evictByTs(store, max) {
   if (!db) return;
   try {
@@ -79,14 +83,24 @@ async function evictByTs(store, max) {
       };
       t.oncomplete = res; t.onerror = () => rej(t.error);
     });
+    console.log(`[DB] evict ${store}: удалено ${n - max}`);
   } catch (e) { console.warn('[DB] evict', store, e); }
 }
+
+/* Амортизированная проверка: не на каждую запись. */
+function maybeEvict(store, max) {
+  putCounters[store] = (putCounters[store] || 0) + 1;
+  if (putCounters[store] < EVICT_EVERY) return;
+  putCounters[store] = 0;
+  evictByTs(store, max).catch(() => {});
+}
+
 export const tracks = { getAll: () => getAll('tracks'), putMany: i => putMany('tracks', i), clear: () => clear('tracks'), count: () => count('tracks') };
 export const covers = {
   get: key => get('covers', key),
-  put: async (key, blob) => { await put('covers', { key, blob, ts: Date.now() }); await covers.evict(400); },
+  put: async (key, blob) => { await put('covers', { key, blob, ts: Date.now() }); maybeEvict('covers', 900); },
   clear: () => clear('covers'), count: () => count('covers'),
-  evict: (max = 400) => evictByTs('covers', max)
+  evict: (max = 900) => evictByTs('covers', max)
 };
 export const kv = { get: async k => (await get('kv', k))?.v, set: (k, v) => put('kv', { k, v }) };
 export const demo = { get: id => get('demo', id), put: (id, blob) => put('demo', { id, blob }), clear: () => clear('demo') };
@@ -94,18 +108,15 @@ export const collections = {
   getAll: () => getAll('collections'), put: c => put('collections', c), putMany: c => putMany('collections', c),
   delete: id => del('collections', id), clear: () => clear('collections'), count: () => count('collections')
 };
-/* Отпечатки: { id, env:[64], tilt, dur, ts } — LRU по ts */
 export const profiles = {
   get: id => get('profiles', id),
-  put: async p => { await put('profiles', { ...p, ts: Date.now() }); await profiles.evict(600); },
+  put: async p => { await put('profiles', { ...p, ts: Date.now() }); maybeEvict('profiles', 600); },
   clear: () => clear('profiles'), count: () => count('profiles'),
   evict: (max = 600) => evictByTs('profiles', max)
 };
-/* Громкость: { id, db: number|null, ts } — LRU по ts.
-db: null = файл не анализируем (отрицательный кэш). */
 export const loudness = {
   get: id => get('loudness', id),
-  put: async r => { await put('loudness', { ...r, ts: Date.now() }); await loudness.evict(600); },
+  put: async r => { await put('loudness', { ...r, ts: Date.now() }); maybeEvict('loudness', 600); },
   clear: () => clear('loudness'), count: () => count('loudness'),
   evict: (max = 600) => evictByTs('loudness', max)
 };

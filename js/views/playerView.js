@@ -1,12 +1,10 @@
 /* ============================================================
-ONYX · Полный экран плеера v2.
-· Живой фон из обложки (blur + кроссфейд двух слоёв).
-· Обложка-герой: «дыхание» и пульс-свечение при игре.
-· Marquee для длинных названий (только при переполнении).
-· Строка авторства: зелёная запятая между соавторами, «Ft.» перед фитом.
-· Пузырь времени над seek при перемотке (transform-only).
-· Очередь: количество + суммарное время, автопрокрутка.
-· Кнопка «Эквалайзер» → #/equalizer.
+ONYX · Полный экран плеера.
+ОПТИМИЗАЦИЯ: фон — pre-baked миниатюра (48px), растянутая на
+экран: мягкое размытие получается бесплатно, без per-frame
+GPU blur на слое 128% вьюпорта. Иконки play/mute меняются только
+при реальном переключении. Контролы — подписка с селектором,
+время/seek — отдельный канал позиции.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
@@ -28,7 +26,6 @@ export function mount(outlet, ctx) {
   const view = document.createElement('section');
   view.className = 'view player-view';
 
-  /* ---------- Пустое состояние ---------- */
   if (!P().currentId && !(id && store.findTrack(id))) {
     view.innerHTML = `
 <div class="empty">
@@ -44,7 +41,6 @@ export function mount(outlet, ctx) {
     return () => {};
   }
 
-  /* ---------- Разметка ---------- */
   view.innerHTML = `
 <div class="player-backdrop" data-backdrop aria-hidden="true">
 <img data-bd-a alt=""><img data-bd-b alt=""><i class="player-backdrop-dim"></i>
@@ -57,7 +53,7 @@ export function mount(outlet, ctx) {
 <div class="player-stage">
 <div class="player-cover-wrap" data-cover-wrap>
 <i class="player-glow" aria-hidden="true"></i>
-<div class="player-cover" data-cover>${icon('music')}<span class="eq is-paused" data-eq><i></i><i></i><i></i></span></div>
+<div class="player-cover" data-cover>${icon('music')}<span class="eq is-paused" data-eq><i></i><i></i><i></i><i></i><i></i></span></div>
 </div>
 <div class="player-info">
 <div class="player-marquee" data-title-wrap><h1 class="player-title" data-title></h1></div>
@@ -103,14 +99,15 @@ export function mount(outlet, ctx) {
     mute: $('[data-mute]', view), vol: $('[data-vol]', view)
   };
 
-  let shownId = null, dragging = false, bdSlot = 0, bubbleTimer = 0, seekW = 0;
+  let alive = true, shownId = null, dragging = false, bdSlot = 0, bubbleTimer = 0, seekW = 0;
+  let lastPlaying = null, lastMuted = null, lastVol = -1, lastDur = -1, lastShuffle = null, lastRepeat = null;
 
-  /* ---------- Marquee: замер один раз на трек/ресайз ---------- */
   function setupMarquee(wrap, inner) {
     wrap.classList.remove('is-scrolling');
     inner.style.removeProperty('--marquee-dist');
     inner.style.removeProperty('--marquee-dur');
     requestAnimationFrame(() => {
+      if (!alive) return;
       try {
         const over = inner.scrollWidth - wrap.clientWidth;
         if (over > 8) {
@@ -122,30 +119,28 @@ export function mount(outlet, ctx) {
       } catch (e) { console.warn('[PlayerView] marquee measure', e); }
     });
   }
-
   function remeasure() {
     setupMarquee(refs.titleWrap, refs.title);
     setupMarquee(refs.artistWrap, refs.artist);
     seekW = 0;
   }
-
   const onResize = debounce(remeasure, 250);
   window.addEventListener('resize', onResize);
   window.addEventListener('onyx:density', onResize);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shownId) remeasure(); }).catch(() => {});
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (alive && shownId) remeasure(); }).catch(() => {});
 
-  /* ---------- Фон: кроссфейд двух слоёв ---------- */
-  function setBackdrop(url) {
+  /* Фон: pre-baked миниатюра, кроссфейд двух слоёв без blur-фильтра */
+  function setBackdrop(url, prebaked) {
     const imgs = [refs.bdA, refs.bdB];
     if (!url) { imgs.forEach(im => { im.classList.remove('is-visible'); im.removeAttribute('src'); }); return; }
     const next = imgs[bdSlot ^ 1], prev = imgs[bdSlot];
     bdSlot ^= 1;
+    next.classList.toggle('is-raw', !prebaked);
     next.onload = () => { next.classList.add('is-visible'); prev.classList.remove('is-visible'); };
     next.onerror = () => console.warn('[PlayerView] backdrop не загрузился');
     next.src = url;
   }
 
-  /* ---------- Обложка: плавная замена ---------- */
   function setCover(url) {
     const old = Array.from(refs.cover.querySelectorAll('img'));
     if (!url) { old.forEach(im => im.remove()); return; }
@@ -171,16 +166,17 @@ export function mount(outlet, ctx) {
     refs.tags.innerHTML = [tr.album, tr.year, tr.genre].filter(Boolean).map(c => `<span class="player-tag">${esc(c)}</span>`).join('');
     remeasure();
     try {
-      const url = await tagService.coverUrl(tr);
-      if (shownId !== tr.id) return;
+      const url = await tagService.ensureCover(tr);
+      if (!alive || shownId !== tr.id) return;
       setCover(url);
-      setBackdrop(url);
+      const bd = await tagService.backdropUrl(tr);
+      if (!alive || shownId !== tr.id) return;
+      setBackdrop(bd && bd.url, bd && bd.prebaked);
     } catch (e) { console.warn('[PlayerView] cover', e); }
   }
 
   function setRange(el, pct) { el.style.setProperty('--p', clamp(pct, 0, 100) + '%'); }
 
-  /* ---------- Пузырь времени (позиционирование только transform) ---------- */
   function moveBubble(pct) {
     const d = P().duration || 0;
     refs.bubble.textContent = fmtTime(d * pct / 100);
@@ -191,36 +187,44 @@ export function mount(outlet, ctx) {
     clearTimeout(bubbleTimer);
     bubbleTimer = setTimeout(() => refs.bubble.classList.remove('is-on'), 900);
   }
-
   function hideBubble() { clearTimeout(bubbleTimer); refs.bubble.classList.remove('is-on'); }
 
-  /* ---------- Основной refresh ---------- */
-  function refresh() {
-    const p = P();
-    if (!p.currentId) { if (shownId) router.navigate('/player', true); return; }
-    if (p.currentId !== shownId) refreshTrack();
+  function refreshTime(p) {
     const d = p.duration || 0;
     if (!dragging) {
       const pct = d ? p.position / d * 100 : 0;
       refs.seek.value = pct; setRange(refs.seek, pct);
       refs.cur.textContent = fmtTime(p.position);
     }
-    refs.dur.textContent = fmtTime(d);
-    refs.play.innerHTML = icon(p.playing ? 'pause' : 'play');
-    refs.play.setAttribute('aria-label', t(p.playing ? 'common.pause' : 'common.play'));
-    refs.play.classList.toggle('is-playing', p.playing);
-    refs.coverWrap.classList.toggle('is-playing', p.playing);
-    refs.eq.classList.toggle('is-paused', !p.playing);
-    refs.shuffle.classList.toggle('is-on', p.shuffle);
-    refs.repeat.classList.toggle('is-on', p.repeat !== 'off');
-    refs.repeatBadge.classList.toggle('hidden', p.repeat !== 'one');
-    refs.mute.innerHTML = icon(p.muted || p.volume === 0 ? 'mute' : 'volume');
-    refs.mute.classList.toggle('is-on', p.muted);
-    const volPct = (p.muted ? 0 : p.volume) * 100;
-    refs.vol.value = volPct; setRange(refs.vol, volPct);
+    if (d !== lastDur) { lastDur = d; refs.dur.textContent = fmtTime(d); }
   }
 
-  /* ---------- Управление ---------- */
+  function refresh() {
+    if (!alive) return;
+    const p = P();
+    if (!p.currentId) { if (shownId) router.navigate('/player', true); return; }
+    if (p.currentId !== shownId) { lastPlaying = null; lastDur = -1; refreshTrack(); }
+    refreshTime(p);
+    if (p.playing !== lastPlaying) {
+      lastPlaying = p.playing;
+      refs.play.innerHTML = icon(p.playing ? 'pause' : 'play');
+      refs.play.setAttribute('aria-label', t(p.playing ? 'common.pause' : 'common.play'));
+      refs.play.classList.toggle('is-playing', p.playing);
+      refs.coverWrap.classList.toggle('is-playing', p.playing);
+      refs.eq.classList.toggle('is-paused', !p.playing);
+    }
+    if (p.shuffle !== lastShuffle) { lastShuffle = p.shuffle; refs.shuffle.classList.toggle('is-on', p.shuffle); }
+    if (p.repeat !== lastRepeat) {
+      lastRepeat = p.repeat;
+      refs.repeat.classList.toggle('is-on', p.repeat !== 'off');
+      refs.repeatBadge.classList.toggle('hidden', p.repeat !== 'one');
+    }
+    const muted = p.muted || p.volume === 0;
+    if (muted !== lastMuted) { lastMuted = muted; refs.mute.innerHTML = icon(muted ? 'mute' : 'volume'); refs.mute.classList.toggle('is-on', p.muted); }
+    const volPct = (p.muted ? 0 : p.volume) * 100;
+    if (volPct !== lastVol) { lastVol = volPct; refs.vol.value = volPct; setRange(refs.vol, volPct); }
+  }
+
   refs.play.addEventListener('click', () => player.playPause());
   $('[data-prev]', view).addEventListener('click', () => player.prev());
   $('[data-next]', view).addEventListener('click', () => player.next());
@@ -228,7 +232,6 @@ export function mount(outlet, ctx) {
   refs.repeat.addEventListener('click', () => player.cycleRepeat());
   refs.mute.addEventListener('click', () => player.toggleMute());
   refs.vol.addEventListener('input', e => player.setVolume(Number(e.target.value) / 100));
-
   refs.seek.addEventListener('pointerdown', () => { seekW = refs.seekWrap.clientWidth || 0; });
   refs.seek.addEventListener('input', e => {
     dragging = true;
@@ -250,7 +253,6 @@ export function mount(outlet, ctx) {
   $('[data-eq]', view).addEventListener('click', () => router.navigate('/equalizer'));
   $('[data-col]', view).addEventListener('click', () => { const cid = P().currentId; if (cid) openCollectionPicker([cid]); });
 
-  /* ---------- Очередь: шапка с итогами + автопрокрутка ---------- */
   $('[data-queue]', view).addEventListener('click', () => {
     const p = P();
     const tracks = p.queue.map(qid => store.findTrack(qid)).filter(Boolean);
@@ -272,14 +274,16 @@ export function mount(outlet, ctx) {
       const cur = body.querySelector('.queue-row.is-current');
       if (cur) cur.scrollIntoView({ block: 'center' });
     });
-    // TODO: Future Enhancement — свайп-вниз для закрытия очереди (переиспользовать механику sortSheet)
   });
 
-  // TODO: Future Enhancement — добавить '.player-stage' в SCROLL_SEL роутера для памяти прокрутки
-  const un = store.subscribe(['player', 'library'], refresh);
+  const un = store.subscribe(['player', 'library'], refresh,
+    s => [s.player.currentId, s.player.playing, s.player.shuffle, s.player.repeat, s.player.muted, s.player.volume, s.library.tracks]);
+  const unPos = store.subscribePosition(refreshTime);
   refresh();
+
   return () => {
-    un();
+    alive = false;
+    un(); unPos();
     clearTimeout(bubbleTimer);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('onyx:density', onResize);

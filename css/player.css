@@ -1,35 +1,33 @@
 /* ============================================================
-ONYX · Экран плеера v2. Живой фон из обложки, marquee,
-пузырь seek, пульс-контролы. 100% на токенах, анимации —
-только transform/opacity (никакого layout thrashing).
+ONYX · Экран плеера.
+ОПТИМИЗАЦИЯ: фон больше не использует filter: blur() на слое
+128% вьюпорта (самая дорогая операция на мобильном GPU).
+Приходит pre-baked миниатюра 48px — растяжение даёт мягкое
+размытие бесплатно. Класс .is-raw — fallback со слабым blur.
+Пульс-свечение вынесено на композитор и гасится в eco-тире.
 ============================================================ */
 .player-view { position: relative; align-items: center; overflow: hidden; }
-
-/* --- Живой фон: blur-обложка + затемнение токеном --bg --- */
 .player-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.player-backdrop img { position: absolute; inset: -14%; width: 128%; height: 128%; object-fit: cover;
-filter: blur(var(--player-blur)) saturate(1.2); transform: scale(1.06) translateZ(0);
-opacity: 0; transition: opacity var(--motion-slow) var(--ease); }
+.player-backdrop img { position: absolute; inset: -6%; width: 112%; height: 112%; object-fit: cover;
+filter: saturate(1.3); transform: translateZ(0);
+opacity: 0; transition: opacity var(--motion-slow) var(--ease); will-change: opacity; }
+.player-backdrop img.is-raw { filter: blur(14px) saturate(1.2); inset: -14%; width: 128%; height: 128%; }
 .player-backdrop img.is-visible { opacity: var(--player-backdrop-opacity); }
 .player-backdrop-dim { position: absolute; inset: 0; background: var(--bg); opacity: var(--player-dim); }
 .player-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 24%, var(--bg) 94%); }
-
-/* --- Верхняя панель --- */
 .player-top { position: relative; z-index: 1; width: 100%; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; flex: none; }
 .player-top-label { flex: 1; min-width: 0; text-align: center; font-size: var(--fs-s); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* --- Сцена (скроллится сама, фон неподвижен) --- */
 .player-stage { position: relative; z-index: 1; width: 100%; max-width: 460px; margin: 0 auto; flex: 1; min-height: 0;
 overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: var(--space-4);
 padding: var(--space-2) var(--space-1) var(--space-8); min-width: 0; }
 .player-stage > * { min-width: 0; }
-
-/* --- Обложка-герой + пульс-свечение --- */
-.player-cover-wrap { position: relative; width: 100%; max-width: clamp(240px, 78vw, 360px); max-width: var(--player-cover); align-self: center; flex: none; }
+.player-cover-wrap { position: relative; width: 100%; max-width: var(--player-cover); align-self: center; flex: none; }
 .player-glow { position: absolute; inset: -16%; background: radial-gradient(closest-side, var(--accent-glow), transparent 74%);
-opacity: 0; transition: opacity var(--motion-slow) var(--ease); pointer-events: none; }
+opacity: 0; transition: opacity var(--motion-slow) var(--ease); pointer-events: none; will-change: transform, opacity; }
 .player-cover-wrap.is-playing .player-glow { opacity: 1; animation: player-glow-pulse 3.4s var(--ease) infinite alternate; }
 @keyframes player-glow-pulse { from { opacity: 0.5; transform: scale(0.95); } to { opacity: 1; transform: scale(1.06); } }
+[data-perf="low"] .player-cover-wrap.is-playing .player-glow { animation: none; opacity: 0.7; }
+[data-perf="low"] .player-glow { inset: -8%; }
 .player-cover { width: 100%; aspect-ratio: 1; border-radius: var(--radius-xl); background: var(--surface-2); border: 1px solid var(--border-strong);
 overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; color: var(--text-3);
 box-shadow: var(--shadow-2); transition: transform var(--motion-slow) var(--ease); }
@@ -37,19 +35,16 @@ box-shadow: var(--shadow-2); transition: transform var(--motion-slow) var(--ease
 .player-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity var(--motion-slow) var(--ease); }
 .player-cover svg { width: 30%; height: 30%; }
 .player-cover .eq { position: absolute; right: 12px; bottom: 12px; height: 20px; width: 20px; z-index: 1; filter: drop-shadow(0 0 6px var(--accent-glow)); }
-
-/* --- Инфо + marquee --- */
+[data-perf="low"] .player-cover .eq { filter: none; }
 .player-info { text-align: center; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .player-marquee { overflow: hidden; min-width: 0; }
 .player-marquee > * { display: inline-block; white-space: nowrap; max-width: none; }
-.player-marquee.is-scrolling > * { animation: player-marquee var(--marquee-dur, 10s) linear 1.2s infinite alternate; }
+.player-marquee.is-scrolling > * { animation: player-marquee var(--marquee-dur, 10s) linear 1.2s infinite alternate; will-change: transform; }
 @keyframes player-marquee { 0%, 14% { transform: translateX(0); } 86%, 100% { transform: translateX(var(--marquee-dist, 0px)); } }
 .player-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-2xl); line-height: 1.25; }
 .player-artist { color: var(--text-2); font-weight: 600; font-size: var(--fs-m); }
 .player-tags { display: flex; gap: var(--space-2); justify-content: center; margin-top: var(--space-2); flex-wrap: wrap; }
 .player-tag { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-s); padding: 3px 8px; text-transform: uppercase; letter-spacing: 0.05em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* --- Seek + пузырь времени --- */
 .player-seek { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .seek-wrap { position: relative; }
 .seek-bubble { position: absolute; left: 0; bottom: calc(100% + 6px); transform: translateX(var(--bx, 0px)) translateX(-50%);
@@ -63,8 +58,6 @@ transition: opacity var(--motion-fast) var(--ease); white-space: nowrap; z-index
 .player-seek .range::-moz-range-track { height: 8px; }
 .player-seek .range::-moz-range-thumb { width: 18px; height: 18px; }
 .player-times { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
-
-/* --- Контролы: пульс-кольцо и точки активных режимов --- */
 .player-controls { display: flex; align-items: center; justify-content: center; gap: clamp(4px, 2vw, 12px); min-width: 0; }
 .player-controls .icon-btn { width: var(--ctrl-btn); height: var(--ctrl-btn); position: relative; }
 .player-controls .icon-btn svg { width: var(--icon); height: var(--icon); }
@@ -78,18 +71,15 @@ transition: transform var(--motion-fast) var(--ease), box-shadow var(--motion-fa
 .play-big svg { width: 45%; height: 45%; }
 .play-big::after { content: ''; position: absolute; inset: -7px; border-radius: calc(var(--radius-l) + 7px);
 border: 2px solid var(--accent); opacity: 0; pointer-events: none; }
-.play-big.is-playing::after { animation: play-ring 2.6s var(--ease) infinite; }
+.play-big.is-playing::after { animation: play-ring 2.6s var(--ease) infinite; will-change: transform, opacity; }
 @keyframes play-ring { 0% { opacity: 0.45; transform: scale(0.94); } 70%, 100% { opacity: 0; transform: scale(1.16); } }
+[data-perf="low"] .play-big.is-playing::after { animation: none; opacity: 0.25; }
 .repeat-wrap { position: relative; display: inline-flex; flex: none; }
 .repeat-badge { position: absolute; top: 2px; right: 2px; font-size: 9px; font-weight: 800; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: 0 3px; pointer-events: none; }
-
-/* --- Громкость и действия --- */
 .player-secondary { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .player-volume { flex: 1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .player-actions { display: flex; gap: var(--space-2); justify-content: center; flex-wrap: wrap; }
 .player-actions .btn { flex: 1 1 auto; }
-
-/* --- Очередь --- */
 .queue-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
 padding: 0 var(--space-2) var(--space-2); margin-bottom: var(--space-2); border-bottom: 1px solid var(--border);
 font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); }
@@ -101,11 +91,9 @@ font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); }
 .queue-meta { flex: 1; min-width: 0; }
 .queue-title { font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue-artist { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-/* --- Планшет: двухколоночная сцена --- */
 @media (min-width: 900px) {
 .player-stage { max-width: 860px; display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
-gap: var(--space-5) var(--space-8); align-items: center; align-content: center; align-content: safe center; }
+gap: var(--space-5) var(--space-8); align-items: center; align-content: safe center; }
 .player-cover-wrap { grid-row: 1 / span 5; max-width: none; }
 .player-stage > :not(.player-cover-wrap) { grid-column: 2; }
 .player-info { text-align: left; }

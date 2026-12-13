@@ -1,17 +1,22 @@
 /* ============================================================
 ONYX · Единый Store. Pub/Sub с батчингом через rAF.
-Направление сортировки живёт рядом с ключом сортировки.
-Нормализация громкости: normalize + normalizeTarget в settings.
-Новое: slice equalizer (нативный DSP / web-fallback) + spectrum.
-В Store персистится только ПОЛЬЗОВАТЕЛЬСКАЯ громкость —
-effective (с учётом gain) нигде не сохраняется.
+ОПТИМИЗАЦИЯ:
+· subscribe(keys, fn, selector) — подписка с селектором: fn зовётся
+  только когда реально изменились производные значения.
+· Позиция воспроизведения идёт по ОТДЕЛЬНОМУ каналу
+  (subscribePosition). Patch только {position,duration} НЕ будит
+  подписчиков слайса player — это убирает перерисовку пол-приложения
+  2 раза в секунду во время игры.
+· Индекс треков Map → findTrack за O(1) вместо линейного поиска
+  (queuePayload на 1500 треков делал ~2.25M сравнений).
+· patchTracks / touchLibrary — тихое накопление патчей во время
+  сканирования и один notify на батч.
 ============================================================ */
 import { debounce } from './utils/helpers.js';
+import perf from './utils/perf.js';
 
 const LS_SETTINGS = 'onyx.settings', LS_RESUME = 'onyx.resume';
-
 function loadLS(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
-
 const savedSettings = loadLS(LS_SETTINGS, {});
 
 const state = {
@@ -33,49 +38,123 @@ const state = {
   }
 };
 
+/* --- Индекс треков: O(1) доступ --- */
+let trackIndex = new Map();
+function reindex() {
+  trackIndex = new Map();
+  for (const t of state.library.tracks) trackIndex.set(t.id, t);
+}
+
 const listeners = new Set();
-let notifyQueued = false;
+const posListeners = new Set();
+let notifyQueued = false, posQueued = false;
+
+function sameArr(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 function scheduleNotify() {
   if (notifyQueued) return;
   notifyQueued = true;
   requestAnimationFrame(() => {
     notifyQueued = false;
+    perf.countNotify();
     for (const l of listeners) {
-      if (l.keys.some(k => l.last[k] !== state[k])) {
-        l.keys.forEach(k => { l.last[k] = state[k]; });
-        try { l.fn(state); } catch (e) { console.error('[Store] ошибка подписчика', e); }
+      if (!l.keys.some(k => l.last[k] !== state[k])) continue;
+      l.keys.forEach(k => { l.last[k] = state[k]; });
+      if (l.sel) {
+        let next;
+        try { next = l.sel(state); } catch (e) { console.error('[Store] selector', e); continue; }
+        if (sameArr(next, l.lastSel)) continue;
+        l.lastSel = next;
       }
+      try { l.fn(state); } catch (e) { console.error('[Store] ошибка подписчика', e); }
     }
   });
 }
 
-export function subscribe(keys, fn) {
-  const l = { keys, fn, last: {} };
+function schedulePos() {
+  if (posQueued || !posListeners.size) return;
+  posQueued = true;
+  requestAnimationFrame(() => {
+    posQueued = false;
+    const p = state.player;
+    for (const fn of posListeners) { try { fn(p); } catch (e) { console.error('[Store] position sub', e); } }
+  });
+}
+
+export function subscribe(keys, fn, selector = null) {
+  const l = { keys, fn, sel: selector, last: {}, lastSel: null };
   keys.forEach(k => { l.last[k] = state[k]; });
+  if (selector) { try { l.lastSel = selector(state); } catch { l.lastSel = null; } }
   listeners.add(l);
   return () => listeners.delete(l);
+}
+
+/* Канал позиции: только прогресс/время, без перерисовки экранов. */
+export function subscribePosition(fn) {
+  posListeners.add(fn);
+  return () => posListeners.delete(fn);
 }
 
 export function get() { return state; }
 export function set(slice, patch) { state[slice] = { ...state[slice], ...patch }; scheduleNotify(); }
 
 const persistSettings = debounce(() => { try { localStorage.setItem(LS_SETTINGS, JSON.stringify(state.settings)); } catch (e) { console.warn('[Store] settings persist', e); } }, 250);
-
 export function setSettings(patch) { set('settings', patch); persistSettings(); }
 export function setUi(patch) { set('ui', patch); }
-export function setTracks(tracks, source) { set('library', { tracks, source }); }
+
+export function setTracks(tracks, source) {
+  state.library = { ...state.library, tracks, source: source !== undefined ? source : state.library.source };
+  reindex();
+  scheduleNotify();
+}
+
+function merge(patches) {
+  const map = new Map(patches.map(p => [p.id, p]));
+  state.library = {
+    ...state.library,
+    tracks: state.library.tracks.map(t => map.has(t.id) ? { ...t, ...map.get(t.id) } : t)
+  };
+  reindex();
+}
 
 export function upsertTracks(patches) {
   if (!patches || !patches.length) return;
-  const map = new Map(patches.map(p => [p.id, p]));
-  set('library', { tracks: state.library.tracks.map(t => map.has(t.id) ? { ...t, ...map.get(t.id) } : t) });
+  merge(patches);
+  scheduleNotify();
+}
+
+/* Тихое накопление: без notify.Flush — touchLibrary(). */
+export function patchTracks(patches) {
+  if (!patches || !patches.length) return;
+  merge(patches);
+}
+export function touchLibrary() {
+  state.library = { ...state.library };
+  scheduleNotify();
 }
 
 export function setScan(patch) { set('library', { scan: { ...state.library.scan, ...patch } }); }
-export function setPlayer(patch) { set('player', patch); }
+
+export function setPlayer(patch) {
+  const keys = Object.keys(patch);
+  const posOnly = keys.length > 0 && keys.every(k => k === 'position' || k === 'duration');
+  state.player = { ...state.player, ...patch };
+  if (posOnly) schedulePos();
+  else { scheduleNotify(); schedulePos(); }
+}
+export function setPosition(position, duration) {
+  const patch = { position };
+  if (duration > 0) patch.duration = duration;
+  setPlayer(patch);
+}
+
 export function setEqualizer(patch) { set('equalizer', patch); }
-export function findTrack(id) { return state.library.tracks.find(t => t.id === id) || null; }
+export function findTrack(id) { return trackIndex.get(id) || null; }
 
 export function setCollections(list) { state.collections = list.slice(); scheduleNotify(); }
 export function upsertCollection(col) {
@@ -90,4 +169,9 @@ export function findCollection(id) { return state.collections.find(c => c.id ===
 export function persistResume(snapshot) { try { localStorage.setItem(LS_RESUME, JSON.stringify(snapshot)); } catch (e) { console.warn('[Store] resume persist', e); } }
 export function loadResume() { return loadLS(LS_RESUME, null); }
 
-export default { get, set, subscribe, setSettings, setUi, setTracks, upsertTracks, setScan, setPlayer, setEqualizer, findTrack, setCollections, upsertCollection, removeCollection, findCollection, persistResume, loadResume };
+export default {
+  get, set, subscribe, subscribePosition, setSettings, setUi, setTracks,
+  upsertTracks, patchTracks, touchLibrary, setScan, setPlayer, setPosition,
+  setEqualizer, findTrack, setCollections, upsertCollection, removeCollection,
+  findCollection, persistResume, loadResume
+};

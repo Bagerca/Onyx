@@ -1,17 +1,16 @@
 /* ============================================================
-ONYX · Точка входа. Мини-плеер v3.2: overlay над контентом,
-свайп выключает трек (undo), кроссфейд красного слоя без каши.
-Строка авторства в мини-баре — с зелёными запятыми и «Ft.»
-Демо-библиотека удалена; legacy-демо-данные очищаются при старте.
-Уведомления: POST_NOTIFICATIONS запрашивается на старте (native),
-не блокируя загрузку интерфейса. Версия — из config.js.
-Новое: маршрут #/equalizer + инициализация equalizerService.
-Диагностика: если локальные Kotlin-плагины не попали в APK,
-показываем громкое предупреждение (не тихую деградацию).
+ONYX · Точка входа.
+ОПТИМИЗАЦИЯ: мини-плеер больше не перепарсивает SVG каждые 500 мс
+(иконки меняются только при реальном переключении состояния),
+прогресс идёт через transform: scaleX (композитинг, не layout),
+подписки — с селекторами, позиция — отдельным каналом.
+perf.init() задаёт тир устройства; отладочный оверлей доступен
+через window.__ONYX__.perf.toggleOverlay().
 ============================================================ */
 import store from './store.js';
 import router from './router.js';
 import db from './utils/db.js';
+import perf from './utils/perf.js';
 import { APP_VERSION } from './config.js';
 import { applyTheme, applyDensity } from './themes.js';
 import { setLocale, t } from './utils/strings.js';
@@ -20,6 +19,7 @@ import { creditsHtml, creditsText } from './utils/credits.js';
 import { icon } from './utils/icons.js';
 import { toast } from './components/modal.js';
 import player from './components/player.js';
+import spectrum from './components/spectrum.js';
 import fileService from './services/fileService.js';
 import tagService from './services/tagService.js';
 import collectionService from './services/collectionService.js';
@@ -52,7 +52,7 @@ function buildShell() {
 </div>
 <nav class="bottom-nav" aria-label="main">
 ${[['library', '/library', 'music'], ['collections', '/collections', 'grid'], ['settings', '/settings', 'settings']].map(([k, path, ic]) =>
-`<button class="nav-item" data-nav="${path}">${icon(ic)}<span>${esc(t('nav.' + k))}</span></button>`).join('')}
+    `<button class="nav-item" data-nav="${path}">${icon(ic)}<span>${esc(t('nav.' + k))}</span></button>`).join('')}
 </nav>`;
   app.appendChild(shell);
   return shell;
@@ -68,12 +68,16 @@ function syncNav(path) {
 
 function wireScanline(shell) {
   const line = $('[data-scanline]', shell);
-  store.subscribe(['library'], () => {
+  let lastPct = -1, lastActive = null;
+  const paint = () => {
     const { scan } = store.get().library;
     const active = ['scanning', 'reading'].includes(scan.status);
-    line.classList.toggle('hidden', !active);
-    line.style.width = (active && scan.total ? Math.round(scan.done / scan.total * 100) : 0) + '%';
-  });
+    const pct = active && scan.total ? Math.round(scan.done / scan.total * 100) : 0;
+    if (active !== lastActive) { line.classList.toggle('hidden', !active); lastActive = active; }
+    if (pct !== lastPct) { line.style.transform = `scaleX(${pct / 100})`; lastPct = pct; }
+  };
+  store.subscribe(['library'], paint, s => [s.library.scan.status, s.library.scan.done, s.library.scan.total]);
+  paint();
 }
 
 function wireMini(shell) {
@@ -81,11 +85,11 @@ function wireMini(shell) {
   const refs = {
     progress: $('[data-mini-progress]', shell), cover: $('[data-mini-cover]', shell),
     title: $('[data-mini-title]', shell), artist: $('[data-mini-artist]', shell),
-    play: $('[data-mini-play]', shell), dismiss: $('[data-mini-dismiss]', shell),
-    dismissIc: $('[data-dismiss-ic]', shell)
+    play: $('[data-mini-play]', shell), dismissIc: $('[data-dismiss-ic]', shell)
   };
   let shownId = null, currentPath = router.current();
   let drag = null, suppressClick = false, dismissing = false, lastArmed = false;
+  let lastPlaying = null, lastPct = -1;
   const DRAG_START_PX = 10;
   const onPlayerScreen = () => currentPath === '/player' || currentPath.startsWith('/track');
 
@@ -102,11 +106,15 @@ function wireMini(shell) {
     refs.dismissIc.innerHTML = icon(armed ? 'trash' : 'close');
   }
   function clearSwipe() {
-    mini.style.transform = ''; mini.style.opacity = '';
-    mini.style.removeProperty('--swipe');
+    if (mini.style.transform || mini.style.opacity) { mini.style.transform = ''; mini.style.opacity = ''; }
+    if (mini.style.getPropertyValue('--swipe')) mini.style.removeProperty('--swipe');
     mini.classList.remove('is-armed');
-    lastArmed = false;
-    refs.dismissIc.innerHTML = icon('close');
+    if (lastArmed) { lastArmed = false; refs.dismissIc.innerHTML = icon('close'); }
+  }
+  function paintProgress(p) {
+    const pct = p.duration ? Math.min(1, p.position / p.duration) : 0;
+    const r = Math.round(pct * 1000) / 1000;
+    if (r !== lastPct) { refs.progress.style.transform = `scaleX(${r})`; lastPct = r; }
   }
   function paint() {
     const p = store.get().player;
@@ -121,11 +129,15 @@ function wireMini(shell) {
       refs.cover.innerHTML = icon('music');
       tagService.coverUrl(tr).then(url => { if (url && shownId === tr.id) refs.cover.innerHTML = `<img src="${url}" alt="">`; });
     }
-    refs.play.innerHTML = icon(p.playing ? 'pause' : 'play');
-    refs.progress.style.width = (p.duration ? Math.min(100, p.position / p.duration * 100) : 0) + '%';
+    if (p.playing !== lastPlaying) {
+      lastPlaying = p.playing;
+      refs.play.innerHTML = icon(p.playing ? 'pause' : 'play');
+    }
+    paintProgress(p);
     if (!drag && !dismissing) clearSwipe();
   }
   function resetStyles() { clearSwipe(); mini.classList.remove('is-dragging'); }
+
   function dismiss(dir) {
     if (dismissing) return;
     dismissing = true;
@@ -142,7 +154,7 @@ function wireMini(shell) {
     setTimeout(() => {
       player.stopAll();
       mini.style.transition = '';
-      resetStyles(); dismissing = false; shownId = null; paint();
+      resetStyles(); dismissing = false; shownId = null; lastPlaying = null; paint();
       toast(t('player.dismissed'), 'info', 6000, {
         label: t('toast.undo'),
         onClick: () => {
@@ -169,18 +181,16 @@ function wireMini(shell) {
         mini.classList.add('is-dragging');
         mini.style.transition = 'none';
         try { mini.setPointerCapture(e.pointerId); } catch {}
-        console.log('[Mini] drag start');
-      } else if (ay > DRAG_START_PX * 1.5 && ay >= ax) {
-        drag = null;
-        return;
-      } else return;
+      } else if (ay > DRAG_START_PX * 1.5 && ay >= ax) { drag = null; return; }
+      else return;
     }
     const p = clamp(Math.abs(drag.dx) / (drag.w * 0.4), 0, 1);
     mini.style.transform = `translate3d(${drag.dx}px,0,0)`;
     mini.style.opacity = String(1 - p * 0.35);
     mini.style.setProperty('--swipe', p.toFixed(3));
     setArmed(Math.abs(drag.dx) > drag.w * 0.35);
-  });
+  }, { passive: true });
+
   function endDrag(e) {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     const wasActive = drag.active;
@@ -192,26 +202,26 @@ function wireMini(shell) {
     mini.style.transition = 'transform 200ms var(--ease), opacity 200ms var(--ease)';
     const should = !cancelled && (Math.abs(dx) > w * 0.35 || (Math.abs(dx) > 24 && Math.abs(v) > 0.55));
     if (should) dismiss(dx >= 0 ? 1 : -1);
-    else {
-      clearSwipe();
-      setTimeout(() => { mini.style.transition = ''; }, 210);
-    }
+    else { clearSwipe(); setTimeout(() => { mini.style.transition = ''; }, 210); }
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 350);
   }
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
+
   mini.addEventListener('click', e => {
     if (e.target.closest('[data-mini-play], [data-mini-next]')) return;
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
     const id = store.get().player.currentId;
-    if (id) { console.log('[Mini] tap → player'); router.navigate('/track/' + id); }
+    if (id) router.navigate('/track/' + id);
   });
   refs.play.addEventListener('click', e => { e.stopPropagation(); if (!suppressClick) player.playPause(); });
   $('[data-mini-next]', shell).addEventListener('click', e => { e.stopPropagation(); if (!suppressClick) player.next(); });
   mini.addEventListener('keydown', e => { if (e.key === 'Enter') { const id = store.get().player.currentId; if (id) router.navigate('/track/' + id); } });
   window.addEventListener('onyx:route', e => { currentPath = e.detail.path; applyVisibility(); });
-  store.subscribe(['player', 'library'], paint);
+
+  store.subscribe(['player', 'library'], paint, s => [s.player.currentId, s.player.playing, s.library.tracks]);
+  store.subscribePosition(paintProgress);
   paint();
 }
 
@@ -229,10 +239,10 @@ function notFoundView(outlet) {
 async function boot() {
   console.log(`[Onyx] boot v${APP_VERSION}, native=${isNative()}`);
   try {
+    perf.init();
     const s = store.get().settings;
     applyTheme(s.theme, s.mode); applyDensity(s.density); setLocale(s.language);
     await db.init();
-    // Демо-библиотека удалена: вычищаем legacy-демо-данные прошлых версий
     try {
       const src = await db.kv.get('source');
       if (src && src.kind === 'demo') {
@@ -241,32 +251,29 @@ async function boot() {
       }
     } catch (e) { console.warn('[Onyx] demo cleanup', e); }
 
-    const nativeDiag = await initNativeBridge();
-    // Громкая диагностика: если Kotlin-плагины не попали в APK — не молчим.
-    if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
-      console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
-      toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
-    }
-
-    // Android 13+: без POST_NOTIFICATIONS медиа-уведомление не показывается.
-    // Не блокируем старт — звук и UI работают даже при отказе.
+    await initNativeBridge();
     if (isNative()) {
       mediaSession.ensurePermission()
-        .then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы (включите в настройках системы)'))
+        .then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы'))
         .catch(e => console.warn('[Onyx] notifications permission', e));
     }
+
     const tracks = await db.tracks.getAll();
     const source = (await db.kv.get('source')) || null;
     store.setTracks(tracks, source);
     await collectionService.init();
+
     const shell = buildShell();
     wireScanline(shell); wireMini(shell);
     $$('.nav-item', shell).forEach(b => b.addEventListener('click', () => router.navigate(b.dataset.nav)));
     window.addEventListener('onyx:route', e => syncNav(e.detail.path));
+
     await fileService.init();
     fileService.restoreWeb();
     player.init();
+    spectrum.init();
     equalizerService.init().catch(e => console.warn('[Onyx] equalizer init', e));
+
     router.register('/library', libraryView.mount, t('library.title'));
     router.register('/collections', collectionsView.mount, t('collections.title'));
     router.register('/collections/:id', collectionsView.mount, t('collections.title'));
@@ -282,6 +289,7 @@ async function boot() {
     router.setNotFound(notFoundView);
     if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/library');
     router.start($('#outlet', shell));
+
     let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
     store.subscribe(['settings'], () => {
       const st = store.get().settings;
@@ -289,13 +297,22 @@ async function boot() {
       if (st.density !== lastDensity) { lastDensity = st.density; applyDensity(st.density); }
       if (st.language !== lastLang) { lastLang = st.language; if (setLocale(st.language)) router.reload(); }
     });
+
     let lastErrToast = 0;
-    const report = msg => { console.error('[Onyx]', msg); const now = Date.now(); if (now - lastErrToast > 5000) { lastErrToast = now; toast(String(msg).slice(0, 120), 'error'); } };
+    const report = msg => {
+      console.error('[Onyx]', msg);
+      const now = Date.now();
+      if (now - lastErrToast > 5000) { lastErrToast = now; toast(String(msg).slice(0, 120), 'error'); }
+    };
     window.addEventListener('error', e => report(e.message));
     window.addEventListener('unhandledrejection', e => report(e.reason && e.reason.message || e.reason));
     window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
-    requestAnimationFrame(() => { const splash = $('#splash'); if (splash) { splash.classList.add('is-done'); setTimeout(() => splash.remove(), 500); } });
-    window.__ONYX__ = { store, db, player, router, version: APP_VERSION, nativeDiag };
+
+    requestAnimationFrame(() => {
+      const splash = $('#splash');
+      if (splash) { splash.classList.add('is-done'); setTimeout(() => splash.remove(), 500); }
+    });
+    window.__ONYX__ = { store, db, player, router, perf, version: APP_VERSION };
   } catch (e) {
     console.error('[Onyx] фатальная ошибка boot', e);
     $('#app').innerHTML = `<div class="empty" style="height:100%"><div class="empty-title">Onyx не смог запуститься</div><div class="empty-text">${esc(String(e && e.message || e))}</div></div>`;

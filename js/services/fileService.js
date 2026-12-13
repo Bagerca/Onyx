@@ -1,15 +1,9 @@
 /* ============================================================
 ONYX · Файловый сервис.
-Web: File System Access API (readwrite, персист) + webkitdirectory.
-Native: SAF-плагин ScopedStorage (plugins/onyx-saf): выбор папки
-системным пикером, персистентные URI, рекурсивный скан, чтение,
-перезапись оригинала ("wt") и создание новых файлов в папке.
-
-ФИКСЫ:
-· SAF-first: при отсутствии ScopedStorage — ЯВНАЯ ошибка
-  (nativeMissing), а не тихий fallback на файловый пикер.
-· readBytes(track, {head}) — частичное чтение для тегов.
-· nativePickFiles: mtime из modifiedAt + персистентные права.
+ОПТИМИЗАЦИЯ: readBytes(track,{head}) — частичное чтение через
+SAF (offset/length) вместо скачивания всего файла ради тегов.
+mtime берётся из modifiedAt (плагин возвращает именно его).
+SAF-first: при отсутствии плагина — явная ошибка, не тихий fallback.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
@@ -68,7 +62,6 @@ async function walkHandle(handle) {
   return out;
 }
 
-/* --- SAF: рекурсивный обход дерева через Kotlin-плагин --- */
 function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
 function isDir(f) { return f.type === 'directory' || f.isDirectory === true || f.mime === 'vnd.android.document/directory'; }
 
@@ -76,19 +69,22 @@ async function walkSaf(treeUri) {
   const SS = capPlugin('ScopedStorage');
   if (!SS || typeof SS.listFiles !== 'function') { const e = new Error('safMissing'); e.code = 'nativeMissing'; throw e; }
   const out = [];
+  const t0 = performance.now();
   async function walk(uri, prefix) {
     let res;
     try { res = await SS.listFiles({ uri }); } catch (e) { console.warn('[FS] SAF listFiles', uri, e && e.message); return; }
+    const dirs = [];
     for (const f of normFiles(res)) {
       if (out.length >= CAP) return;
       const name = f.name || decodeURIComponent(String(f.uri).split('/').pop() || '');
       const path = prefix ? prefix + '/' + name : name;
-      if (isDir(f)) await walk(f.uri, path);
+      if (isDir(f)) dirs.push({ uri: f.uri, path });
       else if (isAudio(name)) out.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, native: true });
     }
+    for (const d of dirs) { if (out.length >= CAP) break; await walk(d.uri, d.path); }
   }
   await walk(treeUri, '');
-  console.log(`[FS] SAF-обход: ${out.length} аудиофайлов`);
+  console.log(`[FS] SAF-обход: ${out.length} файлов за ${Math.round(performance.now() - t0)} мс`);
   return out;
 }
 
@@ -109,18 +105,14 @@ function inputPick() {
   });
 }
 
-/* Множественный выбор файлов (legacy-источник / повторный выбор).
-mtime берём из modifiedAt (плагин возвращает именно его). */
 async function nativePickFiles() {
   const FilePicker = capPlugin('FilePicker');
   if (!FilePicker) { const e = new Error('nativeMissing'); e.code = 'nativeMissing'; throw e; }
   const res = await FilePicker.pickFiles({ types: ['audio/*'], multiple: true, readData: false });
   const entries = (res.files || []).filter(f => isAudio(f.name)).map(f => ({
     path: f.path || f.uri || f.name, name: f.name, size: f.size || 0,
-    mtime: f.modifiedAt || f.mtime || 0,
-    uri: f.path || f.uri, native: true
+    mtime: f.modifiedAt || f.mtime || 0, uri: f.path || f.uri, native: true
   }));
-  // Персистентные права на выбранные файлы (если SAF-плагин умеет).
   const SS = capPlugin('ScopedStorage');
   if (SS && typeof SS.persistPermissions === 'function' && entries.length) {
     try { await SS.persistPermissions({ uris: entries.map(e => e.uri) }); }
@@ -130,11 +122,10 @@ async function nativePickFiles() {
   return { entries, name: 'Выбранные файлы', kind: 'native' };
 }
 
-/* SAF-first: нет ScopedStorage → явная ошибка, НЕ тихий fallback. */
 async function nativePickFolder() {
   const SS = capPlugin('ScopedStorage');
   if (!SS || typeof SS.openDocumentTree !== 'function') {
-    console.error('[FS] ScopedStorage недоступен — выбор папки невозможен (нативный плагин не в APK?)');
+    console.error('[FS] ScopedStorage недоступен — выбор папки невозможен');
     const e = new Error('ScopedStorage plugin missing'); e.code = 'nativeMissing'; throw e;
   }
   let res;
@@ -193,8 +184,15 @@ export async function scan(picked) {
 }
 
 export async function pickAndScan() {
-  try { const picked = await pickFolder(); if (!picked) return; const n = await scan(picked); if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success'); }
-  catch (e) { console.error('[FS] pickAndScan', e); if (e && e.code === 'nativeMissing') toast(t('toast.nativeMissing'), 'warning'); else store.setScan({ status: 'error', error: String(e && e.message || e) }); }
+  try {
+    const picked = await pickFolder(); if (!picked) return;
+    const n = await scan(picked);
+    if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success');
+  } catch (e) {
+    console.error('[FS] pickAndScan', e);
+    if (e && e.code === 'nativeMissing') toast(t('toast.nativeMissing'), 'warning');
+    else store.setScan({ status: 'error', error: String(e && e.message || e) });
+  }
 }
 
 export async function rescan() {
@@ -208,45 +206,54 @@ export async function rescan() {
       const entries = await walkHandle(dirHandle);
       webFiles = new Map(entries.map(e => [e.path, e.file])); needsRescan = false;
       const n = await scan({ entries, name: dirHandle.name, kind: 'web' });
-      if (n) toast(t('toast.folderPicked', { name: dirHandle.name, n }), 'success'); return;
+      if (n) toast(t('toast.folderPicked', { name: dirHandle.name, n }), 'success');
+      return;
     } catch (e) { console.warn('[FS] rescan', e); }
   }
   if (source.kind === 'native' && safTree) {
-    try { const entries = await walkSaf(safTree); const n = await scan({ entries, name: source.name, kind: 'native' }); if (n) toast(t('toast.folderPicked', { name: source.name, n }), 'success'); return; }
-    catch (e) { console.warn('[FS] SAF rescan', e); }
+    try {
+      const entries = await walkSaf(safTree);
+      const n = await scan({ entries, name: source.name, kind: 'native' });
+      if (n) toast(t('toast.folderPicked', { name: source.name, n }), 'success');
+      return;
+    } catch (e) { console.warn('[FS] SAF rescan', e); }
   }
-  // Legacy-источник «Выбранные файлы» без дерева — повторный выбор файлов.
   if (source.kind === 'native' && !safTree) {
-    try { const picked = await nativePickFiles(); const n = await scan(picked); if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success'); return; }
-    catch (e) { console.warn('[FS] files rescan', e); if (e && e.code === 'nativeMissing') { toast(t('toast.nativeMissing'), 'warning'); return; } }
+    try {
+      const picked = await nativePickFiles();
+      const n = await scan(picked);
+      if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success');
+      return;
+    } catch (e) {
+      console.warn('[FS] files rescan', e);
+      if (e && e.code === 'nativeMissing') { toast(t('toast.nativeMissing'), 'warning'); return; }
+    }
   }
   return pickAndScan();
 }
 
 export function getFile(track) { return webFiles.get(track.path) || null; }
-
 export function nativeUrl(track) {
   const p = track.uri || track.path;
   return window.Capacitor && window.Capacitor.convertFileSrc ? window.Capacitor.convertFileSrc(p) : p;
 }
-
 export async function playableUrl(track) {
   if (track.source === 'native') return nativeUrl(track);
   const file = getFile(track); if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
   return URL.createObjectURL(file);
 }
 
-/* opts.head — прочитать только первые N байт (для тегов). */
+/* opts.head — прочитать только первые N байт. */
 export async function readBytes(track, opts = {}) {
   const head = opts.head > 0 ? opts.head : 0;
   if (track.source === 'native') {
     const SS = capPlugin('ScopedStorage');
-    // Частичное чтение через SAF (быстро, без base64 всего файла).
     if (head && SS && track.uri && typeof SS.readFile === 'function') {
-      try { const r = await SS.readFile({ uri: track.uri, offset: 0, length: head }); return b64ToBytes(r.data); }
-      catch (e) { console.warn('[FS] SAF partial read', e && e.message); }
+      try {
+        const r = await SS.readFile({ uri: track.uri, offset: 0, length: head });
+        if (r && r.data) return b64ToBytes(r.data);
+      } catch (e) { console.warn('[FS] SAF partial read', e && e.message); }
     }
-    // 1) content-прокси Capacitor: streaming в ArrayBuffer.
     try {
       const res = await fetch(nativeUrl(track));
       if (res.ok) {
@@ -255,15 +262,17 @@ export async function readBytes(track, opts = {}) {
       }
       console.warn('[FS] fetch bytes HTTP', res.status);
     } catch (e) { console.warn('[FS] fetch bytes', e && e.message); }
-    // 2) SAF.readFile (полный).
     if (SS && track.uri && typeof SS.readFile === 'function') {
-      try { const res = await SS.readFile({ uri: track.uri }); const b = b64ToBytes(res.data); return head ? b.subarray(0, head) : b; }
-      catch (e) { console.warn('[FS] SAF readFile', e && e.message); }
+      try {
+        const res = await SS.readFile({ uri: track.uri });
+        const b = b64ToBytes(res.data);
+        return head ? b.subarray(0, head) : b;
+      } catch (e) { console.warn('[FS] SAF readFile', e && e.message); }
     }
-    // 3) Filesystem.
     const FS = capPlugin('Filesystem'); if (!FS) throw new Error('Filesystem plugin missing');
     const res = await FS.readFile({ path: track.uri || track.path });
-    const b = b64ToBytes(res.data); return head ? b.subarray(0, head) : b;
+    const b = b64ToBytes(res.data);
+    return head ? b.subarray(0, head) : b;
   }
   const file = getFile(track); if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
   const slice = head ? file.slice(0, head) : file;
@@ -299,12 +308,12 @@ export async function overwrite(track, bytes) {
     const nf = new File([bytes], track.name, { type: mimeFor(track.ext), lastModified: Date.now() });
     webFiles.set(track.path, nf);
     store.upsertTracks([{ id: track.id, size: blob.size, mtime: nf.lastModified }]);
-    await db.tracks.putMany([store.findTrack(track.id)]); return true;
+    await db.tracks.putMany([store.findTrack(track.id)]);
+    return true;
   }
   const e = new Error('overwriteUnsupported'); e.code = 'overwriteUnsupported'; throw e;
 }
 
-/* «Сохранить как новый» в ту же папку на устройстве (SAF). */
 export async function saveToFolder(name, blob) {
   const SS = capPlugin('ScopedStorage');
   if (!safTree || !SS || typeof SS.createFile !== 'function') { const e = new Error('noSafTree'); e.code = 'noSafTree'; throw e; }
@@ -328,5 +337,4 @@ export async function exportBlob(name, blob) {
 }
 
 export function isNeedsRescan() { return needsRescan; }
-
 export default { init, restoreWeb, pickFolder, pickAndScan, rescan, scan, getFile, playableUrl, readBytes, overwrite, saveToFolder, exportBlob, isNeedsRescan };
