@@ -1,14 +1,15 @@
 /* ============================================================
-ONYX · Коллекции v2 — альбомный вид.
-Типы коллекций убраны: коллекция = альбом. Детальная страница
-получила живой фон из обложки, крупный герой, нумерованный
-треклист с эквалайзером у играющей строки.
+ONYX · Коллекции — альбомный вид.
+ОПТИМИЗАЦИЯ: фон детали больше не блюрится на GPU — приходит
+pre-baked миниатюра 48px, растяжение даёт мягкость бесплатно.
+.is-raw — fallback со слабым blur. В eco-тире свечения сняты.
 ============================================================ */
 .col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
 .col-card { position: relative; display: flex; gap: var(--space-3); align-items: center; background: var(--surface-1);
 border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-3); cursor: pointer; min-width: 0;
 transition: transform var(--motion-fast) var(--ease), border-color var(--motion-fast), background var(--motion-fast); }
 .col-card:hover { border-color: var(--accent); background: var(--surface-2); transform: translateY(-2px); }
+[data-perf="low"] .col-card:hover { transform: none; }
 .col-card-cover { width: var(--cover-l); height: var(--cover-l); border-radius: var(--radius-m); background: var(--surface-3); flex: none;
 overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--accent); }
 .col-card-cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -19,12 +20,13 @@ overflow: hidden; display: flex; align-items: center; justify-content: center; c
 .col-card-meta { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-card-more { position: absolute; top: 4px; right: 4px; width: var(--tap-s); height: var(--tap-s); }
 .col-card-more svg { width: var(--icon-s); height: var(--icon-s); }
-/* --- Детальная страница: живой фон + альбомный герой --- */
+/* --- Детальная страница: pre-baked фон + альбомный герой --- */
 .col-detail { position: relative; overflow: hidden; }
 .col-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.col-backdrop img { position: absolute; inset: -16%; width: 132%; height: 132%; object-fit: cover;
-filter: blur(clamp(26px, 8vw, 44px)) saturate(1.25); transform: scale(1.08) translateZ(0);
-opacity: 0; transition: opacity var(--motion-slow) var(--ease); }
+.col-backdrop img { position: absolute; inset: -6%; width: 112%; height: 112%; object-fit: cover;
+filter: saturate(1.3); transform: translateZ(0);
+opacity: 0; transition: opacity var(--motion-slow) var(--ease); will-change: opacity; }
+.col-backdrop img.is-raw { filter: blur(14px) saturate(1.2); inset: -14%; width: 128%; height: 128%; }
 .col-backdrop img.is-visible { opacity: 0.5; }
 .col-backdrop-dim { position: absolute; inset: 0; background: var(--bg); opacity: 0.55; }
 .col-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 8%, var(--bg) 62%); }
@@ -35,6 +37,7 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-hero-cover { width: clamp(104px, 30vw, 168px); height: clamp(104px, 30vw, 168px); border-radius: var(--radius-l); background: var(--surface-2);
 border: 1px solid var(--border-strong); overflow: hidden; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent);
 box-shadow: var(--shadow-2), var(--glow-accent); }
+[data-perf="low"] .col-hero-cover { box-shadow: var(--shadow-1); }
 .col-hero-cover img { width: 100%; height: 100%; object-fit: cover; }
 .col-hero-cover svg { width: 40%; height: 40%; }
 .col-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
@@ -42,6 +45,7 @@ box-shadow: var(--shadow-2), var(--glow-accent); }
 display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 2px 18px var(--scrim); }
 .col-hero-artist { color: var(--accent); font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 text-shadow: 0 0 12px var(--accent-glow); }
+[data-perf="low"] .col-hero-artist { text-shadow: none; }
 .col-meta-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .col-meta-chip { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border);
 border-radius: var(--radius-s); padding: 3px 8px; font-variant-numeric: tabular-nums; }
@@ -49,6 +53,7 @@ border-radius: var(--radius-s); padding: 3px 8px; font-variant-numeric: tabular-
 .col-hero-actions .btn { flex: 1 1 auto; }
 .col-hero-actions .col-play { flex: 2 1 140px; }
 .col-hero-actions .btn.is-playing { box-shadow: 0 0 34px var(--accent-glow); }
+[data-perf="low"] .col-hero-actions .btn.is-playing { box-shadow: var(--glow-accent); }
 .col-list { position: relative; z-index: 1; }
 .col-detail .empty { position: relative; z-index: 1; }
 .col-row { border-bottom: 1px solid var(--border); border-radius: 0; }

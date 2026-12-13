@@ -1,14 +1,18 @@
 /* ============================================================
-ONYX · Коллекции v2 — альбомы без типов.
-Список: карточки с исполнителем альбома, поиск, сортировка, импорт.
-Деталь: живой фон из обложки, крупный герой (название, исполнитель,
-год, длительность), нумерованный треклист, эквалайзер у играющей
-строки, кнопка «Слушать» превращается в «Пауза» для активной коллекции.
+ONYX · Коллекции — альбомы.
+ОПТИМИЗАЦИЯ:
+· paint/render с debounce 150 мс — во время скана список больше
+  не пересобирается на каждый батч тегов.
+· Обложки грузятся параллельно с ограниченной конкуренцией и
+  отменяются токеном при устаревании рендера.
+· Фон детали — pre-baked миниатюра вместо полноэкранного blur.
+· Подписки с селекторами; playing-строки красятся точечно.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
 import player from '../components/player.js';
 import collectionService from '../services/collectionService.js';
+import perf from '../utils/perf.js';
 import VirtualList from '../components/virtualList.js';
 import { coverHtml, eqHtml } from '../components/trackCard.js';
 import { openModal, sheetMenu, confirmDialog, toast } from '../components/modal.js';
@@ -20,7 +24,6 @@ import { $, esc, debounce, collator, fmtTime } from '../utils/helpers.js';
 import { t, plural } from '../utils/strings.js';
 import tagService from '../services/tagService.js';
 
-/* Исполнитель альбома: 1–2 имени целиком, иначе «Разные исполнители» */
 function artistLabel(tracks) {
   const counts = new Map();
   for (const tr of tracks) {
@@ -32,11 +35,33 @@ function artistLabel(tracks) {
   if (sorted.length <= 2) return sorted.join(', ');
   return t('collections.variousArtists');
 }
+
 function yearRange(tracks) {
   const ys = tracks.map(tr => parseInt(tr.year, 10)).filter(Number.isFinite);
   if (!ys.length) return '';
   const a = Math.min(...ys), b = Math.max(...ys);
   return a === b ? String(a) : `${a}–${b}`;
+}
+
+/* Ограниченный параллелизм для обложек */
+function makeLoader(limit) {
+  let active = 0;
+  const queue = [];
+  const pump = () => {
+    while (active < limit && queue.length) {
+      const job = queue.shift();
+      active++;
+      Promise.resolve()
+        .then(job.fn)
+        .then(job.done)
+        .catch(() => job.done(null))
+        .finally(() => { active--; pump(); });
+    }
+  };
+  return {
+    push(fn, done) { queue.push({ fn, done }); pump(); },
+    clear() { queue.length = 0; }
+  };
 }
 
 export function mount(outlet, ctx) {
@@ -48,6 +73,8 @@ export function mount(outlet, ctx) {
 function mountList(outlet) {
   const ui = () => store.get().ui;
   const ddCovers = new Map();
+  let alive = true, paintToken = 0;
+
   const view = document.createElement('section');
   view.className = 'view';
   view.innerHTML = `
@@ -60,6 +87,7 @@ function mountList(outlet) {
 <div class="view-scroll"><div class="col-grid" data-grid></div><div class="empty hidden" data-empty></div></div>`;
   outlet.appendChild(view);
   const grid = $('[data-grid]', view), emptyEl = $('[data-empty]', view);
+  const loader = makeLoader(perf.caps().coversConcurrency);
 
   function findCols(q) {
     const needle = q.trim().toLowerCase();
@@ -74,6 +102,7 @@ function mountList(outlet) {
     scored.sort((a, b) => a.score - b.score || collator.compare(a.c.name, b.c.name));
     return { list: scored.slice(0, 5).map(x => x.c), total };
   }
+
   const sb = createSearchBar({
     placeholder: t('collections.search'),
     value: ui().colSearch,
@@ -106,6 +135,7 @@ function mountList(outlet) {
       { key: 'tracks', label: t('collections.sort.tracks'), icon: 'music', defaultDir: 'desc', dirLabels: { asc: t('sort.count.asc'), desc: t('sort.count.desc') } }
     ];
   }
+
   function compute() {
     const { colSearch, colSort, colSortDir } = ui();
     let cols = collectionService.list();
@@ -119,18 +149,25 @@ function mountList(outlet) {
     const mul = colSortDir === 'desc' ? -1 : 1;
     return cols.slice().sort((a, b) => mul * cmp(a, b));
   }
-  async function paint() {
+
+  let lastEmptySig = '';
+  function paint() {
+    if (!alive) return;
+    const token = ++paintToken;
+    loader.clear();
     const cols = compute();
     const q = ui().colSearch;
     const chip = $('[data-filterchip]', view);
     chip.classList.toggle('hidden', !q);
     if (q) $('[data-filterlabel]', view).textContent = t('search.filter', { q });
     sb.setValue(q);
+
     grid.innerHTML = cols.map(c => {
       const { count, duration } = collectionService.totals(c);
+      const cached = ddCovers.get(c.id);
       return `
 <article class="col-card" data-cid="${esc(c.id)}" role="button" tabindex="0">
-<div class="col-card-cover" data-ccover="${esc(c.id)}">${icon('disc')}</div>
+<div class="col-card-cover" data-ccover="${esc(c.id)}">${cached ? `<img src="${cached}" alt="" loading="lazy">` : icon('disc')}</div>
 <div class="col-card-body">
 <div class="col-card-name">${esc(c.name)}</div>
 <div class="col-card-artist">${esc(artistLabel(collectionService.tracksOf(c)))}</div>
@@ -139,22 +176,36 @@ function mountList(outlet) {
 <button class="icon-btn col-card-more" data-cmore="${esc(c.id)}" aria-label="menu">${icon('more')}</button>
 </article>`;
     }).join('');
+
     const showEmpty = cols.length === 0;
     grid.classList.toggle('hidden', showEmpty);
     emptyEl.classList.toggle('hidden', !showEmpty);
-    if (showEmpty) {
+    const sig = showEmpty ? (q || 'empty') : '';
+    if (showEmpty && sig !== lastEmptySig) {
+      lastEmptySig = sig;
       emptyEl.innerHTML = `<div class="empty-art">${icon('disc')}</div><div class="empty-title">${esc(t('collections.emptyTitle'))}</div><div class="empty-text">${esc(t('collections.emptyText'))}</div>
 <div class="empty-actions"><button class="btn btn-primary" data-create2>${icon('plus')}<span>${esc(t('collections.create'))}</span></button>
 <button class="btn" data-import2>${icon('download')}<span>${esc(t('collections.import'))}</span></button></div>`;
       $('[data-create2]', emptyEl).addEventListener('click', () => openCollectionForm({ onSaved: paint }));
       $('[data-import2]', emptyEl).addEventListener('click', openImport);
-    }
+    } else if (!showEmpty) lastEmptySig = '';
+
     for (const c of cols) {
-      const url = await collectionService.coverUrl(c);
-      const el = grid.querySelector(`[data-ccover="${CSS.escape(c.id)}"]`);
-      if (url && el) el.innerHTML = `<img src="${url}" alt="">`;
+      if (ddCovers.has(c.id)) continue;
+      loader.push(
+        () => collectionService.coverUrl(c),
+        url => {
+          if (!alive || token !== paintToken) return;
+          ddCovers.set(c.id, url || null);
+          if (!url) return;
+          const el = grid.querySelector(`[data-ccover="${CSS.escape(c.id)}"]`);
+          if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+        }
+      );
     }
   }
+  const paintDebounced = debounce(paint, 150);
+
   function openImport() {
     const body = document.createElement('div');
     body.className = 'form-grid';
@@ -179,6 +230,7 @@ function mountList(outlet) {
       ]
     });
   }
+
   function openMenu(cid) {
     const c = collectionService.get(cid); if (!c) return;
     sheetMenu({
@@ -199,12 +251,14 @@ function mountList(outlet) {
       ]
     });
   }
+
   function playCollection(c) {
     const ids = c.trackIds.filter(x => store.findTrack(x));
     if (!ids.length) { toast(t('collections.emptyPlay'), 'warning'); return; }
     player.setQueue(ids, ids[0]);
     router.navigate('/track/' + ids[0]);
   }
+
   $('[data-create]', view).addEventListener('click', () => openCollectionForm({ onSaved: paint }));
   $('[data-import]', view).addEventListener('click', openImport);
   $('[data-sort]', view).addEventListener('click', () => {
@@ -213,6 +267,7 @@ function mountList(outlet) {
       onChange: ({ key, dir }) => store.setUi({ colSort: key, colSortDir: dir })
     });
   });
+
   grid.addEventListener('click', e => {
     const more = e.target.closest('[data-cmore]');
     if (more) { e.stopPropagation(); openMenu(more.dataset.cmore); return; }
@@ -220,9 +275,11 @@ function mountList(outlet) {
     if (card) router.navigate('/collections/' + card.dataset.cid);
   });
   grid.addEventListener('keydown', e => { if (e.key === 'Enter') { const card = e.target.closest('[data-cid]'); if (card) router.navigate('/collections/' + card.dataset.cid); } });
-  const un = store.subscribe(['collections', 'library', 'ui'], paint);
+
+  const un = store.subscribe(['collections', 'library', 'ui'], paintDebounced,
+    s => [s.collections, s.library.tracks, s.ui.colSearch, s.ui.colSort, s.ui.colSortDir]);
   paint();
-  return () => { un(); sb.destroy(); };
+  return () => { alive = false; un(); sb.destroy(); loader.clear(); };
 }
 
 /* ---------------- ДЕТАЛЬ: АЛЬБОМ ---------------- */
@@ -236,7 +293,11 @@ function mountDetail(outlet, id) {
     $('[data-back]', el).addEventListener('click', () => router.navigate('/collections'));
     return () => {};
   }
+
   const coverUrls = new Map();
+  let alive = true, coverToken = 0, playState = '';
+  const loader = makeLoader(perf.caps().coversConcurrency);
+
   const view = document.createElement('section');
   view.className = 'view col-detail';
   view.innerHTML = `
@@ -262,12 +323,12 @@ function mountDetail(outlet, id) {
 <div class="vlist col-list" data-list></div>
 <div class="empty hidden" data-empty></div>`;
   outlet.appendChild(view);
+
   const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
   const refs = {
     bd: $('[data-bd]', view), cover: $('[data-cover]', view), name: $('[data-name]', view),
     artist: $('[data-artist]', view), meta: $('[data-meta]', view), play: $('[data-play]', view)
   };
-  let coverToken = 0, playState = '';
 
   const vlist = new VirtualList(listEl, (tr, i) => {
     const p = store.get().player;
@@ -281,10 +342,25 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
 <span class="track-dur">${fmtTime(tr.duration)}</span>
 <button class="icon-btn track-more" data-rmore="${i}" aria-label="menu">${icon('more')}</button>
 </div>`;
-  });
-  vlist.onPaint = () => updatePlaying();
+  }, { keyOf: tr => tr.id });
 
-  /* Номер строки ↔ эквалайзер играющего трека — без полного ререндера */
+  vlist.onPaint = items => {
+    updatePlaying();
+    for (const tr of items) {
+      if (coverUrls.has(tr.id)) continue;
+      coverUrls.set(tr.id, null);
+      loader.push(
+        () => tagService.ensureCover(tr),
+        url => {
+          if (!alive || !url) return;
+          coverUrls.set(tr.id, url);
+          const el = listEl.querySelector(`[data-id="${CSS.escape(tr.id)}"] [data-cover]`);
+          if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+        }
+      );
+    }
+  };
+
   function paintRow(row, p) {
     const cur = row.dataset.id === p.currentId;
     row.classList.toggle('is-current', cur);
@@ -299,8 +375,12 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
       if (eq) eq.classList.toggle('is-paused', !p.playing);
     }
   }
-  function updatePlaying() {
+
+  let lastCur = null, lastPlaying = null;
+  function updatePlaying(force = false) {
     const p = store.get().player;
+    if (!force && p.currentId === lastCur && p.playing === lastPlaying) return;
+    lastCur = p.currentId; lastPlaying = p.playing;
     const c = col();
     const ids = c ? c.trackIds : [];
     const active = !!p.currentId && ids.includes(p.currentId);
@@ -314,6 +394,7 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
   }
 
   async function render() {
+    if (!alive) return;
     const c = col(); if (!c) { router.navigate('/collections'); return; }
     const tracks = collectionService.tracksOf(c);
     const { count, duration } = collectionService.totals(c);
@@ -325,20 +406,24 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
       fmtTime(duration),
       ...(yr ? [yr] : [])
     ].map(x => `<span class="col-meta-chip">${esc(x)}</span>`).join('');
+
     const token = ++coverToken;
     try {
       const url = await collectionService.coverUrl(c);
-      if (token !== coverToken) return;
-      if (url) {
-        refs.cover.innerHTML = `<img src="${url}" alt="">`;
+      if (!alive || token !== coverToken) return;
+      refs.cover.innerHTML = url ? `<img src="${url}" alt="">` : icon('disc');
+      const bd = await collectionService.backdropUrl(c);
+      if (!alive || token !== coverToken) return;
+      if (bd && bd.url) {
+        refs.bd.classList.toggle('is-raw', !bd.prebaked);
         refs.bd.onload = () => refs.bd.classList.add('is-visible');
-        refs.bd.src = url;
+        refs.bd.src = bd.url;
       } else {
-        refs.cover.innerHTML = icon('disc');
         refs.bd.classList.remove('is-visible');
         refs.bd.removeAttribute('src');
       }
     } catch (e) { console.warn('[Collections] cover', e); }
+
     vlist.setItems(tracks);
     const showEmpty = tracks.length === 0;
     listEl.classList.toggle('hidden', showEmpty);
@@ -348,9 +433,9 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
 <div class="empty-actions"><button class="btn btn-primary" data-add2>${icon('plus')}<span>${esc(t('collections.addTracks'))}</span></button></div>`;
       $('[data-add2]', emptyEl).addEventListener('click', openPicker);
     }
-    playState = '';
-    updatePlaying();
+    updatePlaying(true);
   }
+  const renderDebounced = debounce(render, 150);
 
   function playAll(shuffle) {
     const c = col();
@@ -360,6 +445,7 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
     player.setQueue(ids, ids[0]);
     router.navigate('/track/' + ids[0]);
   }
+
   function openPicker() {
     const c = col();
     const selected = new Set();
@@ -376,7 +462,8 @@ ${coverHtml(tr, coverUrls.get(tr.id) || null)}
 ${coverHtml(tr, null)}
 <div class="track-meta"><div class="track-title">${esc(tr.title)}</div><div class="track-artist">${esc(tr.artist || t('library.unknownArtist'))}</div></div>
 <span class="track-dur">${fmtTime(tr.duration)}</span>
-</div>`, { rowH: 64 });
+</div>`, { rowH: 64, keyOf: tr => tr.id });
+
     function computeP() {
       const q = body.querySelector('[data-psearch]').value.trim().toLowerCase();
       const inCol = new Set(c.trackIds);
@@ -386,7 +473,10 @@ ${coverHtml(tr, null)}
       body.querySelector('[data-pcount]').textContent = t('collections.selected', { n: selected.size });
     }
     body.querySelector('[data-psearch]').addEventListener('input', debounce(computeP, 180));
-    body.querySelector('[data-pall]').addEventListener('click', () => { filtered.forEach(tr => selected.add(tr.id)); pv.update(); body.querySelector('[data-pcount]').textContent = t('collections.selected', { n: selected.size }); });
+    body.querySelector('[data-pall]').addEventListener('click', () => {
+      filtered.forEach(tr => selected.add(tr.id)); pv.update();
+      body.querySelector('[data-pcount]').textContent = t('collections.selected', { n: selected.size });
+    });
     body.querySelector('[data-plist]').addEventListener('click', e => {
       const row = e.target.closest('[data-pid]'); if (!row) return;
       const tid = row.dataset.pid;
@@ -394,6 +484,7 @@ ${coverHtml(tr, null)}
       pv.update();
       body.querySelector('[data-pcount]').textContent = t('collections.selected', { n: selected.size });
     });
+
     openModal({
       title: t('collections.addTracks'), body, wide: true,
       actions: [
@@ -423,7 +514,8 @@ ${coverHtml(tr, null)}
     await collectionService.reorder(id, dragFrom, Number(row.dataset.idx));
     dragFrom = null; render();
   });
-  listEl.addEventListener('click', async e => {
+
+  listEl.addEventListener('click', e => {
     const more = e.target.closest('[data-rmore]');
     if (more) {
       e.stopPropagation();
@@ -449,6 +541,7 @@ ${coverHtml(tr, null)}
     const c = col();
     player.setQueue(c.trackIds, row.dataset.id);
   });
+
   $('[data-back]', view).addEventListener('click', () => router.navigate('/collections'));
   refs.play.addEventListener('click', () => {
     const p = store.get().player;
@@ -476,8 +569,11 @@ ${coverHtml(tr, null)}
       ]
     });
   });
-  const un1 = store.subscribe(['collections', 'library'], render);
-  const un2 = store.subscribe(['player'], updatePlaying);
+
+  const un1 = store.subscribe(['collections', 'library'], renderDebounced,
+    s => [s.collections, s.library.tracks]);
+  const un2 = store.subscribe(['player'], () => updatePlaying(),
+    s => [s.player.currentId, s.player.playing]);
   render();
-  return () => { un1(); un2(); vlist.destroy(); };
+  return () => { alive = false; un1(); un2(); vlist.destroy(); loader.clear(); };
 }

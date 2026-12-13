@@ -25,7 +25,7 @@ jobs:
       - name: Debug — local plugins present
         run: |
           echo "--- plugins dir ---"; ls -la plugins || true
-          echo "--- file: deps in package.json ---"; grep -n "file:plugins" package.json || true
+          echo "--- file: deps ---"; grep -n "file:plugins" package.json || true
           echo "--- node_modules links ---"; ls -la node_modules/onyx-player node_modules/onyx-saf || true
       - name: Vendor libraries (offline assets)
         run: npm run vendor

@@ -1,13 +1,15 @@
 /* ============================================================
-ONYX · Настройка треков: дашборд полноты, фильтры,
-липкая сортировка с направлением, быстрое исправление.
-Модель проблем — из общего utils/trackHealth.js (единый
-источник правды с настройками). Жанр не считается проблемой.
+ONYX · Настройка треков: дашборд полноты, фильтры, сортировка.
+ОПТИМИЗАЦИЯ: подсчёт проблем и перерисовка — с debounce 200 мс
+и только при реальном изменении треков/фильтров (раньше на каждый
+батч скана шло 1500×5 проверок + сортировка + innerHTML).
+Дашборд красится только при изменившихся числах.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
 import db from '../utils/db.js';
 import tagService from '../services/tagService.js';
+import perf from '../utils/perf.js';
 import VirtualList from '../components/virtualList.js';
 import { openSortSheet } from '../components/sortSheet.js';
 import { FIELDS, FIELD_ICON, issuesOf } from '../utils/trackHealth.js';
@@ -15,10 +17,14 @@ import { icon } from '../utils/icons.js';
 import { $, esc, debounce, collator, baseName } from '../utils/helpers.js';
 import { t } from '../utils/strings.js';
 import { toast } from '../components/modal.js';
+
 const MAX_BADGES = 3;
+
 export function mount(outlet) {
   const ui = () => store.get().ui;
   const coverUrls = new Map();
+  let alive = true;
+
   const view = document.createElement('section');
   view.className = 'view';
   view.innerHTML = `
@@ -48,6 +54,7 @@ export function mount(outlet) {
   outlet.appendChild(view);
   const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
   let visible = [];
+
   function counts() {
     const tracks = store.get().library.tracks;
     const per = {}; FIELDS.forEach(f => per[f] = 0);
@@ -55,20 +62,29 @@ export function mount(outlet) {
     for (const tr of tracks) {
       const iss = issuesOf(tr);
       if (!iss.length) ok++;
-      iss.forEach(f => per[f]++);
+      for (let i = 0; i < iss.length; i++) per[iss[i]]++;
     }
     return { total: tracks.length, ok, bad: tracks.length - ok, per };
   }
+
+  let lastDashSig = '', lastFilterSig = '';
   function renderDash() {
     const c = counts();
     const pct = c.total ? Math.round(c.ok / c.total * 100) : 0;
-    $('[data-ring-num]', view).textContent = pct + '%';
-    $('[data-ring]', view).style.setProperty('--pct', pct);
-    $('[data-total]', view).textContent = c.total;
-    $('[data-ok]', view).textContent = c.ok;
-    $('[data-bad]', view).textContent = c.bad;
-    $('[data-bar]', view).style.width = pct + '%';
+    const dashSig = `${c.total}|${c.ok}|${c.bad}`;
+    if (dashSig !== lastDashSig) {
+      lastDashSig = dashSig;
+      $('[data-ring-num]', view).textContent = pct + '%';
+      $('[data-ring]', view).style.setProperty('--pct', pct);
+      $('[data-total]', view).textContent = c.total;
+      $('[data-ok]', view).textContent = c.ok;
+      $('[data-bad]', view).textContent = c.bad;
+      $('[data-bar]', view).style.width = pct + '%';
+    }
     const f = ui().healthFilter;
+    const filterSig = dashSig + '|' + f + '|' + FIELDS.map(fl => c.per[fl]).join(',');
+    if (filterSig === lastFilterSig) return;
+    lastFilterSig = filterSig;
     const chips = [
       { k: 'issues', label: t('health.filter.issues'), n: c.bad, ic: 'alert' },
       { k: 'all', label: t('health.filter.all'), n: c.total, ic: 'music' },
@@ -78,6 +94,7 @@ export function mount(outlet) {
     $('[data-filters]', view).innerHTML = chips.map(ch =>
       `<button class="chip${f === ch.k ? ' is-active' : ''}" data-filter="${ch.k}">${icon(ch.ic)}<span>${esc(ch.label)}</span><span class="chip-n">${ch.n}</span></button>`).join('');
   }
+
   function compute() {
     const { healthFilter, healthSearch, healthSort, healthSortDir } = ui();
     let tracks = store.get().library.tracks.map(tr => ({ tr, iss: issuesOf(tr) }));
@@ -95,6 +112,7 @@ export function mount(outlet) {
     tracks.sort((a, b) => mul * cmp(a, b));
     visible = tracks;
   }
+
   const vlist = new VirtualList(listEl, x => {
     const tr = x.tr;
     const shown = x.iss.slice(0, MAX_BADGES);
@@ -102,9 +120,10 @@ export function mount(outlet) {
     const badges = x.iss.length
       ? shown.map(f => `<span class="hbadge ${f}">${icon(FIELD_ICON[f])}<span>${esc(t('health.issue.' + f))}</span></span>`).join('') + (rest > 0 ? `<span class="hbadge more">+${rest}</span>` : '')
       : `<span class="hbadge ok">${icon('check')}<span>${esc(t('health.allGood'))}</span>`;
+    const url = coverUrls.get(tr.id);
     return `
 <div class="track-row health-row" data-hid="${esc(tr.id)}">
-<div class="track-cover${tr.coverKey ? '' : ' is-missing'}" data-hcover>${tr.coverKey ? icon('music') : icon('alert')}</div>
+<div class="track-cover${tr.coverKey ? '' : ' is-missing'}" data-hcover>${url ? `<img src="${url}" alt="" loading="lazy">` : (tr.coverKey ? icon('music') : icon('alert'))}</div>
 <div class="track-meta">
 <div class="track-title${tr.title ? '' : ' is-missing'}">${esc(tr.title || tr.name)}</div>
 <div class="track-artist">${esc(tr.artist || t('library.unknownArtist'))}</div>
@@ -112,27 +131,52 @@ export function mount(outlet) {
 </div>
 <button class="btn btn-s health-fix" data-fix="${esc(tr.id)}" title="${esc(t('health.fix'))}">${icon('edit')}<span>${esc(t('health.fix'))}</span></button>
 </div>`;
-  }, { rowVar: '--health-row-h' });
+  }, { rowVar: '--health-row-h', keyOf: x => x.tr.id });
+
+  let coverActive = 0;
+  const coverQueue = [];
+  function pumpCovers() {
+    const max = perf.caps().coversConcurrency;
+    while (coverActive < max && coverQueue.length) {
+      const tr = coverQueue.shift();
+      coverActive++;
+      tagService.ensureCover(tr).then(url => {
+        coverActive--;
+        if (!alive) return;
+        coverUrls.set(tr.id, url || null);
+        if (url) {
+          const el = listEl.querySelector(`[data-hid="${CSS.escape(tr.id)}"] [data-hcover]`);
+          if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+        }
+        pumpCovers();
+      }).catch(() => { coverActive--; coverUrls.set(tr.id, null); pumpCovers(); });
+    }
+  }
   vlist.onPaint = items => {
     for (const x of items) {
       const tr = x.tr;
-      if (!tr.coverKey || coverUrls.has(tr.id)) continue;
-      tagService.coverUrl(tr).then(url => {
-        if (!url) return;
-        coverUrls.set(tr.id, url);
-        const el = listEl.querySelector(`[data-hid="${CSS.escape(tr.id)}"] [data-hcover]`);
-        if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
-      });
+      if (coverUrls.has(tr.id)) continue;
+      coverUrls.set(tr.id, null);
+      coverQueue.push(tr);
     }
+    pumpCovers();
   };
+
+  let lastEmpty = null;
   function refresh() {
+    if (!alive) return;
     renderDash(); compute();
     vlist.setItems(visible);
     const showEmpty = visible.length === 0;
     listEl.classList.toggle('hidden', showEmpty);
     emptyEl.classList.toggle('hidden', !showEmpty);
-    if (showEmpty) emptyEl.innerHTML = `<div class="empty-art">${icon('check')}</div><div class="empty-title">${esc(t('health.nothingTitle'))}</div><div class="empty-text">${esc(t('health.nothingText'))}</div>`;
+    if (showEmpty && lastEmpty !== true) {
+      emptyEl.innerHTML = `<div class="empty-art">${icon('check')}</div><div class="empty-title">${esc(t('health.nothingTitle'))}</div><div class="empty-text">${esc(t('health.nothingText'))}</div>`;
+    }
+    lastEmpty = showEmpty;
   }
+  const refreshDebounced = debounce(refresh, 200);
+
   $('[data-filters]', view).addEventListener('click', e => { const b = e.target.closest('[data-filter]'); if (b) store.setUi({ healthFilter: b.dataset.filter }); });
   $('[data-search]', view).addEventListener('input', debounce(e => store.setUi({ healthSearch: e.target.value }), 200));
   $('[data-sort]', view).addEventListener('click', () => {
@@ -149,12 +193,14 @@ export function mount(outlet) {
     });
   });
   $('[data-back]', view).addEventListener('click', () => router.navigate('/settings'));
+
   listEl.addEventListener('click', e => {
     const fix = e.target.closest('[data-fix]');
     if (fix) { router.navigate('/editor/' + fix.dataset.fix); return; }
     const row = e.target.closest('[data-hid]');
     if (row) router.navigate('/editor/' + row.dataset.hid);
   });
+
   $('[data-fixtitles]', view).addEventListener('click', async () => {
     const patches = store.get().library.tracks.filter(tr => !tr.title || !tr.title.trim()).map(tr => ({ id: tr.id, title: baseName(tr.name) }));
     if (!patches.length) { toast(t('health.titlesOk'), 'info'); return; }
@@ -163,7 +209,9 @@ export function mount(outlet) {
     toast(t('health.titlesFixed', { n: patches.length }), 'success');
     refresh();
   });
-  const un = store.subscribe(['library', 'ui'], refresh);
+
+  const un = store.subscribe(['library', 'ui'], refreshDebounced,
+    s => [s.library.tracks, s.ui.healthFilter, s.ui.healthSearch, s.ui.healthSort, s.ui.healthSortDir]);
   refresh();
-  return () => { un(); vlist.destroy(); };
+  return () => { alive = false; un(); vlist.destroy(); coverQueue.length = 0; };
 }

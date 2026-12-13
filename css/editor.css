@@ -1,7 +1,8 @@
 /* ============================================================
-ONYX · Редактор тегов v3.1 — студийный пульт.
-Фиксы: центровка плейсхолдера обложки, компактный hero
-(обложка слева, предпросмотр справа), не обрезающаяся панель действий.
+ONYX · Редактор тегов — студийный пульт.
+ОПТИМИЗАЦИЯ: липкая панель больше не использует backdrop-filter
+(непрерывный ре-blur области под ней при скролле). Вместо него —
+плотный полупрозрачный слой поверх токена --bg.
 ============================================================ */
 .editor-view { gap: 0; }
 .editor-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 0; flex: none; min-width: 0; }
@@ -12,7 +13,6 @@ border: 1px solid var(--border); border-radius: var(--radius-s); padding: 5px 9p
 .engine-pill svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
 .engine-pill.ok { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .engine-pill.warn { color: var(--warning); border-color: var(--warning); background: var(--warning-soft); }
-
 .editor-scroll { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-4); }
 .editor-card-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3);
 font-size: var(--fs-s); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
@@ -24,7 +24,6 @@ border: 1px solid var(--border); border-radius: var(--radius-s); padding: 2px 7p
 .lg-main { background: var(--accent); box-shadow: 0 0 6px var(--accent-glow); }
 .lg-feat { background: var(--info); }
 .lg-album { background: var(--warning); }
-
 /* --- Hero: обложка слева, живой предпросмотр справа --- */
 .editor-hero { display: grid; grid-template-columns: clamp(116px, 30vw, 200px) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .editor-cover-zone { position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--radius-l); overflow: hidden; cursor: pointer;
@@ -55,10 +54,8 @@ background: var(--surface-3); display: flex; align-items: center; justify-conten
 .editor-filechip { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2);
 background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-s); padding: 6px 9px;
 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--space-3); }
 .editor-fields .field:first-child { grid-column: 1 / -1; }
-
 /* --- Авторство: чип-инпуты --- */
 .editor-credits { display: flex; flex-direction: column; gap: var(--space-4); }
 .taginput { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
@@ -95,7 +92,6 @@ color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: no
 .taginput-item.is-new .taginput-name { color: var(--accent); }
 .taginput-meta { flex: none; font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .taginput-sub { font-size: var(--fs-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .editor-collabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .collab-add { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap-s); padding: 0 var(--space-3);
 border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
@@ -104,13 +100,11 @@ font-size: var(--fs-s); font-weight: 700; transition: all var(--motion-fast) var
 .collab-add:active { transform: scale(0.95); }
 .collab-add svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
 .collab-add span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .editor-preview { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3);
 background: var(--surface-2); border: 1px dashed var(--border-strong); border-radius: var(--radius-m); font-size: var(--fs-s); }
 .editor-preview > svg { width: var(--icon); height: var(--icon); flex: none; color: var(--accent); margin-top: 2px; }
 .editor-preview b { color: var(--text-1); word-break: break-word; }
 .editor-preview .muted { word-break: break-word; }
-
 /* --- Сохранение --- */
 .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .mode-card { display: flex; align-items: flex-start; gap: var(--space-2); text-align: left; padding: var(--space-3);
@@ -127,12 +121,14 @@ transition: border-color var(--motion-fast), background var(--motion-fast), box-
 .editor-name-row { display: flex; gap: var(--space-2); align-items: center; }
 .editor-name-row .input { flex: 1; font-variant-numeric: tabular-nums; }
 .editor-progress { margin-top: var(--space-3); }
-
-/* --- Липкая панель действий: Save забирает всё свободное место --- */
+.editor-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+.editor-actions .btn { flex: 1 1 auto; }
+/* --- Липкая панель: плотный слой вместо backdrop-filter --- */
 .editor-bar { flex: none; display: flex; align-items: center; gap: var(--space-2);
 padding: var(--space-3) 0 calc(var(--safe-b) + var(--space-3)); border-top: 1px solid var(--border);
-background: var(--bg); background: color-mix(in srgb, var(--bg) 86%, transparent);
-backdrop-filter: blur(10px); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25); }
+background: color-mix(in srgb, var(--bg) 94%, transparent);
+box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.22); }
+[data-perf="low"] .editor-bar { background: var(--bg); box-shadow: none; }
 .editor-bar .grow { display: none; }
 .editor-bar [data-cancel] { flex: 0 0 auto; }
 .editor-bar [data-save] { flex: 1 1 auto; min-width: 0; }
@@ -140,7 +136,6 @@ backdrop-filter: blur(10px); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25); }
 background: var(--warning-soft); border: 1px solid var(--warning); border-radius: var(--radius-s); padding: 5px 9px; max-width: 40%; }
 .dirty-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirty-chip svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
-
 @media (max-width: 480px) {
 .mode-cards { grid-template-columns: 1fr; }
 .editor-cover-hint span { display: none; }

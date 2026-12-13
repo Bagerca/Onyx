@@ -1,13 +1,10 @@
 /* ============================================================
 ONYX · Подготовка Android-проекта в CI.
-Папка android/ в .gitignore и генерируется заново на каждом
-билде, поэтому всё чинится скриптом, а не руками:
 1) разрешения в манифесте приложения;
 2) миграция старых Capacitor-плагинов под AGP 8;
-3) СТРАХОВКА (баг №2): проверка, что локальные Kotlin-плагины
-   onyx-player и onyx-saf реально подключены в
-   capacitor.settings.gradle. С флагом --require-plugins
-   отсутствующий плагин = FAIL сборки (битый APK не уедет в релиз).
+3) СТРАХОВКА: локальные Kotlin-плагины обязаны быть подключены.
+   С флагом --require-plugins отсутствие = FAIL сборки, чтобы
+   битый APK больше никогда не уезжал в релиз.
 Идемпотентно. Запуск: node scripts/ci-prepare-android.mjs
 ============================================================ */
 import fs from 'node:fs';
@@ -82,10 +79,8 @@ function patchLegacyPlugins() {
   console.log(`[ci-android] плагинов проверено: ${total}, пропатчено: ${patched}`);
 }
 
-/* --- Страховка: локальные Kotlin-плагины обязаны быть в сборке --- */
 function assertLocalPlugins() {
   console.log('[ci-android] проверка локальных Kotlin-плагинов…');
-  /* 1) исходники на месте? */
   for (const p of REQUIRED_PLUGINS) {
     const gradle = path.join('plugins', p, 'android', 'build.gradle');
     const pkg = path.join('plugins', p, 'package.json');
@@ -96,24 +91,22 @@ function assertLocalPlugins() {
     }
     console.log('[ci-android] ✓ исходники ' + p);
   }
-  /* 2) подключены в settings.gradle? */
   if (!fs.existsSync(SETTINGS)) {
     if (REQUIRE_PLUGINS) {
       console.error('[ci-android] FAIL: capacitor.settings.gradle не найден после cap sync.');
       process.exit(1);
     }
-    console.warn('[ci-android] settings.gradle пока нет — проверка подключения пропущена (запустите с --require-plugins после cap sync).');
+    console.warn('[ci-android] settings.gradle пока нет — проверка подключения пропущена.');
     return;
   }
   const settings = fs.readFileSync(SETTINGS, 'utf8');
   const missing = REQUIRED_PLUGINS.filter(p => !settings.includes(`:${p}`));
   if (missing.length) {
     console.error('[ci-android] FAIL: плагины не подключены в capacitor.settings.gradle: ' + missing.join(', '));
-    console.error('[ci-android] Проверьте, что в package.json есть file:-зависимости:');
+    console.error('[ci-android] Проверьте file:-зависимости в package.json:');
     console.error('[ci-android]   "onyx-player": "file:plugins/onyx-player"');
     console.error('[ci-android]   "onyx-saf": "file:plugins/onyx-saf"');
-    console.error('[ci-android] и что npm install отработал без ошибок. Текущий settings.gradle:');
-    console.error(settings);
+    console.error('[ci-android] Текущий settings.gradle:\n' + settings);
     process.exit(1);
   }
   REQUIRED_PLUGINS.forEach(p => console.log('[ci-android] ✓ подключён :' + p));

@@ -1,8 +1,8 @@
 /* ============================================================
 ONYX · Слой 1 — КОНТРАКТ ТОКЕНОВ.
-Размеры текучие (clamp) + три ступени плотности:
-auto (адаптив по вьюпорту), comfortable, compact.
-Новое: токены плеера v2 (--player-*).
+Размеры текучие (clamp) + три ступени плотности.
+Новое: ступени производительности [data-perf] — гасят дорогие
+GPU-эффекты и укорачивают анимации на слабых устройствах.
 ============================================================ */
 :root {
 /* Типографика — текучая */
@@ -44,7 +44,7 @@ auto (адаптив по вьюпорту), comfortable, compact.
 --wave-h: clamp(104px, 30vw, 150px);
 --icon: clamp(18px, 5vw, 22px);
 --icon-s: clamp(14px, 4vw, 16px);
-/* Плеер v2: обложка-герой и живой фон */
+/* Плеер: обложка-герой и живой фон */
 --player-cover: min(clamp(240px, 78vw, 360px), 42dvh);
 --player-blur: clamp(26px, 8vw, 40px);
 --player-backdrop-opacity: 0.6;
@@ -104,4 +104,19 @@ auto (адаптив по вьюпорту), comfortable, compact.
 --icon: 18px; --icon-s: 14px;
 --player-cover: min(300px, 36dvh); --player-blur: 26px;
 }
+}
+/* --- Производительность: экономный тир ---
+Фон приходит уже размытым (pre-baked), фильтры не нужны.
+Анимации короче, тени дешевле, свечения приглушены. */
+[data-perf="low"] {
+--motion-fast: 90ms; --motion-med: 150ms; --motion-slow: 240ms;
+--player-blur: 0px;
+--player-backdrop-opacity: 0.5;
+--shadow-1: 0 2px 8px rgba(0,0,0,0.35);
+--shadow-2: 0 6px 18px rgba(0,0,0,0.45);
+--glow-accent: 0 0 12px var(--accent-glow);
+}
+[data-perf="mid"] {
+--motion-fast: 120ms; --motion-med: 200ms; --motion-slow: 340ms;
+--player-blur: 0px;
 }

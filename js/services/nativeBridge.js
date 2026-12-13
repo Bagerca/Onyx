@@ -2,14 +2,11 @@
 ONYX · Нативный мост. Гарантирует наличие JS-обёрток плагинов
 в window.Capacitor.Plugins без бандлера (через import map).
 В браузере no-op. Каждый плагин опционален — ядро не ломается.
-Локальные Kotlin-плагины (OnyxPlayer, ScopedStorage) не имеют
-npm-модуля: регистрируются через registerPlugin из core.
 
 ВАЖНО: registerPlugin создаёт JS-прокси даже если нативного
-плагина нет в APK. Поэтому реальное наличие проверяем по
-window.Capacitor.PluginHeaders (его заполняет нативный мост).
-Возвращаем диагностику, чтобы app.js показал громкое
-предупреждение вместо тихой деградации.
+плагина нет в APK. Реальное наличие проверяем по PluginHeaders
+(его заполняет нативный мост) и возвращаем диагностику, чтобы
+app.js показал громкое предупреждение вместо тихой деградации.
 ============================================================ */
 import { isNative } from '../utils/helpers.js';
 
@@ -34,7 +31,6 @@ async function registerLocal(name) {
   }
 }
 
-/* Реально ли нативный плагин присутствует в APK (по PluginHeaders). */
 function nativePresent(name) {
   const headers = (window.Capacitor && window.Capacitor.PluginHeaders) || [];
   return headers.some(h => h && h.name === name);
@@ -62,11 +58,8 @@ export async function initNativeBridge() {
     if (nativePresent(name)) diag.presentLocal.push(name);
     else diag.missingLocal.push(name);
   }
-  if (diag.missingLocal.length) {
-    console.error('[NativeBridge] НАТИВНЫЕ МОДУЛИ ОТСУТСТВУЮТ В APK:', diag.missingLocal.join(', '));
-  } else {
-    console.log('[NativeBridge] все локальные плагины на месте:', diag.presentLocal.join(', '));
-  }
+  if (diag.missingLocal.length) console.error('[NativeBridge] НАТИВНЫЕ МОДУЛИ ОТСУТСТВУЮТ В APK:', diag.missingLocal.join(', '));
+  else console.log('[NativeBridge] локальные плагины на месте:', diag.presentLocal.join(', '));
   return diag;
 }
 

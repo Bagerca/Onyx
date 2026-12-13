@@ -10,19 +10,19 @@ import kotlin.math.pow
 
 /**
  * ONYX · Системные аудио-эффекты поверх audio-session ExoPlayer.
- * Equalizer / BassBoost / LoudnessEnhancer / Visualizer.
  *
- * ExoPlayer пересоздаёт audio-session при смене вывода/формата —
- * эффекты обязаны перечепиться (attach), иначе DSP молча отваливается.
- * Желаемое состояние кэшируется здесь и переживает переподключение.
- * Каждый эффект создаётся независимо: капризы конкретного устройства
- * не роняют остальные.
+ * ОПТИМИЗАЦИЯ: Visualizer больше не работает на максимальной
+ * частоте (getMaxCaptureRate = 20000 mHz = 20/с). Берём 12/с и
+ * троттлим события до ~14/с — этого достаточно для плавных полос,
+ * но заметно меньше FFT-работы, JSON через мост и пробуждений CPU.
+ * Повторный attach с тем же session не пересоздаёт Visualizer.
  */
 class AudioEffects {
-
     companion object {
         private const val TAG = "OnyxFX"
         const val FFT_BANDS = 16
+        private const val CAPTURE_RATE_MHZ = 12000   // 12 кадров/с
+        private const val FFT_MIN_INTERVAL_MS = 70L  // ≤14 событий/с в JS
     }
 
     private var equalizer: Equalizer? = null
@@ -30,6 +30,7 @@ class AudioEffects {
     private var loudness: LoudnessEnhancer? = null
     private var visualizer: Visualizer? = null
     private var sessionId = 0
+    private var visualizerSession = 0
 
     var enabled = false
         private set
@@ -43,14 +44,13 @@ class AudioEffects {
     private var fftEdges: IntArray? = null
     private var lastFftAt = 0L
 
-    /** Колбэк FFT-полос (16 значений 0..1) — уходит в JS через плагин. */
     var onFft: ((FloatArray) -> Unit)? = null
 
     val eqAvailable: Boolean get() = equalizer != null
 
-    /** Пересоздание всех эффектов на новой audio-session. */
     fun attach(newSessionId: Int) {
-        release()
+        val sameSession = newSessionId == sessionId && sessionId > 0
+        releaseExceptVisualizer()
         if (newSessionId <= 0) {
             Log.w(TAG, "audio-session не задан — эффекты ждут первого трека")
             return
@@ -81,7 +81,13 @@ class AudioEffects {
         } catch (e: Exception) {
             Log.w(TAG, "LoudnessEnhancer недоступен", e)
         }
-        if (visualizerWanted) attachVisualizer()
+        if (visualizerWanted) {
+            if (sameSession && visualizer != null && visualizerSession == sessionId) {
+                Log.i(TAG, "Visualizer уже на session=$sessionId — не пересоздаю")
+            } else {
+                attachVisualizer()
+            }
+        }
     }
 
     private fun clampLevel(eq: Equalizer, level: Short): Short {
@@ -98,7 +104,6 @@ class AudioEffects {
     fun setBand(band: Int, levelMb: Short) {
         val eq = equalizer
         if (eq == null) {
-            // Эффект ещё не создан (нет трека) — кэшируем желание
             val arr = levels ?: ShortArray(5)
             if (band in arr.indices) arr[band] = levelMb
             levels = arr
@@ -134,23 +139,30 @@ class AudioEffects {
         }
     }
 
-    // TODO: Future Enhancement — UI-слайдер LoudnessEnhancer (системная замена RMS-нормализации)
+    // TODO: Future Enhancement — UI-слайдер LoudnessEnhancer
     fun setLoudness(gainMb: Int) {
         loudnessGain = gainMb.coerceIn(0, 3000)
         try { loudness?.setTargetGain(loudnessGain) } catch (e: Exception) { Log.w(TAG, "setLoudness", e) }
     }
 
     fun setVisualizerEnabled(value: Boolean) {
+        if (value == visualizerWanted && (value == (visualizer != null))) return
         visualizerWanted = value
         if (value) {
             if (sessionId > 0) attachVisualizer()
         } else {
-            try { visualizer?.release() } catch (_: Exception) {}
-            visualizer = null
+            releaseVisualizer()
+            Log.i(TAG, "Visualizer выключен — FFT не считается")
         }
     }
 
-    /** Снимок состояния для JS (событие "eq" / метод getEq). */
+    private fun releaseVisualizer() {
+        try { visualizer?.enabled = false } catch (_: Exception) {}
+        try { visualizer?.release() } catch (_: Exception) {}
+        visualizer = null
+        visualizerSession = 0
+    }
+
     fun info(): Map<String, Any?> {
         val eq = equalizer
         val bands = ArrayList<Map<String, Any?>>()
@@ -187,8 +199,7 @@ class AudioEffects {
     }
 
     private fun attachVisualizer() {
-        try { visualizer?.release() } catch (_: Exception) {}
-        visualizer = null
+        releaseVisualizer()
         try {
             val v = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
@@ -199,20 +210,20 @@ class AudioEffects {
                 override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {
                     if (fft == null) return
                     val now = System.currentTimeMillis()
-                    if (now - lastFftAt < 40) return // ≤25 событий/с — мост не захлёбывается
+                    if (now - lastFftAt < FFT_MIN_INTERVAL_MS) return
                     lastFftAt = now
                     onFft?.invoke(fftToBands(fft))
                 }
-            }, Visualizer.getMaxCaptureRate(), false, true)
+            }, minOf(Visualizer.getMaxCaptureRate(), CAPTURE_RATE_MHZ), false, true)
             v.enabled = true
             visualizer = v
-            Log.i(TAG, "Visualizer активен (FFT ${v.captureSize})")
+            visualizerSession = sessionId
+            Log.i(TAG, "Visualizer активен (FFT ${v.captureSize}, ${CAPTURE_RATE_MHZ / 1000}/с)")
         } catch (e: Exception) {
             Log.w(TAG, "Visualizer недоступен (RECORD_AUDIO не выдан?)", e)
         }
     }
 
-    /** Лог-раскладка 40 Гц … 16 кГц в индексы FFT-бинов. */
     private fun buildEdges(sampleRateHz: Double, bins: Int): IntArray {
         val nyquist = sampleRateHz / 2.0
         val binHz = nyquist / bins
@@ -250,14 +261,18 @@ class AudioEffects {
         return out
     }
 
-    fun release() {
+    private fun releaseExceptVisualizer() {
         try { equalizer?.release() } catch (_: Exception) {}
         try { bassBoost?.release() } catch (_: Exception) {}
         try { loudness?.release() } catch (_: Exception) {}
-        try { visualizer?.release() } catch (_: Exception) {}
         equalizer = null
         bassBoost = null
         loudness = null
-        visualizer = null
+    }
+
+    fun release() {
+        releaseExceptVisualizer()
+        releaseVisualizer()
+        sessionId = 0
     }
 }
