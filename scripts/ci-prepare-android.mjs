@@ -3,9 +3,11 @@ ONYX · Подготовка Android-проекта в CI.
 Папка android/ в .gitignore и генерируется заново на каждом
 билде, поэтому всё чинится скриптом, а не руками:
 1) разрешения в манифесте приложения;
-2) миграция старых Capacitor-плагинов под AGP 8:
-   namespace, package="" из манифеста, jcenter → mavenCentral,
-   lintOptions → lint, compileSdk → 35, снятие buildToolsVersion.
+2) миграция старых Capacitor-плагинов под AGP 8;
+3) СТРАХОВКА (баг №2): проверка, что локальные Kotlin-плагины
+   onyx-player и onyx-saf реально подключены в
+   capacitor.settings.gradle. С флагом --require-plugins
+   отсутствующий плагин = FAIL сборки (битый APK не уедет в релиз).
 Идемпотентно. Запуск: node scripts/ci-prepare-android.mjs
 ============================================================ */
 import fs from 'node:fs';
@@ -14,6 +16,9 @@ import path from 'node:path';
 const MANIFEST = 'android/app/src/main/AndroidManifest.xml';
 const SETTINGS = 'android/capacitor.settings.gradle';
 const TARGET_SDK = 35;
+const REQUIRE_PLUGINS = process.argv.includes('--require-plugins');
+const REQUIRED_PLUGINS = ['onyx-player', 'onyx-saf'];
+
 const PERMS = [
   ['android.permission.INTERNET', ''],
   ['android.permission.READ_MEDIA_AUDIO', ''],
@@ -34,7 +39,7 @@ function injectPermissions() {
   if (!missing.length) { console.log('[ci-android] разрешения уже на месте'); return; }
   if (!/<application/.test(xml)) { console.error('[ci-android] тег <application> не найден'); process.exit(1); }
   const block = missing.map(([n, extra]) => `    <uses-permission android:name="${n}"${extra} />`).join('\n');
-  xml = xml.replace('<application', block + '\n    <application');
+  xml = xml.replace('<application', block + '\n<application');
   fs.writeFileSync(MANIFEST, xml);
   missing.forEach(([n]) => console.log('[ci-android] + ' + n));
 }
@@ -60,7 +65,7 @@ function patchLegacyPlugins() {
     let g = fs.readFileSync(gradlePath, 'utf8');
     const before = g;
     if (pkg && !/\bnamespace\s*=?\s*['"]/.test(g)) {
-      g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
+      g = g.replace(/android\s*\{/, `android {\nnamespace "${pkg}"`);
     }
     g = g.replace(/jcenter\(\)/g, 'mavenCentral()');
     g = g.replace(/\blintOptions\b/g, 'lint');
@@ -77,6 +82,44 @@ function patchLegacyPlugins() {
   console.log(`[ci-android] плагинов проверено: ${total}, пропатчено: ${patched}`);
 }
 
+/* --- Страховка: локальные Kotlin-плагины обязаны быть в сборке --- */
+function assertLocalPlugins() {
+  console.log('[ci-android] проверка локальных Kotlin-плагинов…');
+  /* 1) исходники на месте? */
+  for (const p of REQUIRED_PLUGINS) {
+    const gradle = path.join('plugins', p, 'android', 'build.gradle');
+    const pkg = path.join('plugins', p, 'package.json');
+    if (!fs.existsSync(gradle) || !fs.existsSync(pkg)) {
+      console.error(`[ci-android] FAIL: нет исходников плагина ${p} (${gradle}).`);
+      console.error('[ci-android] Убедитесь, что папка plugins/ закоммичена в репозиторий.');
+      process.exit(1);
+    }
+    console.log('[ci-android] ✓ исходники ' + p);
+  }
+  /* 2) подключены в settings.gradle? */
+  if (!fs.existsSync(SETTINGS)) {
+    if (REQUIRE_PLUGINS) {
+      console.error('[ci-android] FAIL: capacitor.settings.gradle не найден после cap sync.');
+      process.exit(1);
+    }
+    console.warn('[ci-android] settings.gradle пока нет — проверка подключения пропущена (запустите с --require-plugins после cap sync).');
+    return;
+  }
+  const settings = fs.readFileSync(SETTINGS, 'utf8');
+  const missing = REQUIRED_PLUGINS.filter(p => !settings.includes(`:${p}`));
+  if (missing.length) {
+    console.error('[ci-android] FAIL: плагины не подключены в capacitor.settings.gradle: ' + missing.join(', '));
+    console.error('[ci-android] Проверьте, что в package.json есть file:-зависимости:');
+    console.error('[ci-android]   "onyx-player": "file:plugins/onyx-player"');
+    console.error('[ci-android]   "onyx-saf": "file:plugins/onyx-saf"');
+    console.error('[ci-android] и что npm install отработал без ошибок. Текущий settings.gradle:');
+    console.error(settings);
+    process.exit(1);
+  }
+  REQUIRED_PLUGINS.forEach(p => console.log('[ci-android] ✓ подключён :' + p));
+}
+
 injectPermissions();
 patchLegacyPlugins();
-console.log('[ci-android] Android-проект готов к сборке');
+assertLocalPlugins();
+console.log('[ci-android] Android-проект готов к сборке' + (REQUIRE_PLUGINS ? ' (плагины подтверждены)' : ''));

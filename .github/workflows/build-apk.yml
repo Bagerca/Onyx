@@ -22,6 +22,11 @@ jobs:
         run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
       - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Debug — local plugins present
+        run: |
+          echo "--- plugins dir ---"; ls -la plugins || true
+          echo "--- file: deps in package.json ---"; grep -n "file:plugins" package.json || true
+          echo "--- node_modules links ---"; ls -la node_modules/onyx-player node_modules/onyx-saf || true
       - name: Vendor libraries (offline assets)
         run: npm run vendor
       - name: Build web assets
@@ -34,6 +39,10 @@ jobs:
         run: npm run native
       - name: Sync Capacitor
         run: npx cap sync android
+      - name: Verify local Kotlin plugins are linked (fail-fast)
+        run: node scripts/ci-prepare-android.mjs --require-plugins
+      - name: Debug — capacitor.settings.gradle
+        run: cat android/capacitor.settings.gradle || true
       - name: Assemble debug APK
         run: |
           cd android

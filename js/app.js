@@ -6,6 +6,8 @@ ONYX · Точка входа. Мини-плеер v3.2: overlay над конт
 Уведомления: POST_NOTIFICATIONS запрашивается на старте (native),
 не блокируя загрузку интерфейса. Версия — из config.js.
 Новое: маршрут #/equalizer + инициализация equalizerService.
+Диагностика: если локальные Kotlin-плагины не попали в APK,
+показываем громкое предупреждение (не тихую деградацию).
 ============================================================ */
 import store from './store.js';
 import router from './router.js';
@@ -93,14 +95,12 @@ function wireMini(shell) {
     mini.classList.toggle('hidden', !show);
     document.documentElement.style.setProperty('--mini-inset', show ? 'calc(var(--mini-h) + var(--space-3))' : '0px');
   }
-
   function setArmed(armed) {
     if (armed === lastArmed) return;
     lastArmed = armed;
     mini.classList.toggle('is-armed', armed);
     refs.dismissIc.innerHTML = icon(armed ? 'trash' : 'close');
   }
-
   function clearSwipe() {
     mini.style.transform = ''; mini.style.opacity = '';
     mini.style.removeProperty('--swipe');
@@ -108,7 +108,6 @@ function wireMini(shell) {
     lastArmed = false;
     refs.dismissIc.innerHTML = icon('close');
   }
-
   function paint() {
     const p = store.get().player;
     const tr = p.currentId && store.findTrack(p.currentId);
@@ -126,9 +125,7 @@ function wireMini(shell) {
     refs.progress.style.width = (p.duration ? Math.min(100, p.position / p.duration * 100) : 0) + '%';
     if (!drag && !dismissing) clearSwipe();
   }
-
   function resetStyles() { clearSwipe(); mini.classList.remove('is-dragging'); }
-
   function dismiss(dir) {
     if (dismissing) return;
     dismissing = true;
@@ -161,7 +158,6 @@ function wireMini(shell) {
     if (dismissing || e.button !== 0) return;
     drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), dx: 0, dy: 0, w: mini.offsetWidth || 320, active: false };
   });
-
   window.addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
     drag.dx = e.clientX - drag.x0;
@@ -185,7 +181,6 @@ function wireMini(shell) {
     mini.style.setProperty('--swipe', p.toFixed(3));
     setArmed(Math.abs(drag.dx) > drag.w * 0.35);
   });
-
   function endDrag(e) {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     const wasActive = drag.active;
@@ -204,17 +199,14 @@ function wireMini(shell) {
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 350);
   }
-
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
-
   mini.addEventListener('click', e => {
     if (e.target.closest('[data-mini-play], [data-mini-next]')) return;
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
     const id = store.get().player.currentId;
     if (id) { console.log('[Mini] tap → player'); router.navigate('/track/' + id); }
   });
-
   refs.play.addEventListener('click', e => { e.stopPropagation(); if (!suppressClick) player.playPause(); });
   $('[data-mini-next]', shell).addEventListener('click', e => { e.stopPropagation(); if (!suppressClick) player.next(); });
   mini.addEventListener('keydown', e => { if (e.key === 'Enter') { const id = store.get().player.currentId; if (id) router.navigate('/track/' + id); } });
@@ -248,7 +240,14 @@ async function boot() {
         console.log('[Onyx] legacy demo-библиотека удалена');
       }
     } catch (e) { console.warn('[Onyx] demo cleanup', e); }
-    await initNativeBridge();
+
+    const nativeDiag = await initNativeBridge();
+    // Громкая диагностика: если Kotlin-плагины не попали в APK — не молчим.
+    if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
+      console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
+      toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
+    }
+
     // Android 13+: без POST_NOTIFICATIONS медиа-уведомление не показывается.
     // Не блокируем старт — звук и UI работают даже при отказе.
     if (isNative()) {
@@ -296,11 +295,10 @@ async function boot() {
     window.addEventListener('unhandledrejection', e => report(e.reason && e.reason.message || e.reason));
     window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
     requestAnimationFrame(() => { const splash = $('#splash'); if (splash) { splash.classList.add('is-done'); setTimeout(() => splash.remove(), 500); } });
-    window.__ONYX__ = { store, db, player, router, version: APP_VERSION };
+    window.__ONYX__ = { store, db, player, router, version: APP_VERSION, nativeDiag };
   } catch (e) {
     console.error('[Onyx] фатальная ошибка boot', e);
     $('#app').innerHTML = `<div class="empty" style="height:100%"><div class="empty-title">Onyx не смог запуститься</div><div class="empty-text">${esc(String(e && e.message || e))}</div></div>`;
   }
 }
-
 boot();
