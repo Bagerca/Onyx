@@ -1,0 +1,92 @@
+/* ============================================================
+   ONYX · Player Sheet — шторка очереди (<dialog>, top-layer).
+   Скроллбар списка — в палитре приложения, не браузерный.
+   ============================================================ */
+
+dialog.pv-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: none;
+  max-height: 78dvh;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+}
+dialog.pv-sheet::backdrop { background: var(--scrim); }
+.pv-sheet-in {
+  display: flex;
+  flex-direction: column;
+  max-height: 78dvh;
+  background: var(--surface-1);
+  border-top: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding-bottom: var(--safe-b);
+  animation: pv-sheet-up var(--motion-med) var(--ease);
+}
+@keyframes pv-sheet-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+.pv-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.pv-sheet-head h2 { flex: 1; font-size: var(--fs-l); font-weight: 700; }
+.pv-sheet-count { color: var(--text-3); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.pv-qlist {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) var(--surface-2);
+}
+.pv-qlist::-webkit-scrollbar { width: 8px; }
+.pv-qlist::-webkit-scrollbar-track { background: var(--surface-2); border-radius: 8px; }
+.pv-qlist::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 8px; }
+.pv-qrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--row-h);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+.pv-qrow:active { background: var(--surface-2); }
+.pv-qrow.is-current { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.pv-qrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pv-qrow-main b { font-size: var(--fs-m); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-qrow-main i { font-style: normal; color: var(--text-2); font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-qrow-dur { flex: none; color: var(--text-3); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.pv-qrow-empty { padding: var(--space-4); text-align: center; color: var(--text-3); }
+.pv-sheet-foot { padding: var(--space-2) var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
+.pv-sheet-clear {
+  width: 100%;
+  min-height: var(--tap);
+  border-radius: var(--radius-m);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease);
+}
+.pv-sheet-clear:active { transform: scale(0.98); background: var(--surface-3); }
+
+[data-perf="low"] .pv-sheet-in { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pv-sheet-in { animation: none; } }

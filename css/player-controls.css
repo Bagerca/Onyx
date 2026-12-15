@@ -1,0 +1,270 @@
+/* ============================================================
+   ONYX · Player Controls — прогресс, транспорт, громкость, чипы.
+   Прогресс потребляет --pv-p ТОЛЬКО через transform (fill и
+   thumb-carrier) — кадр не вызывает layout. Все размеры —
+   clamp-токены плотности, все цвета — токены темы.
+   ============================================================ */
+
+/* - Прогресс - */
+.pv-progress { display: flex; flex-direction: column; gap: var(--space-1); }
+.pv-seek-wrap { position: relative; height: var(--tap-s); display: flex; align-items: center; }
+.pv-seek-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.pv-seek-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--pv-p, 0));
+  will-change: transform;
+}
+/* Carrier во всю ширину дорожки: translateX(%) считается от его
+   собственной ширины = ширине трека → thumb едет без left/layout */
+.pv-seek-thumb-carrier {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(calc(var(--pv-p, 0) * 100%));
+  will-change: transform;
+}
+.pv-seek-thumb {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 10px var(--accent-glow);
+  transition: width var(--motion-fast) var(--ease), height var(--motion-fast) var(--ease);
+}
+.pv-seek-wrap.is-dragging .pv-seek-thumb { width: 20px; height: 20px; }
+.pv-seek {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.pv-bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: calc(var(--pv-bubble-x, 0) * 100%);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: var(--radius-m);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text-1);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.pv-times {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+/* - Транспорт - */
+.pv-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+}
+.pv-tbtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    transform var(--motion-fast) var(--ease),
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease),
+    box-shadow var(--motion-med) var(--ease);
+}
+.pv-tbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pv-tbtn:active { transform: scale(0.92); }
+.pv-tbtn svg { width: var(--icon); height: var(--icon); }
+
+.pv-tbtn--mode { width: var(--tap); height: var(--tap); }
+.pv-tbtn--mode svg { width: var(--icon-s); height: var(--icon-s); }
+.pv-tbtn--mode:active { background: var(--surface-2); }
+.pv-tbtn--mode.is-on { color: var(--accent); }
+.pv-tbtn--mode.is-on::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translateX(-50%);
+}
+.pv-repeat-one {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 13px;
+  height: 13px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.pv-tbtn--main {
+  width: var(--ctrl-btn);
+  height: var(--ctrl-btn);
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+.pv-tbtn--main:active { background: var(--surface-3); }
+
+.pv-tbtn--play {
+  width: var(--play-btn);
+  height: var(--play-btn);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--glow-accent);
+}
+.pv-tbtn--play svg { width: calc(var(--icon) * 1.35); height: calc(var(--icon) * 1.35); }
+.pv-tbtn--play[data-state="play"] svg { transform: translateX(2px); }
+.pv-tbtn--play:active { transform: scale(0.94); }
+.pv-tbtn--play::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.pv-root.is-playing .pv-tbtn--play::before { animation: pv-play-ring 2.6s var(--ease) infinite; }
+@keyframes pv-play-ring {
+  0%   { opacity: 0.45; transform: scale(0.92); }
+  70%  { opacity: 0;    transform: scale(1.12); }
+  100% { opacity: 0;    transform: scale(1.12); }
+}
+
+@media (hover: hover) {
+  .pv-tbtn--main:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  .pv-tbtn--mode:hover { color: var(--text-1); }
+  .pv-tbtn--mode.is-on:hover { color: var(--accent); }
+  .pv-icon-btn:hover { background: var(--surface-2); }
+  .pv-chip:hover { background: var(--surface-3); border-color: var(--border-strong); }
+}
+
+/* - Громкость - */
+.pv-volume { display: flex; align-items: center; gap: var(--space-2); }
+.pv-vol-btn { width: var(--tap-s); height: var(--tap-s); color: var(--text-2); }
+.pv-vol-btn svg { width: var(--icon-s); height: var(--icon-s); }
+.pv-vol-btn[aria-pressed="true"] { color: var(--accent); }
+.pv-vol-wrap { position: relative; flex: 1; height: var(--tap-s); display: flex; align-items: center; min-width: 0; }
+.pv-vol-track { position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--surface-3); }
+.pv-vol-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--pv-v, 0.5));
+  will-change: transform;
+}
+.pv-vol {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.pv-vol-pct {
+  flex: none;
+  min-width: 3.5ch;
+  text-align: right;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+/* - Действия: два равношироких чипа - */
+.pv-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto;
+}
+.pv-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-m);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    transform var(--motion-fast) var(--ease),
+    background-color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
+}
+.pv-chip svg { width: var(--icon-s); height: var(--icon-s); color: var(--accent); flex: none; }
+.pv-chip:active { transform: scale(0.97); background: var(--surface-3); }
+.pv-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* - Тиры - */
+[data-perf="low"] .pv-tbtn--play { box-shadow: none; }
+[data-perf="low"] .pv-root.is-playing .pv-tbtn--play::before { animation: none; opacity: 0; }
+[data-perf="low"] .pv-seek-thumb { box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-root.is-playing .pv-tbtn--play::before { animation: none; }
+}
+
+@media (min-width: 760px) {
+  .pv-transport { justify-content: flex-start; }
+  .pv-actions { margin: 0; }
+}

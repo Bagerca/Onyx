@@ -1,20 +1,15 @@
 // js/views/editorView.js
 /* ============================================================
 ONYX · Редактор тегов — «студийный пульт», без дублей.
-· Обложка — ОДНА зона: тап меняет файл, крестик в углу убирает.
-· Имя файла показывается ровно один раз — в поле сохранения.
-· «Как в библиотеке» — живой WYSIWYG строки списка.
-· «В файл будет записано» — реальные строки TPE1/TALB.
-· FFmpeg грузится только при сохранении, не при открытии экрана.
-НОВОЕ: в режиме «Перезаписать оригинал» имя применяется к САМОМУ
-файлу (SAF renameDocument / web copy+delete). Подсказка под полем
-имени живая: показывает будущее переименование. После переименования
-id трека переносится в индексе/коллекциях/очереди, редактор продолжает
-работать с новым треком, играющий плеер пересинхронизируется.
+· Обложка — одна зона: тап меняет файл, крестик убирает.
+· «Как в библиотеке» — живой WYSIWYG, «В файл будет записано» — TPE1/TALB.
+· FFmpeg грузится только при сохранении.
+· Имя применяется к САМОМУ файлу в режиме «Перезаписать оригинал».
+ФИКС: нетронутая обложка берётся ИЗ ФАЙЛА в оригинальном размере
+(tagService.readCoverBlob), а не из 300px-превью кэша UI.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
-import db from '../utils/db.js';
 import player from '../components/player.js';
 import fileService from '../services/fileService.js';
 import tagService from '../services/tagService.js';
@@ -38,7 +33,6 @@ if (file) return store.get().library.tracks.find(tr => tr.name === file || tr.pa
 return null;
 }
 
-/* Альбомы тем же языком, что и библиотека: разделитель зелёный */
 function albumsHtml(list) {
 if (!list || !list.length) return '';
 return list.map(n => `<span class="credit-name">${esc(n)}</span>`)
@@ -203,7 +197,7 @@ nameHint.textContent = nameDirty ? t('editor.nameManual') : t('editor.nameAuto')
 }
 }
 function syncName(force = false) {
-if (!nameDirty || force) { nameInput.value = autoName(); }
+if (!nameDirty || force) nameInput.value = autoName();
 refreshNameHint();
 }
 
@@ -375,17 +369,14 @@ genre: track.genre || ''
 console.log('[Editor] save: старт', { id: track.id, ext: track.ext, mode, name: track.name });
 console.log('[Editor] save credits', tags);
 
-// Обложка: новая / удалить / сохранить существующую (иначе -map 0:a вырежет её).
+// Обложка: новая / удалить / сохранить оригинал из файла.
 let cover = removeCover ? null : coverBlob;
 if (!cover && !removeCover) {
 try {
-if (!track.coverKey) await tagService.ensureCover(track);
-if (track.coverKey) {
-const rec = await db.covers.get(track.coverKey);
-if (rec && rec.blob) {
-cover = rec.blob;
-console.log('[Editor] обложка не менялась — сохраняю существующую (' + rec.blob.size + ' Б)');
-}
+const orig = await tagService.readCoverBlob(track);
+if (orig) {
+cover = orig;
+console.log('[Editor] обложка не менялась — беру оригинал из файла (' + orig.size + ' Б, ' + (orig.type || '?') + ')');
 }
 } catch (e) { console.warn('[Editor] текущая обложка недоступна', e && e.message); }
 }
@@ -432,7 +423,6 @@ toast(t('toast.savedCopyFallback'), 'info');
 } else throw e;
 }
 
-// Переименование САМОГО файла, если имя отличается.
 if (overwritten && desiredName !== track.name) {
 stage = 'rename';
 try {
