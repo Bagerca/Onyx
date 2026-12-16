@@ -2,15 +2,28 @@
 /* ============================================================
 ONYX · Файловый сервис.
 ФИКС ГОНКИ НА СТАРТЕ: restoreWeb() — идемпотентный Promise со
-шлюзом ready(): все асинхронные чтения ждут его, boot не блокируется.
-scan() помечает доступ свежим (поколение restoreGen).
-НОВОЕ: КАРТИНКИ-АВАТАРЫ. Те же обходы (web walkHandle / SAF
-walkSaf / webkitdirectory) параллельно собирают реестр изображений
-(webImages / safImages) — отдельного второго обхода нет.
-imageEntries() отдаёт реестр, refreshImageIndex() лениво обходит
-папку (native-restore не рекурсивен), imageBlob() читает картинку
-тем же readBytes, что и аудио. Потребитель — artistAvatarService.
-Прочее сохранено: SAF-first, head-чтение, rename с переносом id.
+шлюзом ready(): все асинхронные чтения ждут его, но boot не
+блокируется. scan() помечает доступ свежим (поколение restoreGen).
+ФИКС «InvalidStateError: …state cached in an interface object…»:
+File System Access кэширует состояние файла/каталога в хэндле.
+Если файл на диске изменился после того, как хэндл/снимок File
+был получен (наш же предыдущий overwrite/rename, внешняя правка,
+атомарная замена при createWritable), операции createWritable/
+write/getFile/arrayBuffer бросают InvalidStateError/NotFoundError.
+Раньше это валило сохранение ПОСЛЕ успешной записи тегов.
+Теперь:
+· isStaleState() распознаёт «устаревшее состояние» по имени/тексту;
+· readBytes: при устаревшем снимке File — один refreshWebFile()
+  (свежий хэндл → getFile) и повтор чтения;
+· overwrite: до 3 попыток с ПЕРЕ-получением хэндла (обычный →
+  create:true → remove+create), после каждой успешной записи
+  снимок webFiles обновляется с диска (fh.getFile), чтобы следующий
+  read не увидел устаревшее состояние;
+· rename: запись нового имени с одним stale-повтором;
+· если все попытки исчерпаны — код overwriteUnsupported, и
+  saveFlow честно сохраняет копию (работа не теряется).
+Прочее сохранено: SAF-first, частичное чтение head, rename с
+переносом id в Store/IndexedDB/коллекциях, реестр картинок-аватаров.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
@@ -97,6 +110,60 @@ waitLogged = false;
 }
 return restoreDone;
 }
+/* ---------- File System Access: устаревшее состояние ---------- */
+const STALE_NAMES = new Set(['InvalidStateError', 'NotFoundError', 'NotReadableError']);
+function isStaleState(e) {
+const n = e && e.name;
+const m = String((e && e.message) || '');
+return STALE_NAMES.has(n) || /state cached|changed since|could not be read|no longer|modified/i.test(m);
+}
+function unsupported(code) {
+const e = new Error(code);
+e.code = code;
+e.reason = code;
+return e;
+}
+function pathParts(path) { return String(path || '').split('/').filter(Boolean); }
+function fileNameOf(path) { const p = pathParts(path); return p[p.length - 1] || ''; }
+async function parentOf(path) {
+const parts = pathParts(path);
+let dir = dirHandle;
+for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
+return dir;
+}
+async function resolveFileHandle(path, { create = false } = {}) {
+const parts = pathParts(path);
+let dir = dirHandle;
+for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
+return dir.getFileHandle(parts[parts.length - 1], { create });
+}
+async function writeBlobToHandle(fh, blob) {
+const w = await fh.createWritable({ keepExistingData: false });
+try {
+await w.write(blob);
+await w.close();
+} catch (e) {
+try { if (typeof w.abort === 'function') await w.abort(); } catch (_) { /* noop */ }
+throw e;
+}
+}
+/** Свежий снимок File с диска (лечит устаревший кэш webFiles). */
+async function refreshWebFile(track) {
+if (!dirHandle || !track || !track.path) return null;
+try {
+const fh = await resolveFileHandle(track.path);
+const f = await fh.getFile();
+webFiles.set(track.path, f);
+return f;
+} catch (e) {
+console.warn('[FS] refreshWebFile:', track.path, e && e.message);
+return null;
+}
+}
+async function readSlice(file, head) {
+const slice = head ? file.slice(0, head) : file;
+return new Uint8Array(await slice.arrayBuffer());
+}
 /* Обход web-папки: аудио в результат, картинки в реестр аватаров. */
 async function walkHandle(handle) {
 const out = [];
@@ -117,7 +184,6 @@ return out;
 }
 function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
 function isDir(f) { return f.type === 'directory' || f.isDirectory === true || f.mime === 'vnd.android.document/directory'; }
-/* Обход SAF-дерева: аудио в результат, картинки в реестр аватаров. */
 async function walkSaf(treeUri) {
 const SS = capPlugin('ScopedStorage');
 if (!SS || typeof SS.listFiles !== 'function') { const e = new Error('safMissing'); e.code = 'nativeMissing'; throw e; }
@@ -298,7 +364,8 @@ return window.Capacitor && window.Capacitor.convertFileSrc ? window.Capacitor.co
 export async function playableUrl(track) {
 if (track.source === 'native') { await ready(); return nativeUrl(track); }
 await ready();
-const file = getFile(track);
+let file = getFile(track);
+if (!file) file = await refreshWebFile(track);
 if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
 return URL.createObjectURL(file);
 }
@@ -334,43 +401,18 @@ const res = await FS.readFile({ path: track.uri || track.path });
 const b = b64ToBytes(res.data);
 return head ? b.subarray(0, head) : b;
 }
-const file = getFile(track);
+let file = getFile(track);
+if (!file) file = await refreshWebFile(track);
 if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
-const slice = head ? file.slice(0, head) : file;
-return new Uint8Array(await slice.arrayBuffer());
-}
-/* ---------- Реестр картинок-аватаров ---------- */
-/** Все известные изображения папки: web File-ы + SAF-записи. */
-export function imageEntries() {
-const out = [];
-for (const [path, file] of webImages) out.push({ name: file.name, path, file, mtime: file.lastModified || 0, source: 'web' });
-for (const e of safImages) out.push(e);
-return out;
-}
-/** Ленивый обход ради картинок (native-restore не рекурсивен). */
-export async function refreshImageIndex() {
-await ready();
-const source = store.get().library.source;
-if (!source) return imageEntries().length;
 try {
-if (source.kind === 'web' && dirHandle) await walkHandle(dirHandle);
-else if (source.kind === 'native' && safTree) await walkSaf(safTree);
-} catch (e) { console.warn('[FS] refreshImageIndex', e && e.message); }
-return imageEntries().length;
+return await readSlice(file, head);
+} catch (e) {
+if (!isStaleState(e)) throw e;
+console.warn('[FS] снимок File устарел, перечитываю с диска:', track.name, e && e.message);
+const nf = await refreshWebFile(track);
+if (!nf) { const er = new Error('needRescan'); er.code = 'needRescan'; throw er; }
+return readSlice(nf, head);
 }
-/** Blob картинки: web File как есть, native — тем же readBytes. */
-export async function imageBlob(entry) {
-if (!entry) return null;
-if (entry.file) return entry.file;
-const bytes = await readBytes(entry);
-if (!bytes || !bytes.length) return null;
-return new Blob([bytes], { type: imageMime(entry.name) });
-}
-async function resolveFileHandle(path) {
-const parts = path.split('/').filter(Boolean);
-let dir = dirHandle;
-for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
-return dir.getFileHandle(parts[parts.length - 1]);
 }
 export async function overwrite(track, bytes) {
 await ready();
@@ -384,24 +426,57 @@ await db.tracks.putMany([store.findTrack(track.id)]);
 console.log('[FS] оригинал перезаписан:', track.name);
 return true;
 }
-const e = new Error('overwriteUnsupported'); e.code = 'overwriteUnsupported'; throw e;
+throw unsupported('overwriteUnsupported');
 }
 if (track.source === 'web' && dirHandle) {
 let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
 if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') { const e = new Error('overwriteUnsupported'); e.code = 'overwriteUnsupported'; throw e; }
-const fh = await resolveFileHandle(track.path);
-const w = await fh.createWritable(); await w.write(blob); await w.close();
-const nf = new File([bytes], track.name, { type: mimeFor(track.ext), lastModified: Date.now() });
+if (perm !== 'granted') throw unsupported('overwriteUnsupported');
+const name = fileNameOf(track.path);
+let done = false, lastErr = null;
+/* Три стратегии с ПЕРЕ-получением хэндла: устаревшее состояние
+ lived на старом хэндле/снимке, свежий lookup его не наследует. */
+for (let attempt = 0; attempt < 3 && !done; attempt++) {
+try {
+let fh;
+if (attempt === 0) {
+fh = await resolveFileHandle(track.path);
+} else if (attempt === 1) {
+fh = await resolveFileHandle(track.path, { create: true });
+} else {
+const parent = await parentOf(track.path);
+try { await parent.removeEntry(name); } catch (_) { /* записи могло не быть */ }
+fh = await parent.getFileHandle(name, { create: true });
+}
+await writeBlobToHandle(fh, blob);
+done = true;
+/* Снимок с диска, а не in-memory: следующий read не устареет. */
+let nf = null;
+try { nf = await fh.getFile(); } catch (_) { nf = null; }
+if (!nf) nf = new File([bytes], track.name, { type: mimeFor(track.ext), lastModified: Date.now() });
 webFiles.set(track.path, nf);
-store.upsertTracks([{ id: track.id, size: blob.size, mtime: nf.lastModified }]);
+store.upsertTracks([{ id: track.id, size: blob.size, mtime: nf.lastModified || Date.now() }]);
 await db.tracks.putMany([store.findTrack(track.id)]);
-console.log('[FS] оригинал перезаписан:', track.name, blob.size, 'Б');
+console.log('[FS] оригинал перезаписан:', track.name, blob.size, 'Б', attempt ? `(стратегия ${attempt + 1})` : '');
+} catch (e) {
+lastErr = e;
+if (!isStaleState(e)) throw e;
+console.warn(`[FS] устаревшее состояние FS-хэндла (попытка ${attempt + 1}/3):`, e && e.message);
+}
+}
+if (!done) {
+console.error('[FS] overwrite не удалось после повторов:', lastErr && lastErr.message);
+throw unsupported('overwriteUnsupported');
+}
 return true;
 }
-const e = new Error('overwriteUnsupported'); e.code = 'overwriteUnsupported'; throw e;
+throw unsupported('overwriteUnsupported');
 }
-/** Переименование САМОГО файла на диске. */
+/**
+* Переименование САМОГО файла на диске.
+* native: SAF renameDocument (возвращает новый uri).
+* web: запись нового файла + удаление старого (FS Access без move()).
+*/
 export async function rename(track, newName, bytes = null) {
 const clean = String(newName || '').trim();
 if (!clean || clean === track.name) return store.findTrack(track.id) || track;
@@ -413,34 +488,48 @@ let newUri = track.uri || null;
 console.log('[FS] переименование:', track.name, '→', clean);
 if (kind === 'native') {
 const SS = capPlugin('ScopedStorage');
-if (!SS || typeof SS.renameFile !== 'function' || !track.uri) {
-const e = new Error('renameUnsupported'); e.code = 'renameUnsupported'; throw e;
-}
+if (!SS || typeof SS.renameFile !== 'function' || !track.uri) throw unsupported('renameUnsupported');
 const res = await SS.renameFile({ uri: track.uri, name: clean });
 newUri = (res && res.uri) || track.uri;
 } else if (kind === 'web' && dirHandle) {
 let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
 if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') { const e = new Error('renameUnsupported'); e.code = 'renameUnsupported'; throw e; }
-const parts = track.path.split('/').filter(Boolean);
-let parent = dirHandle;
-for (let i = 0; i < parts.length - 1; i++) parent = await parent.getDirectoryHandle(parts[i]);
+if (perm !== 'granted') throw unsupported('renameUnsupported');
+const parent = await parentOf(track.path);
 let data = bytes;
 if (!data) {
-const f = getFile(track);
+let f = getFile(track);
+if (!f) f = await refreshWebFile(track);
 if (!f) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
-data = new Uint8Array(await f.arrayBuffer());
+try { data = new Uint8Array(await f.arrayBuffer()); }
+catch (e) {
+if (!isStaleState(e)) throw e;
+const nf = await refreshWebFile(track);
+if (!nf) { const er = new Error('needRescan'); er.code = 'needRescan'; throw er; }
+data = new Uint8Array(await nf.arrayBuffer());
 }
+}
+const blob = new Blob([data], { type: mimeFor(track.ext) });
+const writeNew = async () => {
 const fh = await parent.getFileHandle(clean, { create: true });
-const w = await fh.createWritable();
-await w.write(new Blob([data], { type: mimeFor(track.ext) }));
-await w.close();
+await writeBlobToHandle(fh, blob);
+return fh;
+};
+let fh;
+try {
+fh = await writeNew();
+} catch (e) {
+if (!isStaleState(e)) throw e;
+console.warn('[FS] rename: устаревшее состояние, пересоздаю запись:', e && e.message);
+try { await parent.removeEntry(clean); } catch (_) { /* noop */ }
+fh = await writeNew();
+}
 const nf = await fh.getFile();
 try { await parent.removeEntry(track.name); } catch (e) { console.warn('[FS] старый файл не удалён после переименования', e && e.message); }
 webFiles.delete(track.path);
 webFiles.set(newPath, nf);
 } else {
-const e = new Error('renameUnsupported'); e.code = 'renameUnsupported'; throw e;
+throw unsupported('renameUnsupported');
 }
 const oldId = track.id;
 const newId = hashId(kind + ':' + newPath);
@@ -478,6 +567,30 @@ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.dow
 document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 export function isNeedsRescan() { return needsRescan; }
+/* ---------- Реестр картинок-аватаров ---------- */
+export function imageEntries() {
+const out = [];
+for (const [path, file] of webImages) out.push({ name: file.name, path, file, mtime: file.lastModified || 0, source: 'web' });
+for (const e of safImages) out.push(e);
+return out;
+}
+export async function refreshImageIndex() {
+await ready();
+const source = store.get().library.source;
+if (!source) return imageEntries().length;
+try {
+if (source.kind === 'web' && dirHandle) await walkHandle(dirHandle);
+else if (source.kind === 'native' && safTree) await walkSaf(safTree);
+} catch (e) { console.warn('[FS] refreshImageIndex', e && e.message); }
+return imageEntries().length;
+}
+export async function imageBlob(entry) {
+if (!entry) return null;
+if (entry.file) return entry.file;
+const bytes = await readBytes(entry);
+if (!bytes || !bytes.length) return null;
+return new Blob([bytes], { type: imageMime(entry.name) });
+}
 export default {
 init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan,
 getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan,
