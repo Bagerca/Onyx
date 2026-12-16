@@ -1,21 +1,26 @@
 // js/views/player/dom.js
 /* ============================================================
-   ONYX · Каркас экрана «Сейчас играет».
-   Стили разделены по ответственности и грузятся тремя ссылками:
-     player-screen.css   корень / фон / шапка / обложка / инфо
-     player-controls.css прогресс / транспорт / громкость / чипы
-     player-sheet.css    шторка очереди
-   Инлайн-критикал дублирует структурную часть на случай, если
-   файл стилей не доехал до сборки.
-
-   ФОН: симметричный оверскан (50% + translate + scale).
-   НАВИГАЦИЯ: --pv-bottom = реальная высота таб-бара.
-   SEEK: thumb живёт в carrier-слое (translateX от --pv-p),
-   чтобы кадр не трогал layout.
-   ============================================================ */
+ONYX · Каркас экрана «Сейчас играет».
+Стили разделены по ответственности и грузятся тремя ссылками:
+player-screen.css   корень / фон / шапка / обложка / инфо
+player-controls.css прогресс / транспорт / громкость / чипы
+player-sheet.css    шторка очереди
+Инлайн-критикал дублирует структурную часть на случай, если
+файл стилей не доехал до сборки.
+ФОН: симметричный оверскан (50% + translate + scale).
+НАВИГАЦИЯ: --pv-bottom = реальная высота таб-бара.
+SEEK: thumb живёт в carrier-слое (translateX от --pv-p).
+УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js
+с pv-классами. Обёртка действий берёт класс pv-empty-cta — она
+получает те же width/max-width, что и кнопка, поэтому ширина
+CTA остаётся прежней без правок CSS. Кнопка навешивает переход
+сама (emptyState wiring), playerView её больше не ищет.
+============================================================ */
+import router from '../../router.js';
 import { icon } from '../../utils/icons.js';
 import { esc } from '../../utils/helpers.js';
 import { t } from '../../utils/strings.js';
+import { emptyState } from '../../components/emptyState.js';
 
 const CSS_VERSION = '6';
 const CSS_FILES = [
@@ -70,70 +75,70 @@ export function buildScreen() {
   root.setAttribute('aria-label', 'Сейчас играет');
   /* TODO: Future Enhancement — слот под визуализатор между обложкой и прогрессом. */
   root.innerHTML = `
-    <div class="pv-bg" aria-hidden="true">
-      <img class="pv-bg-img" data-bd-a alt="">
-      <img class="pv-bg-img" data-bd-b alt="">
-      <div class="pv-bg-aurora"></div>
-      <div class="pv-bg-dim"></div>
-    </div>
-    <header class="pv-head">
-      <button class="pv-icon-btn" data-back type="button" aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
-      <div class="pv-head-mid">
-        <span class="pv-head-title">${esc(t('player.nowPlaying'))}</span>
-      </div>
-      <button class="pv-icon-btn pv-queue-btn" data-queue type="button" aria-label="${esc(t('player.queue'))}">
-        ${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
-      </button>
-    </header>
-    <div class="pv-scroll" data-scroll>
-      <div class="pv-stage">
-        <div class="pv-cover-wrap" data-cover-wrap>
-          <div class="pv-cover" data-cover>
-            <div class="pv-cover-ph" data-cover-ph>${icon('music')}</div>
-            <span class="eq is-paused" data-eq aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-          </div>
-        </div>
-        <div class="pv-info">
-          <h1 class="pv-title" data-title></h1>
-          <p class="pv-artist" data-artist></p>
-          <div class="pv-tags" data-tags></div>
-        </div>
-        <div class="pv-progress" data-progress>
-          <div class="pv-seek-wrap" data-seek-wrap>
-            <div class="pv-seek-track" aria-hidden="true">
-              <div class="pv-seek-fill"></div>
-              <div class="pv-seek-thumb-carrier"><i class="pv-seek-thumb"></i></div>
-            </div>
-            <input class="pv-seek" data-seek type="range" min="0" max="1000" step="1" value="0" aria-label="Перемотка">
-            <div class="pv-bubble" data-bubble hidden>0:00</div>
-          </div>
-          <div class="pv-times"><span data-cur>0:00</span><span data-dur>0:00</span></div>
-        </div>
-        <div class="pv-transport" role="group" aria-label="Управление воспроизведением">
-          <button class="pv-tbtn pv-tbtn--mode" data-shuffle type="button" aria-pressed="false"
-                  aria-label="${esc(t('player.shuffle.off'))}">${icon('shuffle')}</button>
-          <button class="pv-tbtn pv-tbtn--main" data-prev type="button" aria-label="Предыдущий трек">${icon('prev')}</button>
-          <button class="pv-tbtn pv-tbtn--play" data-play data-state="play" type="button" aria-label="Воспроизвести">${icon('play')}</button>
-          <button class="pv-tbtn pv-tbtn--main" data-next type="button" aria-label="Следующий трек">${icon('next')}</button>
-          <button class="pv-tbtn pv-tbtn--mode" data-repeat type="button" aria-pressed="false" aria-label="Повтор выключен">
-            ${icon('repeat')}<b class="pv-repeat-one" data-repeat-one hidden>1</b>
-          </button>
-        </div>
-        <div class="pv-volume">
-          <button class="pv-icon-btn pv-vol-btn" data-mute type="button" aria-label="${esc(t('player.mute'))}">${icon('volume')}</button>
-          <div class="pv-vol-wrap" data-vol-wrap>
-            <div class="pv-vol-track" aria-hidden="true"><div class="pv-vol-fill"></div></div>
-            <input class="pv-vol" data-vol type="range" min="0" max="100" step="1" value="50"
-                   aria-label="${esc(t('player.volume'))}">
-          </div>
-          <span class="pv-vol-pct" data-vol-pct>50%</span>
-        </div>
-        <nav class="pv-actions" data-actions aria-label="Действия с треком">
-          <button class="pv-chip" data-act="tags" type="button">${icon('tag')}<span>${esc(t('player.editTags'))}</span></button>
-          <button class="pv-chip" data-act="trim" type="button">${icon('scissors')}<span>${esc(t('player.trim'))}</span></button>
-        </nav>
-      </div>
-    </div>`;
+<div class="pv-bg" aria-hidden="true">
+<img class="pv-bg-img" data-bd-a alt="">
+<img class="pv-bg-img" data-bd-b alt="">
+<div class="pv-bg-aurora"></div>
+<div class="pv-bg-dim"></div>
+</div>
+<header class="pv-head">
+<button class="pv-icon-btn" data-back type="button" aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
+<div class="pv-head-mid">
+<span class="pv-head-title">${esc(t('player.nowPlaying'))}</span>
+</div>
+<button class="pv-icon-btn pv-queue-btn" data-queue type="button" aria-label="${esc(t('player.queue'))}">
+${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
+</button>
+</header>
+<div class="pv-scroll" data-scroll>
+<div class="pv-stage">
+<div class="pv-cover-wrap" data-cover-wrap>
+<div class="pv-cover" data-cover>
+<div class="pv-cover-ph" data-cover-ph>${icon('music')}</div>
+<span class="eq is-paused" data-eq aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+</div>
+</div>
+<div class="pv-info">
+<h1 class="pv-title" data-title></h1>
+<p class="pv-artist" data-artist></p>
+<div class="pv-tags" data-tags></div>
+</div>
+<div class="pv-progress" data-progress>
+<div class="pv-seek-wrap" data-seek-wrap>
+<div class="pv-seek-track" aria-hidden="true">
+<div class="pv-seek-fill"></div>
+<div class="pv-seek-thumb-carrier"><i class="pv-seek-thumb"></i></div>
+</div>
+<input class="pv-seek" data-seek type="range" min="0" max="1000" step="1" value="0" aria-label="Перемотка">
+<div class="pv-bubble" data-bubble hidden>0:00</div>
+</div>
+<div class="pv-times"><span data-cur>0:00</span><span data-dur>0:00</span></div>
+</div>
+<div class="pv-transport" role="group" aria-label="Управление воспроизведением">
+<button class="pv-tbtn pv-tbtn--mode" data-shuffle type="button" aria-pressed="false"
+aria-label="${esc(t('player.shuffle.off'))}">${icon('shuffle')}</button>
+<button class="pv-tbtn pv-tbtn--main" data-prev type="button" aria-label="Предыдущий трек">${icon('prev')}</button>
+<button class="pv-tbtn pv-tbtn--play" data-play data-state="play" type="button" aria-label="Воспроизвести">${icon('play')}</button>
+<button class="pv-tbtn pv-tbtn--main" data-next type="button" aria-label="Следующий трек">${icon('next')}</button>
+<button class="pv-tbtn pv-tbtn--mode" data-repeat type="button" aria-pressed="false" aria-label="Повтор выключен">
+${icon('repeat')}<b class="pv-repeat-one" data-repeat-one hidden>1</b>
+</button>
+</div>
+<div class="pv-volume">
+<button class="pv-icon-btn pv-vol-btn" data-mute type="button" aria-label="${esc(t('player.mute'))}">${icon('volume')}</button>
+<div class="pv-vol-wrap" data-vol-wrap>
+<div class="pv-vol-track" aria-hidden="true"><div class="pv-vol-fill"></div></div>
+<input class="pv-vol" data-vol type="range" min="0" max="100" step="1" value="50"
+aria-label="${esc(t('player.volume'))}">
+</div>
+<span class="pv-vol-pct" data-vol-pct>50%</span>
+</div>
+<nav class="pv-actions" data-actions aria-label="Действия с треком">
+<button class="pv-chip" data-act="tags" type="button">${icon('tag')}<span>${esc(t('player.editTags'))}</span></button>
+<button class="pv-chip" data-act="trim" type="button">${icon('scissors')}<span>${esc(t('player.trim'))}</span></button>
+</nav>
+</div>
+</div>`;
   return root;
 }
 
@@ -144,19 +149,24 @@ export function buildEmpty(text) {
   root.setAttribute('role', 'region');
   root.setAttribute('aria-label', 'Сейчас играет');
   root.innerHTML = `
-    <div class="pv-bg" aria-hidden="true"><div class="pv-bg-dim"></div></div>
-    <header class="pv-head">
-      <button class="pv-icon-btn" data-back type="button" aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
-      <div class="pv-head-mid"><span class="pv-head-title">${esc(t('player.nowPlaying'))}</span></div>
-      <span class="pv-icon-btn pv-head-spacer" aria-hidden="true"></span>
-    </header>
-    <div class="pv-scroll">
-      <div class="pv-empty">
-        <div class="pv-empty-art">${icon('music')}</div>
-        <p class="pv-empty-text">${esc(text)}</p>
-        <button class="pv-chip pv-empty-cta" data-lib type="button">${icon('music')}<span>${esc(t('player.empty.cta'))}</span></button>
-      </div>
-    </div>`;
+<div class="pv-bg" aria-hidden="true"><div class="pv-bg-dim"></div></div>
+<header class="pv-head">
+<button class="pv-icon-btn" data-back type="button" aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
+<div class="pv-head-mid"><span class="pv-head-title">${esc(t('player.nowPlaying'))}</span></div>
+<span class="pv-icon-btn pv-head-spacer" aria-hidden="true"></span>
+</header>
+<div class="pv-scroll" data-scroll></div>`;
+  root.querySelector('[data-scroll]').appendChild(emptyState({
+    cls: 'pv-empty',
+    icon: 'music',
+    text,
+    artCls: 'pv-empty-art',
+    textCls: 'pv-empty-text',
+    /* Обёртка наследует сайзинг CTA: ширина кнопки остаётся 260px. */
+    actionsCls: 'pv-empty-cta',
+    actionCls: 'pv-chip pv-empty-cta',
+    actions: [{ label: t('player.empty.cta'), icon: 'music', onClick: () => router.navigate('/library') }],
+  }));
   return root;
 }
 
@@ -166,7 +176,7 @@ export function mountPortal(el) {
 }
 
 /* Нижний инсет: меряем реальную позицию таб-бара и отдаём корню
-   через --pv-bottom. Пересчёт на resize / роут / смену плотности. */
+через --pv-bottom. Пересчёт на resize / роут / смену плотности. */
 export function bindBottomInset(root) {
   const SEL = '.tab-bar, .bottom-nav, .shell > nav, nav.tabbar';
   let nav = null, ro = null, raf = 0;

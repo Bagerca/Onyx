@@ -1,28 +1,44 @@
 /* ============================================================
 ONYX · Настройка треков: дашборд полноты, фильтры, сортировка.
-ОПТИМИЗАЦИЯ: подсчёт проблем и перерисовка — с debounce 200 мс
-и только при реальном изменении треков/фильтров (раньше на каждый
-батч скана шло 1500×5 проверок + сортировка + innerHTML).
-Дашборд красится только при изменившихся числах.
+УНИФИКАЦИЯ:
+· разметка строки → trackCard.healthRow (бейджи — доменная логика
+  этого экрана, передаются как готовая разметка);
+· клик/клавиатура → components/trackList.js;
+· пустое состояние → components/emptyState.js;
+· сортировка → utils/sorters.js, поиск → utils/search.js;
+· ленивые обложки → components/coverLoader.js (ключ=coverKey).
+Дашборд и фильтры красятся только при изменившихся числах.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
 import db from '../utils/db.js';
-import tagService from '../services/tagService.js';
-import perf from '../utils/perf.js';
 import VirtualList from '../components/virtualList.js';
+import { healthRow } from '../components/trackCard.js';
+import { createTrackList } from '../components/trackList.js';
+import { createCoverLoader } from '../components/coverLoader.js';
+import { renderEmpty } from '../components/emptyState.js';
 import { openSortSheet } from '../components/sortSheet.js';
 import { FIELDS, FIELD_ICON, issuesOf } from '../utils/trackHealth.js';
+import { HEALTH_CMP, makeSort, healthSortOptions } from '../utils/sorters.js';
+import { matchesQuery } from '../utils/search.js';
 import { icon } from '../utils/icons.js';
-import { $, esc, debounce, collator, baseName } from '../utils/helpers.js';
+import { $, esc, debounce, baseName } from '../utils/helpers.js';
 import { t } from '../utils/strings.js';
 import { toast } from '../components/modal.js';
 
 const MAX_BADGES = 3;
 
+/** Бейджи проблем — доменная разметка экрана здоровья. */
+function badgesHtml(iss) {
+  if (!iss.length) return `<span class="hbadge ok">${icon('check')}<span>${esc(t('health.allGood'))}</span>`;
+  const shown = iss.slice(0, MAX_BADGES);
+  const rest = iss.length - shown.length;
+  return shown.map(f => `<span class="hbadge ${f}">${icon(FIELD_ICON[f])}<span>${esc(t('health.issue.' + f))}</span></span>`).join('')
+    + (rest > 0 ? `<span class="hbadge more">+${rest}</span>` : '');
+}
+
 export function mount(outlet) {
   const ui = () => store.get().ui;
-  const coverUrls = new Map();
   let alive = true;
 
   const view = document.createElement('section');
@@ -53,7 +69,21 @@ export function mount(outlet) {
 </div>`;
   outlet.appendChild(view);
   const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
+  const dashBar = createDashBar($('[data-bar]', view));
   let visible = [];
+
+  /* Полоса дашборда — тот же width-контракт, что у scan-bar. */
+  function createDashBar(el) {
+    let last = -1;
+    return {
+      set(pct) {
+        const v = Math.round(Math.max(0, Math.min(100, pct)));
+        if (v === last || !el) return;
+        last = v;
+        el.style.width = v + '%';
+      },
+    };
+  }
 
   function counts() {
     const tracks = store.get().library.tracks;
@@ -79,7 +109,7 @@ export function mount(outlet) {
       $('[data-total]', view).textContent = c.total;
       $('[data-ok]', view).textContent = c.ok;
       $('[data-bad]', view).textContent = c.bad;
-      $('[data-bar]', view).style.width = pct + '%';
+      dashBar.set(pct);
     }
     const f = ui().healthFilter;
     const filterSig = dashSig + '|' + f + '|' + FIELDS.map(fl => c.per[fl]).join(',');
@@ -101,66 +131,33 @@ export function mount(outlet) {
     if (healthFilter === 'issues') tracks = tracks.filter(x => x.iss.length);
     else if (healthFilter === 'complete') tracks = tracks.filter(x => !x.iss.length);
     else if (FIELDS.includes(healthFilter)) tracks = tracks.filter(x => x.iss.includes(healthFilter));
-    const q = healthSearch.trim().toLowerCase();
-    if (q) tracks = tracks.filter(x => (x.tr.title + ' ' + x.tr.artist + ' ' + x.tr.name).toLowerCase().includes(q));
-    const cmp = {
-      issues: (a, b) => a.iss.length - b.iss.length || collator.compare(a.tr.title, b.tr.title),
-      title: (a, b) => collator.compare(a.tr.title || a.tr.name, b.tr.title || b.tr.name),
-      artist: (a, b) => collator.compare(a.tr.artist || '', b.tr.artist || '') || collator.compare(a.tr.title, b.tr.title)
-    }[healthSort] || ((a, b) => a.iss.length - b.iss.length);
-    const mul = healthSortDir === 'desc' ? -1 : 1;
-    tracks.sort((a, b) => mul * cmp(a, b));
+    if (healthSearch.trim()) tracks = tracks.filter(x => matchesQuery(healthSearch, x.tr.title, x.tr.artist, x.tr.name));
+    tracks.sort(makeSort(HEALTH_CMP, healthSort, healthSortDir, 'issues'));
     visible = tracks;
   }
 
-  const vlist = new VirtualList(listEl, x => {
-    const tr = x.tr;
-    const shown = x.iss.slice(0, MAX_BADGES);
-    const rest = x.iss.length - shown.length;
-    const badges = x.iss.length
-      ? shown.map(f => `<span class="hbadge ${f}">${icon(FIELD_ICON[f])}<span>${esc(t('health.issue.' + f))}</span></span>`).join('') + (rest > 0 ? `<span class="hbadge more">+${rest}</span>` : '')
-      : `<span class="hbadge ok">${icon('check')}<span>${esc(t('health.allGood'))}</span>`;
-    const url = coverUrls.get(tr.id);
-    return `
-<div class="track-row health-row" data-hid="${esc(tr.id)}">
-<div class="track-cover${tr.coverKey ? '' : ' is-missing'}" data-hcover>${url ? `<img src="${url}" alt="" loading="lazy">` : (tr.coverKey ? icon('music') : icon('alert'))}</div>
-<div class="track-meta">
-<div class="track-title${tr.title ? '' : ' is-missing'}">${esc(tr.title || tr.name)}</div>
-<div class="track-artist">${esc(tr.artist || t('library.unknownArtist'))}</div>
-<div class="hbadges">${badges}</div>
-</div>
-<button class="btn btn-s health-fix" data-fix="${esc(tr.id)}" title="${esc(t('health.fix'))}">${icon('edit')}<span>${esc(t('health.fix'))}</span></button>
-</div>`;
-  }, { rowVar: '--health-row-h', keyOf: x => x.tr.id });
+  /* ---------- ленивые обложки (единый конвейер) ---------- */
+  const covers = createCoverLoader({
+    onPaint: (tr, url) => {
+      const el = listEl.querySelector(`[data-hid="${CSS.escape(tr.id)}"] [data-hcover]`);
+      if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+    }
+  });
+  const vlist = new VirtualList(listEl, x => healthRow(x.tr, {
+    url: covers.urlFor(x.tr),
+    badges: badgesHtml(x.iss),
+  }), { rowVar: '--health-row-h', keyOf: x => x.tr.id });
+  vlist.onPaint = items => covers.load(items.map(x => x.tr));
 
-  let coverActive = 0;
-  const coverQueue = [];
-  function pumpCovers() {
-    const max = perf.caps().coversConcurrency;
-    while (coverActive < max && coverQueue.length) {
-      const tr = coverQueue.shift();
-      coverActive++;
-      tagService.ensureCover(tr).then(url => {
-        coverActive--;
-        if (!alive) return;
-        coverUrls.set(tr.id, url || null);
-        if (url) {
-          const el = listEl.querySelector(`[data-hid="${CSS.escape(tr.id)}"] [data-hcover]`);
-          if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
-        }
-        pumpCovers();
-      }).catch(() => { coverActive--; coverUrls.set(tr.id, null); pumpCovers(); });
-    }
-  }
-  vlist.onPaint = items => {
-    for (const x of items) {
-      const tr = x.tr;
-      if (coverUrls.has(tr.id)) continue;
-      coverUrls.set(tr.id, null);
-      coverQueue.push(tr);
-    }
-    pumpCovers();
-  };
+  /* ---------- поведение списка (единый контроллер) ---------- */
+  const list = createTrackList(listEl, {
+    rowSel: '.health-row',
+    idAttr: 'data-hid',
+    moreSel: '[data-fix]',
+    coverSel: '[data-hcover]',
+    onActivate: id => { if (id) router.navigate('/editor/' + id); },
+    onMore: btn => router.navigate('/editor/' + btn.dataset.fix),
+  });
 
   let lastEmpty = null;
   function refresh() {
@@ -171,7 +168,11 @@ export function mount(outlet) {
     listEl.classList.toggle('hidden', showEmpty);
     emptyEl.classList.toggle('hidden', !showEmpty);
     if (showEmpty && lastEmpty !== true) {
-      emptyEl.innerHTML = `<div class="empty-art">${icon('check')}</div><div class="empty-title">${esc(t('health.nothingTitle'))}</div><div class="empty-text">${esc(t('health.nothingText'))}</div>`;
+      renderEmpty(emptyEl, {
+        icon: 'check',
+        title: t('health.nothingTitle'),
+        text: t('health.nothingText'),
+      });
     }
     lastEmpty = showEmpty;
   }
@@ -180,27 +181,14 @@ export function mount(outlet) {
   $('[data-filters]', view).addEventListener('click', e => { const b = e.target.closest('[data-filter]'); if (b) store.setUi({ healthFilter: b.dataset.filter }); });
   $('[data-search]', view).addEventListener('input', debounce(e => store.setUi({ healthSearch: e.target.value }), 200));
   $('[data-sort]', view).addEventListener('click', () => {
-    const TEXT_DIR = { asc: t('sort.text.asc'), desc: t('sort.text.desc') };
     openSortSheet({
       title: t('sort.title'),
-      options: [
-        { key: 'issues', label: t('health.sort.issues'), icon: 'alert', defaultDir: 'desc', dirLabels: { asc: t('sort.issues.asc'), desc: t('sort.issues.desc') } },
-        { key: 'title', label: t('health.sort.title'), icon: 'tag', defaultDir: 'asc', dirLabels: TEXT_DIR },
-        { key: 'artist', label: t('health.sort.artist'), icon: 'user', defaultDir: 'asc', dirLabels: TEXT_DIR }
-      ],
+      options: healthSortOptions(),
       value: ui().healthSort, dir: ui().healthSortDir,
       onChange: ({ key, dir }) => store.setUi({ healthSort: key, healthSortDir: dir })
     });
   });
   $('[data-back]', view).addEventListener('click', () => router.navigate('/settings'));
-
-  listEl.addEventListener('click', e => {
-    const fix = e.target.closest('[data-fix]');
-    if (fix) { router.navigate('/editor/' + fix.dataset.fix); return; }
-    const row = e.target.closest('[data-hid]');
-    if (row) router.navigate('/editor/' + row.dataset.hid);
-  });
-
   $('[data-fixtitles]', view).addEventListener('click', async () => {
     const patches = store.get().library.tracks.filter(tr => !tr.title || !tr.title.trim()).map(tr => ({ id: tr.id, title: baseName(tr.name) }));
     if (!patches.length) { toast(t('health.titlesOk'), 'info'); return; }
@@ -213,5 +201,6 @@ export function mount(outlet) {
   const un = store.subscribe(['library', 'ui'], refreshDebounced,
     s => [s.library.tracks, s.ui.healthFilter, s.ui.healthSearch, s.ui.healthSort, s.ui.healthSortDir]);
   refresh();
-  return () => { alive = false; un(); vlist.destroy(); coverQueue.length = 0; };
+
+  return () => { alive = false; un(); list.destroy(); vlist.destroy(); covers.destroy(); };
 }

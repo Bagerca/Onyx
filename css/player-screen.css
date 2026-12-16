@@ -1,223 +1,216 @@
 /* ============================================================
-   ONYX · Player Screen — корень, фон, шапка, обложка, инфо.
-   Контролы вынесены в player-controls.css, шторка — в player-sheet.css.
-
-   ФОН: симметричный оверскан трансформом (top/left 50% + scale),
-   а не процентная ширина с отрицательным inset — глобальный
-   img{max-width:100%} больше не может обрезать слой с одной стороны.
-
-   НАВИГАЦИЯ: корень заканчивается НАД таб-баром
-   (bottom: var(--pv-bottom)), поэтому библиотеки/коллекции/настройки
-   не перекрываются и остаются кликабельными.
-   ============================================================ */
-
+ONYX · Player Screen — корень, фон, шапка, обложка, инфо.
+Контролы вынесены в player-controls.css, шторка — в player-sheet.css.
+ФОН: симметричный оверскан трансформом (top/left 50% + scale),
+а не процентная ширина с отрицательным inset — глобальный
+img{max-width:100%} больше не может обрезать слой с одной стороны.
+НАВИГАЦИЯ: корень заканчивается НАД таб-баром
+(bottom: var(--pv-bottom)), поэтому библиотеки/коллекции/настройки
+не перекрываются и остаются кликабельными.
+НОВОЕ: имена авторов в .pv-artist — кликабельные кнопки
+(.credit-link): акцентный цвет, подчёркивание при наведении,
+press-feedback и focus-ring. Год в чипах больше не выводится.
+============================================================ */
 .pv-root {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: var(--pv-bottom, calc(var(--nav-h) + var(--safe-b)));
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  isolation: isolate;
-  background: var(--bg);
-  color: var(--text-1);
-  padding-top: var(--safe-t);
-  outline: none;
-  -webkit-tap-highlight-color: transparent;
+position: fixed;
+left: 0;
+right: 0;
+top: 0;
+bottom: var(--pv-bottom, calc(var(--nav-h) + var(--safe-b)));
+z-index: 45;
+display: flex;
+flex-direction: column;
+overflow: hidden;
+isolation: isolate;
+background: var(--bg);
+color: var(--text-1);
+padding-top: var(--safe-t);
+outline: none;
+-webkit-tap-highlight-color: transparent;
 }
 .pv-root .hidden { display: none !important; }
-
 /* - Фон: запечённое стекло, только opacity на композиторе - */
 .pv-bg {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
+position: absolute;
+inset: 0;
+z-index: 0;
+overflow: hidden;
+pointer-events: none;
 }
 .pv-bg-img {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  right: auto;
-  bottom: auto;
-  width: 100%;
-  height: 100%;
-  min-width: 100% !important;
-  min-height: 100% !important;
-  max-width: none !important;
-  max-height: none !important;
-  object-fit: cover;
-  object-position: center;
-  transform: translate(-50%, -50%) scale(var(--pv-overscan, 1.2));
-  opacity: 0;
-  transition: opacity var(--motion-slow) var(--ease);
-  will-change: opacity;
+position: absolute;
+top: 50%;
+left: 50%;
+right: auto;
+bottom: auto;
+width: 100%;
+height: 100%;
+min-width: 100% !important;
+min-height: 100% !important;
+max-width: none !important;
+max-height: none !important;
+object-fit: cover;
+object-position: center;
+transform: translate(-50%, -50%) scale(var(--pv-overscan, 1.2));
+opacity: 0;
+transition: opacity var(--motion-slow) var(--ease);
+will-change: opacity;
 }
 .pv-bg-img.is-raw {
-  transform: translate(-50%, -50%) scale(1.34);
-  filter: blur(clamp(18px, 6vw, 34px)) saturate(1.2);
+transform: translate(-50%, -50%) scale(1.34);
+filter: blur(clamp(18px, 6vw, 34px)) saturate(1.2);
 }
 .pv-bg-img.is-visible { opacity: var(--player-backdrop-opacity); }
-
 .pv-bg-aurora {
-  position: absolute;
-  inset: -20%;
-  background: radial-gradient(closest-side, var(--pv-art-glow, var(--accent-glow)), transparent 70%);
-  opacity: 0.26;
-  transform: translateZ(0);
-  animation: pv-aurora 16s var(--ease) infinite alternate;
-  will-change: transform;
+position: absolute;
+inset: -20%;
+background: radial-gradient(closest-side, var(--pv-art-glow, var(--accent-glow)), transparent 70%);
+opacity: 0.26;
+transform: translateZ(0);
+animation: pv-aurora 16s var(--ease) infinite alternate;
+will-change: transform;
 }
 @keyframes pv-aurora {
-  from { transform: translate3d(-4%, -2%, 0) scale(1); }
-  to   { transform: translate3d(4%, 3%, 0) scale(1.12); }
+from { transform: translate3d(-4%, -2%, 0) scale(1); }
+to   { transform: translate3d(4%, 3%, 0) scale(1.12); }
 }
 .pv-bg-dim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, var(--bg) 0%, transparent 26%, transparent 60%, var(--bg) 100%);
-  opacity: 0.72;
+position: absolute;
+inset: 0;
+background: linear-gradient(180deg, var(--bg) 0%, transparent 26%, transparent 60%, var(--bg) 100%);
+opacity: 0.72;
 }
-
 /* - Шапка: прозрачная, без декоративных «полосок» - */
 .pv-head {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: transparent;
+position: relative;
+z-index: 2;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: var(--space-2);
+padding: var(--space-2) var(--space-3);
+background: transparent;
 }
 .pv-head-mid { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .pv-head-title {
-  font-size: var(--fs-s);
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-2);
-  white-space: nowrap;
+font-size: var(--fs-s);
+font-weight: 700;
+letter-spacing: 0.14em;
+text-transform: uppercase;
+color: var(--text-2);
+white-space: nowrap;
 }
 .pv-head-spacer { visibility: hidden; }
-
 .pv-icon-btn {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: var(--tap);
-  height: var(--tap);
-  flex: none;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-1);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-  transition: transform var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
+position: relative;
+display: grid;
+place-items: center;
+width: var(--tap);
+height: var(--tap);
+flex: none;
+border: 0;
+border-radius: 50%;
+background: transparent;
+color: var(--text-1);
+cursor: pointer;
+-webkit-tap-highlight-color: transparent;
+touch-action: manipulation;
+transition: transform var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
 }
 .pv-icon-btn svg { width: var(--icon); height: var(--icon); }
 .pv-icon-btn:active { transform: scale(0.9); background: var(--surface-2); }
 .pv-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pv-queue-badge {
-  position: absolute;
-  top: 2px;
-  right: 0;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1;
+position: absolute;
+top: 2px;
+right: 0;
+min-width: 18px;
+height: 18px;
+padding: 0 5px;
+display: grid;
+place-items: center;
+border-radius: 9px;
+background: var(--accent);
+color: var(--on-accent);
+font-size: 10px;
+font-weight: 800;
+line-height: 1;
 }
-
 /* - Скролл-контент: корень уже исключает таб-бар - */
 .pv-scroll {
-  position: relative;
-  z-index: 1;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding-bottom: var(--space-6);
+position: relative;
+z-index: 1;
+flex: 1;
+min-height: 0;
+overflow-y: auto;
+overflow-x: hidden;
+overscroll-behavior: contain;
+scrollbar-width: none;
+-ms-overflow-style: none;
+padding-bottom: var(--space-6);
 }
 .pv-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .pv-stage {
-  width: 100%;
-  max-width: 460px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-4) var(--space-4);
-  min-width: 0;
+width: 100%;
+max-width: 460px;
+margin: 0 auto;
+display: flex;
+flex-direction: column;
+gap: var(--space-4);
+padding: var(--space-2) var(--space-4) var(--space-4);
+min-width: 0;
 }
 .pv-stage > * { min-width: 0; }
-
 /* - Обложка - */
 .pv-cover-wrap {
-  width: 100%;
-  max-width: var(--player-cover);
-  align-self: center;
-  transition: transform var(--motion-med) var(--ease);
-  will-change: transform;
+width: 100%;
+max-width: var(--player-cover);
+align-self: center;
+transition: transform var(--motion-med) var(--ease);
+will-change: transform;
 }
 .pv-cover {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: var(--radius-xl);
-  overflow: hidden;
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-2);
+position: relative;
+width: 100%;
+aspect-ratio: 1;
+border-radius: var(--radius-xl);
+overflow: hidden;
+background: var(--surface-2);
+border: 1px solid var(--border-strong);
+box-shadow: var(--shadow-2);
 }
 .pv-cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none !important;
-  max-height: none !important;
-  object-fit: cover;
-  object-position: center;
+position: absolute;
+inset: 0;
+width: 100%;
+height: 100%;
+max-width: none !important;
+max-height: none !important;
+object-fit: cover;
+object-position: center;
 }
 .pv-cover-ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
 .pv-cover-ph svg { width: 30%; height: 30%; }
-
 /* EQ-индикатор: 5 полос, как в библиотеке; живёт сам (портал вне #outlet) */
 .pv-cover .eq {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 1;
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  width: 26px;
-  height: 20px;
-  filter: drop-shadow(0 0 6px var(--accent-glow));
+position: absolute;
+right: 12px;
+bottom: 12px;
+z-index: 1;
+display: flex;
+align-items: flex-end;
+gap: 2px;
+width: 26px;
+height: 20px;
+filter: drop-shadow(0 0 6px var(--accent-glow));
 }
 .pv-cover .eq i {
-  flex: 1;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--accent);
-  transform-origin: bottom;
-  animation: pv-eq 0.9s var(--ease) infinite alternate;
+flex: 1;
+height: 100%;
+border-radius: 2px;
+background: var(--accent);
+transform-origin: bottom;
+animation: pv-eq 0.9s var(--ease) infinite alternate;
 }
 .pv-cover .eq i:nth-child(1) { animation-duration: 0.72s; }
 .pv-cover .eq i:nth-child(2) { animation-duration: 0.94s; animation-delay: 0.12s; }
@@ -226,79 +219,102 @@
 .pv-cover .eq i:nth-child(5) { animation-duration: 0.8s;  animation-delay: 0.3s; }
 .pv-cover .eq.is-paused i { animation-play-state: paused; transform: scaleY(0.25); }
 @keyframes pv-eq { from { transform: scaleY(0.2); } to { transform: scaleY(1); } }
-
 /* - Инфо - */
 .pv-info { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); text-align: center; }
 .pv-title {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: var(--fs-2xl);
-  line-height: 1.22;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
+font-family: var(--font-display);
+font-weight: 700;
+font-size: var(--fs-2xl);
+line-height: 1.22;
+display: -webkit-box;
+-webkit-line-clamp: 2;
+-webkit-box-orient: vertical;
+overflow: hidden;
+overflow-wrap: anywhere;
 }
 .pv-artist { color: var(--text-2); font-weight: 600; font-size: var(--fs-m); }
+/* Имена авторов — тач-цели: акцент, подчёркивание, press-feedback */
+.pv-artist .credit-link {
+display: inline-block;
+padding: 2px 4px;
+margin: -2px 0;
+border: 0;
+border-radius: var(--radius-s);
+background: transparent;
+color: var(--accent);
+font: inherit;
+font-weight: 700;
+cursor: pointer;
+text-decoration: underline;
+text-decoration-color: transparent;
+text-decoration-thickness: 1.5px;
+text-underline-offset: 4px;
+-webkit-tap-highlight-color: transparent;
+touch-action: manipulation;
+transition:
+color var(--motion-fast) var(--ease),
+text-decoration-color var(--motion-fast) var(--ease),
+background-color var(--motion-fast) var(--ease),
+transform var(--motion-fast) var(--ease);
+}
+.pv-artist .credit-link:hover { text-decoration-color: var(--accent); background: var(--accent-soft); }
+.pv-artist .credit-link:active { transform: scale(0.95); background: var(--accent-soft); }
+.pv-artist .credit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pv-artist .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
 .pv-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
 .pv-tag {
-  padding: 4px 10px;
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: var(--fs-s);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+padding: 4px 10px;
+border-radius: var(--radius-m);
+background: var(--surface-2);
+border: 1px solid var(--border);
+color: var(--text-2);
+font-size: var(--fs-s);
+font-weight: 600;
+letter-spacing: 0.04em;
+text-transform: uppercase;
+max-width: 100%;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
 }
-
 /* - Пустое состояние - */
 .pv-root--empty .pv-scroll { display: flex; }
 .pv-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
+flex: 1;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+gap: var(--space-3);
+padding: var(--space-6) var(--space-4);
+text-align: center;
 }
 .pv-empty-art { color: var(--text-3); }
 .pv-empty-art svg { width: clamp(48px, 16vw, 72px); height: clamp(48px, 16vw, 72px); }
 .pv-empty-text { color: var(--text-2); font-size: var(--fs-m); max-width: 32ch; }
 .pv-empty-cta { max-width: 260px; width: 100%; }
-
 /* - Тиры производительности - */
 [data-perf="mid"] .pv-bg-aurora { animation-duration: 24s; }
 [data-perf="low"] .pv-bg-aurora { animation: none; opacity: 0.18; }
 [data-perf="low"] .pv-cover .eq { filter: none; }
 [data-perf="low"] .pv-cover .eq i { animation: none; transform: scaleY(0.55); }
 [data-perf="low"] .pv-cover { box-shadow: var(--shadow-1); }
-
 @media (prefers-reduced-motion: reduce) {
-  .pv-bg-aurora, .pv-cover .eq i { animation: none; }
-  .pv-root * { transition-duration: 1ms !important; }
+.pv-bg-aurora, .pv-cover .eq i { animation: none; }
+.pv-root * { transition-duration: 1ms !important; }
 }
-
 /* - Планшет: обложка слева, контролы справа - */
 @media (min-width: 760px) {
-  .pv-stage {
-    max-width: 860px;
-    display: grid;
-    grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
-    gap: var(--space-4) var(--space-8);
-    align-items: center;
-    align-content: safe center;
-  }
-  .pv-cover-wrap { grid-row: 1 / span 5; max-width: none; }
-  .pv-stage > :not(.pv-cover-wrap) { grid-column: 2; }
-  .pv-info { align-items: flex-start; text-align: left; }
-  .pv-tags { justify-content: flex-start; }
+.pv-stage {
+max-width: 860px;
+display: grid;
+grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+gap: var(--space-4) var(--space-8);
+align-items: center;
+align-content: safe center;
+}
+.pv-cover-wrap { grid-row: 1 / span 5; max-width: none; }
+.pv-stage > :not(.pv-cover-wrap) { grid-column: 2; }
+.pv-info { align-items: flex-start; text-align: left; }
+.pv-tags { justify-content: flex-start; }
 }

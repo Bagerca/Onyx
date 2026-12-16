@@ -1,20 +1,19 @@
 /* ============================================================
-   ONYX · Waveform: wavesurfer.js + regions (drag handles).
-   Fallback: canvas-пики через Web Audio, если библиотека недоступна.
-   ============================================================ */
+ONYX · Waveform: wavesurfer.js + regions (drag handles).
+Fallback: canvas-пики через Web Audio, если библиотека недоступна.
+УНИФИКАЦИЯ: URL-списки wavesurfer/regions → utils/vendorUrls.js.
+============================================================ */
 import { loadModule, readCssVar } from '../utils/loader.js';
 import { clamp } from '../utils/helpers.js';
-
-const WS_URLS = ['js/vendor/wavesurfer.esm.js', 'https://cdn.jsdelivr.net/npm/wavesurfer.js@7/dist/wavesurfer.esm.js'];
-const RG_URLS = ['js/vendor/plugins/regions.esm.js', 'https://cdn.jsdelivr.net/npm/wavesurfer.js@7/dist/plugins/regions.esm.js'];
+import { WAVESURFER_URLS, REGIONS_URLS } from '../utils/vendorUrls.js';
 
 export async function createWaveform(container, url, { start = 0, end = 0, height = 150, onReady = () => {}, onRegion = () => {} } = {}) {
   const accent = readCssVar('--accent', '#39FF14');
   const wave = readCssVar('--text-3', '#63636B');
   const soft = readCssVar('--accent-soft', 'rgba(57,255,20,0.12)');
   try {
-    const WaveSurfer = (await loadModule(WS_URLS)).default;
-    const Regions = (await loadModule(RG_URLS)).default;
+    const WaveSurfer = (await loadModule(WAVESURFER_URLS)).default;
+    const Regions = (await loadModule(REGIONS_URLS)).default;
     const regions = Regions.create();
     const ws = WaveSurfer.create({
       container, url, height, waveColor: wave, progressColor: accent, cursorColor: accent,
@@ -43,6 +42,7 @@ export async function createWaveform(container, url, { start = 0, end = 0, heigh
     return canvasFallback(container, url, { start, end, height, onReady, onRegion, accent, wave, soft });
   }
 }
+
 async function canvasFallback(container, url, { start, end, height, onReady, onRegion, accent, wave, soft }) {
   const canvas = document.createElement('canvas');
   canvas.style.width = '100%'; canvas.style.height = height + 'px'; canvas.style.display = 'block';

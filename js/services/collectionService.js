@@ -1,33 +1,34 @@
 // js/services/collectionService.js
 /* ============================================================
-ONYX · Коллекции = альбомы. CRUD + персист в IndexedDB + импорт.
-ОПТИМИЗАЦИЯ: кэш objectURL, ленивые обложки, pre-baked фон,
-импорт одной пачкой.
-ФИКС ИМПОРТА: группировка по КАЖДОМУ тегу, а не по склеенной
-строке. Трек с альбомами ["BENDY","Remix"] попадает в обе
-коллекции; трек "A feat. B" — к обоим авторам.
+ONYX · Коллекции = альбомы (CRUD + IndexedDB) + ПРОФИЛИ
+ИСПОЛНИТЕЛЕЙ (производные, не персистентные).
+ФОН: единый конвейер utils/backdrop.resolveBackdrop — тот же,
+что у плеера (запечённый blur 160px, кэш bd2:). Своего 48px
+даунскейла больше нет — пикселей на весь экран не будет.
+ИМПОРТ: merge вместо skip — существующая по имени коллекция
+ПОПОЛНЯЕТСЯ новыми треками (порядок и ручные правки сохраняются,
+ничего не удаляется), новые создаются одной пачкой.
+ПРОФИЛИ: artists() строится из parseCredits (автор + feat),
+мемоизация по ссылке library.tracks — правка тегов мгновенно
+меняет состав, ноль миграций и дублей.
 replaceTrackId — перенос ссылок при переименовании файла.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
 import { uid, collator, downscaleImage } from '../utils/helpers.js';
 import { parseCredits } from '../utils/credits.js';
+import { resolveBackdrop } from '../utils/backdrop.js';
 import tagService from './tagService.js';
-
-const urlCache = new Map();   // coverKey → objectURL
-const bdCache = new Map();    // coverKey → { url, prebaked }
-
+const urlCache = new Map();   // coverKey → objectURL (обложки карточек/героя)
 function pushUrl(key, url) {
 urlCache.set(key, url);
 if (urlCache.size > 120) {
 const first = urlCache.keys().next().value;
 const u = urlCache.get(first);
-if (u) URL.revokeObjectURL(u);
+if (u) { try { URL.revokeObjectURL(u); } catch (_) { /* noop */ } }
 urlCache.delete(first);
-bdCache.delete(first);
 }
 }
-
 export async function init() {
 const list = await db.collections.getAll();
 list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -37,7 +38,6 @@ console.log(`[Collections] загружено: ${list.length}`);
 export function list() { return store.get().collections; }
 export function get(id) { return store.findCollection(id); }
 async function persist(col) { store.upsertCollection(col); await db.collections.put(col); }
-
 export async function create({ name, description = '', trackIds = [], coverKey = null }) {
 const col = {
 id: 'c' + uid(), name: name.trim() || 'Без названия', description,
@@ -107,7 +107,7 @@ duration: tracks.reduce((s, t) => s + (t.duration || 0), 0),
 coverTrack: tracks.find(t => t.coverKey) || tracks[0] || null
 };
 }
-/* Кэшированная обложка коллекции. Ленивая догрузка из файла. */
+/* Кэшированная обложка (альбом ИЛИ профиль — totals работает для обоих). */
 export async function coverUrl(col) {
 if (!col) return null;
 let key = col.coverKey;
@@ -128,42 +128,32 @@ pushUrl(key, url);
 return url;
 } catch (e) { console.warn('[Collections] coverUrl', e); return null; }
 }
-/* Фон детали: крошечная копия обложки — растяжение даёт размытие бесплатно. */
+/* Фон детали: ЕДИНЫЙ конвейер плеера (запечённый blur, кэш bd2:).
+* Работает и для альбома, и для профиля исполнителя. */
 export async function backdropUrl(col) {
 if (!col) return null;
-let key = col.coverKey;
+let key = col.coverKey || null;
 if (!key) {
 const { coverTrack } = totals(col);
 if (!coverTrack) return null;
-await tagService.ensureCover(coverTrack);
-key = coverTrack.coverKey;
+try { await tagService.ensureCover(coverTrack); }
+catch (e) { console.warn('[Collections] backdrop ensureCover', e && e.message); }
+key = coverTrack.coverKey || null;
 }
 if (!key) return null;
-if (bdCache.has(key)) return bdCache.get(key);
-try {
-const bdKey = 'bd:' + key;
-let rec = await db.covers.get(bdKey);
-if (!rec || !rec.blob) {
-const src = await db.covers.get(key);
-if (!src || !src.blob) return null;
-const tiny = await downscaleImage(src.blob, 48);
-await db.covers.put(bdKey, tiny);
-rec = { blob: tiny };
-}
-const res = { url: URL.createObjectURL(rec.blob), prebaked: true };
-bdCache.set(key, res);
-pushUrl(bdKey, res.url);
-return res;
-} catch (e) {
-console.warn('[Collections] backdropUrl', e);
-return null;
-}
+return resolveBackdrop({
+key,
+load: async () => {
+const rec = await db.covers.get(key);
+return rec && rec.blob ? rec.blob : null;
+},
+});
 }
 export function invalidateCovers() {
-for (const u of urlCache.values()) if (u) URL.revokeObjectURL(u);
+for (const u of urlCache.values()) if (u) { try { URL.revokeObjectURL(u); } catch (_) { /* noop */ } }
 urlCache.clear();
-for (const v of bdCache.values()) if (v && v.url) URL.revokeObjectURL(v.url);
-bdCache.clear();
+/* Фоны чистит общий конвейер (coverCache.invalidateCovers →
+clearBackdropCache) — своего кэша фонов у сервиса больше нет. */
 }
 export async function setCoverFromFile(id, file) {
 const small = await downscaleImage(file, 300);
@@ -171,14 +161,13 @@ const key = 'col:' + id + ':' + Date.now();
 await db.covers.put(key, small);
 return update(id, { coverKey: key });
 }
-
 /**
-* Импорт по тегам.
-* Группируем по ОТДЕЛЬНЫМ тегам из parseCredits, а не по строке
-* "BENDY / Remix" — иначе трек с двумя альбомами создавал одну
-* склеенную коллекцию вместо двух.
+* Импорт по тегам: группировка по КАЖДОМУ тегу parseCredits.
 * field: 'album' → каждый альбом; 'artist' → каждый автор + feat.
-* Одна пачка записей вместо N транзакций.
+* СУЩЕСТВУЮЩИЕ по имени коллекции ПОПОЛНЯЮТСЯ (union, порядок и
+* ручные добавления сохраняются, ничего не удаляется); min
+* применяется только к созданию новых. Одна пачка записей.
+* @returns {{created:number, updated:number, added:number}}
 */
 export async function importByTag(field, min = 1) {
 const groups = new Map();
@@ -196,29 +185,95 @@ if (!g) { g = { name, tracks: [] }; groups.set(key, g); }
 g.tracks.push(tr);
 }
 }
-const existing = new Set(list().map(c => c.name.toLowerCase()));
-const fresh = [];
+const byName = new Map(list().map(c => [c.name.toLowerCase(), c]));
+const fresh = [], updated = [];
+let added = 0;
 for (const [key, g] of groups) {
+const exist = byName.get(key);
+if (exist) {
+const have = new Set(exist.trackIds);
+const add = g.tracks
+.filter(t => !have.has(t.id))
+.sort((a, b) => collator.compare(a.title, b.title))
+.map(t => t.id);
+if (add.length) {
+added += add.length;
+updated.push({ ...exist, trackIds: [...exist.trackIds, ...add], updatedAt: Date.now() });
+}
+continue;
+}
 if (g.tracks.length < min) continue;
-if (existing.has(key)) continue;
-existing.add(key);
-const tracks = g.tracks.slice().sort((a, b) => collator.compare(a.title, b.title));
-fresh.push({
+const col = {
 id: 'c' + uid(), name: g.name, description: '',
-trackIds: tracks.map(t => t.id), coverKey: null,
-createdAt: Date.now(), updatedAt: Date.now()
+trackIds: g.tracks.slice().sort((a, b) => collator.compare(a.title, b.title)).map(t => t.id),
+coverKey: null, createdAt: Date.now(), updatedAt: Date.now()
+};
+byName.set(key, col);
+fresh.push(col);
+}
+if (updated.length) await db.collections.putMany(updated);
+if (fresh.length) await db.collections.putMany(fresh);
+if (updated.length || fresh.length) {
+const byId = new Map(updated.map(c => [c.id, c]));
+store.setCollections([...list().map(c => byId.get(c.id) || c), ...fresh]);
+}
+console.log(`[Collections] импорт по ${field}: тегов ${groups.size}, мультитег-треков ${multi}, создано ${fresh.length}, дополнено ${updated.length} (+${added} треков)`);
+return { created: fresh.length, updated: updated.length, added };
+}
+/* ============================================================
+ПРОФИЛИ ИСПОЛНИТЕЛЕЙ — производный индекс.
+Ключ = нормализованное имя (lowercase). Трек попадает к артисту,
+если он автор ИЛИ фитующий (один раз на трек). Мемоизация по
+ссылке library.tracks: Store меняет её точечно, 5000 треков не
+перепарсиваются на каждый paint.
+============================================================ */
+let artistCache = { ref: null, list: [], byKey: new Map() };
+export function artists() {
+const tracks = store.get().library.tracks;
+if (artistCache.ref === tracks) return artistCache.list;
+const map = new Map();
+for (const tr of tracks) {
+let c;
+try { c = parseCredits(tr); } catch (_) { continue; }
+const mains = new Set(c.artists.map(n => n.toLowerCase()));
+const seen = new Set();
+for (const name of [...c.artists, ...c.featured]) {
+const key = name.toLowerCase();
+if (!key || seen.has(key)) continue;
+seen.add(key);
+let g = map.get(key);
+if (!g) {
+g = {
+id: 'artist:' + key, key, name,
+trackIds: [], count: 0, duration: 0,
+mainCount: 0, featCount: 0, albumSet: new Set(), coverTrack: null,
+};
+map.set(key, g);
+}
+g.trackIds.push(tr.id);
+g.count++;
+g.duration += tr.duration || 0;
+if (mains.has(key)) g.mainCount++; else g.featCount++;
+for (const al of c.albums) g.albumSet.add(al.toLowerCase());
+if (!g.coverTrack || (!g.coverTrack.coverKey && tr.coverKey)) g.coverTrack = tr;
+}
+}
+const list = [...map.values()].map(g => {
+const { albumSet, ...rest } = g;
+return { ...rest, albumCount: albumSet.size, description: '' };
 });
+artistCache = { ref: tracks, list, byKey: new Map(list.map(g => [g.key, g])) };
+console.log('[Collections] индекс исполнителей:', list.length);
+return list;
 }
-if (fresh.length) {
-await db.collections.putMany(fresh);
-store.setCollections([...list(), ...fresh]);
+export function artistByKey(key) {
+artists();
+const k = String(key || '').replace(/\s+/g, ' ').trim().toLowerCase();
+return artistCache.byKey.get(k) || null;
 }
-console.log(`[Collections] импорт по ${field}: тегов ${groups.size}, мультитег-треков ${multi}, создано ${fresh.length}`);
-return fresh.length;
-}
-
+// TODO: Future Enhancement — «закрепить профиль» → персистентная коллекция.
 export default {
 init, list, get, create, update, remove, restore, addTracks, removeTracks,
 move, reorder, replaceTrackId, tracksOf, totals, coverUrl, backdropUrl,
-invalidateCovers, setCoverFromFile, importByTag
+invalidateCovers, setCoverFromFile, importByTag, artists, artistByKey
 };

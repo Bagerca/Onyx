@@ -1,15 +1,17 @@
+// js/services/visualizerService.js
 /* ============================================================
 ONYX · Источник данных для спектра.
-ОПТИМИЗАЦИЯ: computeProfile читает только голову файла (768 КБ)
-вместо всего файла; setTrack вызывается плеером только когда
-профиль действительно нужен (нет нативного FFT и спектр включён).
+computeProfile читает голову файла; при отказе (m4a с moov в
+конце) decodeProbe дочитывает целиком — раньше профиль просто
+не строился и полосы жили на сигнатуре.
+Профиль кэшируется по id и инвалидируется по mtime.
+setTrack вызывается плеером только когда профиль действительно
+нужен (нет нативного FFT и спектр включён).
 ============================================================ */
 import db from '../utils/db.js';
-import fileService from './fileService.js';
+import { decodeForAnalysis } from './audio/decodeProbe.js';
 import { mulberry32, hashId, clamp } from '../utils/helpers.js';
 
-const SLICE_BYTES = 768 * 1024;
-const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 const ENV_N = 64;
 const NATIVE_TTL_MS = 600;
 
@@ -25,12 +27,15 @@ export function pushNativeBands(arr) {
   nativeArr = Float32Array.from(arr, v => clamp(Number(v) || 0, 0, 1));
   nativeTs = performance.now();
 }
+
 function nativeFresh() { return nativeArr && performance.now() - nativeTs < NATIVE_TTL_MS; }
+
 function resampleNative(n) {
   const L = nativeArr.length, out = new Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.floor(i * L / n), b = Math.max(a + 1, Math.floor((i + 1) * L / n));
-    let s = 0; for (let j = a; j < b; j++) s += nativeArr[j];
+    let s = 0;
+    for (let j = a; j < b; j++) s += nativeArr[j];
     out[i] = clamp(s / (b - a), 0.04, 1);
   }
   return out;
@@ -38,10 +43,11 @@ function resampleNative(n) {
 
 export function context() { return ctx; }
 export function setEqChain(input, output) { eqIn = input || null; eqOut = output || null; rewire(); }
+
 function rewire() {
   if (!srcNode || !ctx) return;
-  try { srcNode.disconnect(); } catch {}
-  try { if (analyser) analyser.disconnect(); } catch {}
+  try { srcNode.disconnect(); } catch (_) { /* noop */ }
+  try { if (analyser) analyser.disconnect(); } catch (_) { /* noop */ }
   try {
     if (eqIn && eqOut) {
       srcNode.connect(eqIn);
@@ -61,10 +67,11 @@ export async function attachAudio(el) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
     ctx = new AC();
-    try { await ctx.resume(); } catch {}
+    try { await ctx.resume(); } catch (_) { /* noop */ }
     if (ctx.state !== 'running') {
-      try { await ctx.close(); } catch {}
-      ctx = null; attachTried = false;
+      try { await ctx.close(); } catch (_) { /* noop */ }
+      ctx = null;
+      attachTried = false;
       console.warn('[Viz] AudioContext не запущен — реальный спектр отключён');
       return false;
     }
@@ -74,7 +81,10 @@ export async function attachAudio(el) {
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.72;
       freq = new Uint8Array(analyser.frequencyBinCount);
-    } catch (e) { analyser = null; freq = null; console.warn('[Viz] analyser не создан', e); }
+    } catch (e) {
+      analyser = null; freq = null;
+      console.warn('[Viz] analyser не создан', e);
+    }
     rewire();
     console.log('[Viz] web-граф подключён' + (analyser ? ', реальный FFT' : ''));
     window.dispatchEvent(new CustomEvent('onyx:audiograph'));
@@ -85,24 +95,22 @@ export async function attachAudio(el) {
     return false;
   }
 }
-export function resume() { try { if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch {} }
+
+export function resume() {
+  try { if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (_) { /* noop */ }
+}
+
 export function hasAnalyser() { return !!analyser; }
 
 async function computeProfile(track) {
-  if (track.size && track.size > MAX_SOURCE_BYTES) { console.log('[Viz] файл крупный, профиль пропущен'); return null; }
-  const bytes = await fileService.readBytes(track, { head: SLICE_BYTES });
-  if (!bytes) return null;
-  const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return null;
-  const c = new AC();
-  let buf;
-  try { buf = await c.decodeAudioData(ab); }
-  finally { try { await c.close(); } catch {} }
+  const res = await decodeForAnalysis(track, { label: 'Viz' });
+  if (!res || !res.buffer) return null;
+  const buf = res.buffer;
   const data = buf.getChannelData(0);
   const hop = Math.max(1, Math.floor(data.length / ENV_N));
   const env = [];
   let zc = 0, prev = 0;
+
   for (let i = 0; i < ENV_N; i++) {
     let sum = 0;
     const from = i * hop, to = Math.min(data.length, from + hop);
@@ -114,25 +122,34 @@ async function computeProfile(track) {
     if ((v >= 0 && prev < 0) || (v < 0 && prev >= 0)) zc++;
     prev = v;
   }
+
   const peak = Math.max(...env) || 1;
   const norm = env.map(v => Math.round(clamp(v / peak, 0, 1) * 100) / 100);
   const zcr = zc / Math.max(1, data.length / 8);
   const tilt = clamp((zcr - 0.02) / 0.12, 0, 1);
-  console.log(`[Viz] профиль «${track.title}»: tilt=${tilt.toFixed(2)}`);
-  return { id: track.id, env: norm, tilt, dur: buf.duration || 0 };
+  console.log(`[Viz] профиль «${track.title}»: tilt=${tilt.toFixed(2)} (${res.source === 'full' ? 'весь файл' : 'голова'})`);
+  return { id: track.id, env: norm, tilt, dur: buf.duration || 0, mtime: track.mtime || 0 };
+}
+
+function stale(rec, track) {
+  if (!rec) return true;
+  return !!(rec.mtime && track.mtime && rec.mtime !== track.mtime);
 }
 
 export async function setTrack(track) {
   currentId = track ? track.id : null;
   profile = null;
   if (!track) return;
-  if (mem.has(track.id)) { profile = mem.get(track.id); return; }
+
+  const hit = mem.get(track.id);
+  if (hit && !stale(hit, track)) { profile = hit; return; }
   if (analyser || nativeFresh()) return;
   if (loadingFor === track.id) return;
+
   loadingFor = track.id;
   try {
     const cached = db.profiles ? await db.profiles.get(track.id) : null;
-    if (cached && cached.env && cached.env.length) {
+    if (cached && cached.env && cached.env.length && !stale(cached, track)) {
       mem.set(track.id, cached);
       if (currentId === track.id) profile = cached;
       return;
@@ -145,7 +162,9 @@ export async function setTrack(track) {
     }
   } catch (e) {
     console.warn('[Viz] профиль недоступен, использую сигнатуру:', e && e.message);
-  } finally { loadingFor = null; }
+  } finally {
+    loadingFor = null;
+  }
 }
 
 function signature(id) {
@@ -163,10 +182,13 @@ function signature(id) {
 }
 
 const EDGES = [0, 4, 10, 22, 48, 96, 128];
+
 export function bands(id, position, n = 5) {
   const out = new Array(n).fill(0.16);
   const pos = Number.isFinite(position) ? position : 0;
+
   if (nativeFresh()) return resampleNative(n);
+
   if (analyser && freq) {
     try {
       analyser.getByteFrequencyData(freq);
@@ -174,7 +196,8 @@ export function bands(id, position, n = 5) {
       let energy = 0;
       for (let i = 0; i < n; i++) {
         const a = Math.floor(EDGES[i] / 128 * bins), b = Math.max(a + 1, Math.floor(EDGES[i + 1] / 128 * bins));
-        let s = 0; for (let j = a; j < b; j++) s += freq[j];
+        let s = 0;
+        for (let j = a; j < b; j++) s += freq[j];
         const v = s / (b - a) / 255;
         out[i] = clamp(Math.pow(v, 0.78) * 1.15, 0.04, 1);
         energy += out[i];
@@ -183,6 +206,7 @@ export function bands(id, position, n = 5) {
       return out;
     } catch (e) { console.warn('[Viz] getByteFrequencyData', e); }
   }
+
   if (profile && profile.id === id && profile.env && profile.env.length) {
     const N = profile.env.length;
     const step = Math.max(0.05, (profile.dur || 30) / N);
@@ -198,8 +222,10 @@ export function bands(id, position, n = 5) {
     }
     return out;
   }
+
   return signatureBands(id, pos, n);
 }
+
 function signatureBands(id, pos, n) {
   const sig = signature(id), out = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -208,9 +234,11 @@ function signatureBands(id, pos, n) {
   }
   return out;
 }
+
 export function mode() {
   if (nativeFresh()) return 'native';
   if (analyser) return 'real';
   return profile ? 'profile' : 'signature';
 }
+
 export default { attachAudio, resume, hasAnalyser, setTrack, bands, mode, pushNativeBands, context, setEqChain };

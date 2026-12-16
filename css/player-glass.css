@@ -1,196 +1,94 @@
 /* ============================================================
-   ONYX · Player Glass v2 — фон-стекло + КОРНЕВОЙ фикс чёрной полосы.
+ONYX · Player Glass — КОРНЕВОЙ фикс чёрной полосы.
+РЕТИР ЛЕГАСИ: слой .player-view .player-backdrop и токены
+--player-glass-* удалены — фон нынешнего плеера это
+.pv-bg / .pv-bg-img (player-screen.css), а blur запечён в
+картинку (utils/backdrop.js). Здесь осталось только то, что
+чинит полосу и не зависит от вёрстки плеера.
 
-   ДИАГНОЗ (почему прошлый фикс не помог):
-   прошлая версия прятала скроллбары у .player-view и его потомков
-   (и через body:has(...) — у потомков body). Но полоса справа
-   принадлежит НЕ плееру и НЕ body, а КОРНЮ документа (<html>):
-     1. у body осталась дефолтная margin (видна как рамка ~8–12px
-        вокруг всего приложения на обоих скриншотах);
-     2. оболочка приложения меряется от вьюпорта (100vw/100dvh или
-        position:fixed), поэтому margin/body-бордер добавляют
-        +16px к ширине и высоте → документ переполняется по ОБЕИМ осям;
-     3. классический скроллбар (17px) резервирует место справа,
-        fixed-оболочка сжимается на эти 17px, и в освободившейся
-        полосе виден фон корня (--bg ≈ #0A0A0B) — та самая «тупо
-        чёрная полоса». Снизу и в правом нижнем углу — следы
-        горизонтального скроллбара и его corner-grip.
-   Ни один селектор внутри .player-view этого не лечит: полоса
-   находится СНАРУЖИ приложения. Поэтому лечим на трёх уровнях:
-     A. корень: margin/overflow/скроллбары html и body;
-     B. экран плеера: ноль скроллбаров и ноль gutter у ВСЕХ узлов;
-     C. фон: position:fixed на весь вьюпорт — даже если где-то
-        останется резерв места, под ним будет стекло, а не чернота.
+ДИАГНОЗ (почему прошлый фикс не помогал):
+полоса справа принадлежала КОРНЮ документа (<html>), а не плееру
+и не body. Дефолтная margin body добавляла ~16px к ширине
+fixed-оболочки → документ переполнялся по обеим осям →
+классический скроллбар (17px) резервировал место справа, и в
+освободившейся полосе виден фон корня (--bg). Ни один селектор
+внутри .player-view этого не лечит.
 
-   Литеральных цветов нет: только токены (--bg).
-   Сборка: npm run build:web → npx cap copy android → пересобрать APK.
-   ============================================================ */
+A. корень: margin/overflow/скроллбары html и body;
+B. экран плеера: ноль скроллбаров и ноль gutter у ВСЕХ узлов.
+Прокрутка при этом не отключается — прячется только полоса.
+Дублируется инлайн-критикалом в utils/backdrop.js, поэтому
+работает даже если этот файл не доехал до сборки.
+============================================================ */
 
-/* --- Токены слоя.
-   // TODO: Future Enhancement — перенести в variables.css по темам. --- */
-:root {
-  --player-glass-fade: 0.55;        /* сила scrim-затемнения */
-  --player-glass-sat: 1.25;         /* сочность запечённого фона */
-  --player-glass-overscan: -8%;     /* запас фона за края экрана */
-}
-
-[data-perf="low"] {
-  --player-glass-sat: 1.1;          /* слабый GPU — меньше работы композитора */
-}
-
-/* ============================================================
-   A. КОРЕНЬ. Приложение — fixed-оболочка со своими скроллерами:
-   документ не должен скроллиться и не должен иметь полей.
-   Скроллбар корня прячем, но саму прокрутку НЕ отключаем —
-   если какой-то экран всё же длиннее вьюпорта, он останется
-   доступным для колеса/тача, просто без полосы и без резерва.
-   ============================================================ */
+/* --- A. КОРЕНЬ --- */
 html {
-  margin: 0;
-  padding: 0;
-  overflow-x: hidden;               /* горизонтальный дрейф исключён */
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  scrollbar-gutter: auto;           /* никакого резерва справа */
-  background: var(--bg);
+margin: 0;
+padding: 0;
+overflow-x: hidden;
+scrollbar-width: none;
+-ms-overflow-style: none;
+scrollbar-gutter: auto;
+background: var(--bg);
 }
-
 html::-webkit-scrollbar {
-  width: 0 !important;
-  height: 0 !important;
-  display: none !important;
-  background: transparent !important;
+width: 0 !important;
+height: 0 !important;
+display: none !important;
+background: transparent !important;
 }
-
 body {
-  margin: 0;                        /* ← источник +16px переполнения */
-  padding: 0;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  scrollbar-gutter: auto;
-  background: var(--bg);
+margin: 0;
+padding: 0;
+scrollbar-width: none;
+-ms-overflow-style: none;
+scrollbar-gutter: auto;
+background: var(--bg);
 }
-
 body::-webkit-scrollbar {
-  width: 0 !important;
-  height: 0 !important;
-  display: none !important;
-  background: transparent !important;
+width: 0 !important;
+height: 0 !important;
+display: none !important;
+background: transparent !important;
 }
-
 /* Оболочка никогда не выходит за вьюпорт (бордер не добавляет ширины) */
 #app, .app, .app-shell, .shell, #root {
-  max-width: 100%;
-  box-sizing: border-box;
+max-width: 100%;
+box-sizing: border-box;
 }
 
-/* ============================================================
-   B. ЭКРАН ПЛЕЕРА: ни одного скроллбара, ни одного gutter.
-   Флаг ставит JS на <html> по событию роутера — работает и в
-   старых WebView без :has(). Ветка :has() ниже — страховка на
-   случай, если флаг ещё не выставлен в первом кадре.
-   ============================================================ */
+/* --- B. ЭКРАН ПЛЕЕРА: ни скроллбара, ни gutter ---
+Флаг ставит JS на <html> по событию роутера — работает и в
+старых WebView без :has(). Ветка :has() ниже — страховка на
+случай, если флаг ещё не выставлен в первом кадре. */
 [data-onyx-screen="player"],
 [data-onyx-screen="player"] body,
 [data-onyx-screen="player"] * {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
-  scrollbar-gutter: auto !important;
+scrollbar-width: none !important;
+-ms-overflow-style: none !important;
+scrollbar-gutter: auto !important;
 }
-
 [data-onyx-screen="player"]::-webkit-scrollbar,
 [data-onyx-screen="player"] body::-webkit-scrollbar,
 [data-onyx-screen="player"] *::-webkit-scrollbar {
-  width: 0 !important;
-  height: 0 !important;
-  display: none !important;
-  background: transparent !important;
+width: 0 !important;
+height: 0 !important;
+display: none !important;
+background: transparent !important;
 }
-
-[data-onyx-screen="player"] .player-view,
-[data-onyx-screen="player"] .player-stage {
-  overscroll-behavior: contain;
-}
-
-[data-onyx-screen="player"] .player-stage {
-  overflow-x: clip;
-}
-
+[data-onyx-screen="player"] .player-view { overscroll-behavior: contain; }
 @supports selector(:has(*)) {
-  html:has(.player-view),
-  body:has(.player-view),
-  body:has(.player-view) * {
-    scrollbar-width: none !important;
-    scrollbar-gutter: auto !important;
-  }
-  html:has(.player-view)::-webkit-scrollbar,
-  body:has(.player-view)::-webkit-scrollbar,
-  body:has(.player-view) *::-webkit-scrollbar {
-    width: 0 !important;
-    height: 0 !important;
-    display: none !important;
-  }
+html:has(.player-view),
+body:has(.player-view),
+body:has(.player-view) * {
+scrollbar-width: none !important;
+scrollbar-gutter: auto !important;
 }
-
-/* ============================================================
-   C. ФОН НА ВЕСЬ ВЬЮПОРТ.
-   Blur запечён в картинку (utils/backdrop.js), per-frame фильтров
-   нет. position:fixed выводит слой из любого контейнера с его
-   padding/gutter/скроллбаром — чёрной кайме физически негде взяться.
-   .player-view не имеет transform/filter, поэтому fixed считается
-   от вьюпорта; если такой родитель появится — fixed деградирует до
-   absolute, то есть ровно к прежнему поведению.
-   ============================================================ */
-.player-view .player-backdrop {
-  position: fixed;
-  inset: 0;
-  width: auto;
-  height: auto;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
+html:has(.player-view)::-webkit-scrollbar,
+body:has(.player-view)::-webkit-scrollbar,
+body:has(.player-view) *::-webkit-scrollbar {
+width: 0 !important;
+height: 0 !important;
+display: none !important;
 }
-
-.player-view .player-backdrop img {
-  inset: var(--player-glass-overscan);
-  width: 116%;
-  height: 116%;
-  object-fit: cover;
-  object-position: center;
-  image-rendering: auto;            /* страховка от pixelated где-либо выше */
-  filter: saturate(var(--player-glass-sat));
-  transform: translateZ(0);
-  /* opacity/transition/will-change берём из player.css — не трогаем */
-}
-
-/* Сырая обложка (редкий fallback prebaked:false) — честный CSS-blur */
-.player-view .player-backdrop img.is-raw {
-  filter: blur(clamp(18px, 6vw, 34px)) saturate(var(--player-glass-sat));
-  inset: -16%;
-  width: 132%;
-  height: 132%;
-}
-
-/* Статичный scrim: читаемость текста сверху и снизу, без backdrop-filter */
-.player-view .player-backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(180deg,
-    var(--bg) 0%,
-    transparent 22%,
-    transparent 55%,
-    var(--bg) 100%);
-  opacity: var(--player-glass-fade);
-}
-
-/* Контент плеера всегда над стеклом */
-.player-view .player-stage {
-  position: relative;
-  z-index: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .player-view .player-backdrop img { transition: none; }
 }

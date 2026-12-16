@@ -1,60 +1,112 @@
 // js/services/tagService.js
 /* ============================================================
-   ONYX · Теги — фасад. Публичный контракт прежний, реализация
-   разложена по ответственности:
-     tags/coverCache.js  — ключи v3, objectURL, IndexedDB, персист
-     tags/tagReader.js   — jsmediatags + нативный батч + длительность
-     tags/coverService.js— ensureCover (превью) / readCoverBlob (оригинал)
-     tags/tagWriter.js   — FFmpeg -c:a copy, ID3Writer fallback
-     tags/tagQueue.js    — очередь скана, тихие патчи, отмена
-     utils/backdrop.js   — запечённое «стекло» фона плеера (bd2:)
-   Импорты снаружи не меняются: import tagService from '.../tagService.js'.
-   ============================================================ */
-
+ONYX · Фасад тегов, обложек и фона.
+Каждый экспорт — функция-обёртка, резолвящая цель в момент
+вызова: порядок инициализации и циклические импорты безопасны,
+форма экспорта подмодулей (default/named) не важна.
+ensureCover   → превью COVER_SIZE (единый размер из tags/coverCache.js;
+                раньше в комментарии стояло устаревшее «300px»)
+ensureCoverHi → оригинал из файла (большой экран плеера)
+============================================================ */
 import db from '../utils/db.js';
 import { playerBackdrop } from '../utils/backdrop.js';
-import coverCache from './tags/coverCache.js';
-import reader from './tags/tagReader.js';
-import covers from './tags/coverService.js';
-import writer from './tags/tagWriter.js';
-import queue from './tags/tagQueue.js';
+import * as readerNS from './tags/tagReader.js';
+import * as coversNS from './tags/coverService.js';
+import * as cacheNS from './tags/coverCache.js';
+import * as writerNS from './tags/tagWriter.js';
+import * as queueNS from './tags/tagQueue.js';
 
-export const ensureLib = reader.ensureLib;
-export const coverUrl = coverCache.coverUrl;
-export const ensureCover = covers.ensureCover;
-export const readCoverBlob = covers.readCoverBlob;
-export const writeTags = writer.writeTags;
-export const startQueue = queue.startQueue;
-export const stopQueue = queue.stopQueue;
-export const invalidateCovers = coverCache.invalidateCovers;
+const R = () => readerNS.default || readerNS;
+const C = () => coversNS.default || coversNS;
+const K = () => cacheNS.default || cacheNS;
+const W = () => writerNS.default || writerNS;
+const Q = () => queueNS.default || queueNS;
 
-export const readOne = reader.readOne;
-export const readPic = reader.readPic;
-export const creditsPatch = reader.creditsPatch;
-export const cancelQueue = queue.stopQueue;
-
-/**
- * Фон плеера: запечённое «стекло» (blur внутри картинки, не per-frame).
- * Кэш — IndexedDB, ключ bd2:; старые пиксельные bd: записи вытеснит LRU.
- * // TODO: Future Enhancement — перевести collectionService.backdropUrl
- * на этот же пайплайн, чтобы фон коллекций тоже был «стеклом».
- */
-export async function backdropUrl(track) {
-  return playerBackdrop(track, { ensureCover: covers.ensureCover, covers: db.covers });
+function call(mod, name, args, fallback) {
+  const fn = mod && mod[name];
+  if (typeof fn === 'function') return fn.apply(mod, args);
+  if (typeof fallback === 'function') return fallback();
+  console.warn('[Tags] метод недоступен:', name);
+  return Promise.resolve(null);
 }
 
+/* ---------- обложки ---------- */
+export function ensureCover(track) {
+  return call(C(), 'ensureCover', [track], () => call(K(), 'coverUrl', [track]));
+}
+
+/** Оригинал для плеера; при недоступности — превью, а не пустота. */
+export function ensureCoverHi(track) {
+  return call(C(), 'ensureCoverHi', [track], () => ensureCover(track));
+}
+
+export function coverUrl(track) {
+  return call(K(), 'coverUrl', [track]);
+}
+
+export function readCoverBlob(track) {
+  return call(C(), 'readCoverBlob', [track]);
+}
+
+export function invalidateCovers() {
+  const k = K();
+  if (typeof k.invalidateCovers === 'function') return k.invalidateCovers();
+  return null;
+}
+
+export function backdropUrl(track) {
+  return playerBackdrop(track, { ensureCover, covers: db.covers });
+}
+
+/* ---------- чтение ---------- */
+export function ensureLib() {
+  return call(R(), 'ensureLib', [], () => Promise.resolve(null));
+}
+
+export function readOne(track) {
+  return call(R(), 'readOne', [track]);
+}
+
+export function readPic(blob) {
+  return call(R(), 'readPic', [blob]);
+}
+
+export function creditsPatch(track) {
+  return call(R(), 'creditsPatch', [track], () => Promise.resolve(null));
+}
+
+/* ---------- запись ---------- */
+export function writeTags(...args) {
+  return call(W(), 'writeTags', args);
+}
+
+export function commitCover(...args) {
+  return call(W(), 'commitCover', args, () => Promise.resolve({}));
+}
+
+/* ---------- очередь сканирования ---------- */
+export function startQueue(...args) {
+  return call(Q(), 'startQueue', args);
+}
+
+export function stopQueue() {
+  const q = Q();
+  if (typeof q.stopQueue === 'function') return q.stopQueue();
+  if (typeof q.cancelQueue === 'function') return q.cancelQueue();
+  return null;
+}
+
+export function cancelQueue() { return stopQueue(); }
+
+/* ---------- ключи ---------- */
+export function coverKeyOf(track, mtime) {
+  const k = K();
+  return typeof k.coverKeyOf === 'function' ? k.coverKeyOf(track, mtime) : null;
+}
+
+// TODO: Future Enhancement — облачная синхронизация тегов поверх фасада.
 export default {
-  ensureLib,
-  coverUrl,
-  ensureCover,
-  readCoverBlob,
-  backdropUrl,
-  invalidateCovers,
-  startQueue,
-  stopQueue,
-  cancelQueue,
-  writeTags,
-  readOne,
-  readPic,
-  creditsPatch
+  ensureLib, coverUrl, ensureCover, ensureCoverHi, readCoverBlob, backdropUrl, invalidateCovers,
+  startQueue, stopQueue, cancelQueue, writeTags, commitCover,
+  readOne, readPic, creditsPatch, coverKeyOf,
 };

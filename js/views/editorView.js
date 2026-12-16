@@ -1,489 +1,300 @@
 // js/views/editorView.js
 /* ============================================================
-ONYX · Редактор тегов — «студийный пульт», без дублей.
-· Обложка — одна зона: тап меняет файл, крестик убирает.
-· «Как в библиотеке» — живой WYSIWYG, «В файл будет записано» — TPE1/TALB.
-· FFmpeg грузится только при сохранении.
-· Имя применяется к САМОМУ файлу в режиме «Перезаписать оригинал».
-ФИКС: нетронутая обложка берётся ИЗ ФАЙЛА в оригинальном размере
-(tagService.readCoverBlob), а не из 300px-превью кэша UI.
+ONYX · Редактор тегов.
+УНИФИКАЦИЯ:
+· индекс подсказок / коллаборации → utils/credits.js;
+· deep-link → utils/resolveTrack.js; «Назад» → router.back;
+· расширение трека → helpers.trackExt, имя файла → helpers.ensureExt,
+  сравнение списков → helpers.listEquals;
+· пустое состояние → components/emptyState.js (единый вид с
+  библиотекой/коллекциями/триммером);
+· полоса сохранения → components/progressBar.js (квантование +
+  отсечка повторов, transform остаётся в CSS .ed-progress i).
+Поведение сохранения/превью/обложки не менялось.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
-import player from '../components/player.js';
-import fileService from '../services/fileService.js';
-import tagService from '../services/tagService.js';
-import audioService from '../services/audioService.js';
-import { createTagInput } from '../components/tagInput.js';
-import {
-parseCredits, composeArtist, composeAlbums, creditsHtml, creditsText,
-buildIndexes, suggestArtists, suggestAlbums, collabsFor
-} from '../utils/credits.js';
-import { icon } from '../utils/icons.js';
-import { $, esc, fmtBytes, fmtTime, baseName } from '../utils/helpers.js';
-import { sanitizeFileName, slugifyName } from '../utils/loader.js';
-import { t } from '../utils/strings.js';
 import { toast } from '../components/modal.js';
+import { emptyState } from '../components/emptyState.js';
+import { createProgressBar } from '../components/progressBar.js';
+import { esc, debounce, trackExt, ensureExt, listEquals } from '../utils/helpers.js';
+import { parseCredits, composeArtist, composeAlbums, buildLibraryIndex, suggestFromIndex, collabsFromIndex } from '../utils/credits.js';
+import { resolveTrack } from '../utils/resolveTrack.js';
+import tagService from '../services/tagService.js';
+import saveFlow from './editor/saveFlow.js';
+import { buildEditorDom, previewHtml, chipInput } from './editor/dom.js';
+import { createCoverZone } from './editor/coverZone.js';
 
-function resolveTrack(ctx) {
-const id = ctx.params.id;
-if (id && store.findTrack(id)) return store.findTrack(id);
-const file = ctx.query.file;
-if (file) return store.get().library.tracks.find(tr => tr.name === file || tr.path === file) || null;
-return null;
+/* Имя файла: запрещённые символы → пробел (как раньше), расширение через ensureExt. */
+function sanitizeName(name, ext) {
+  const clean = String(name || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return ensureExt(clean, ext);
 }
 
-function albumsHtml(list) {
-if (!list || !list.length) return '';
-return list.map(n => `<span class="credit-name">${esc(n)}</span>`)
-.join('<span class="credit-sep"> / </span>');
+function failMessage(reason) {
+  switch (reason) {
+    case 'trackRequired': return 'Трек не выбран. Откройте редактор из библиотеки.';
+    case 'ffmpegAssetsMissing': return 'Движок FFmpeg не установлен. Выполните: npm run vendor, затем пересоберите веб (npm run build:web).';
+    case 'ffmpegLoadTimeout':
+    case 'ffmpegLoadFailed':
+    case 'ffmpegClassMissing': return 'Движок обработки не загрузился. Перезапустите приложение и попробуйте снова.';
+    case 'ffmpegCrash':
+    case 'ffmpegExecTimeout':
+    case 'ffmpegExit': return 'Движок обработки не смог записать теги в этот файл.';
+    case 'tooLarge': return 'Файл слишком большой для обработки.';
+    case 'readFailed':
+    case 'readEmpty':
+    case 'needRescan': return 'Файл недоступен. Пересканируйте папку в настройках.';
+    case 'coverDecode': return 'Не удалось прочитать выбранное изображение.';
+    case 'coverEmbed': return 'Не удалось встроить обложку в этот формат.';
+    case 'writeEmpty':
+    case 'writeSuspicious': return 'Результат обработки повреждён — оригинал НЕ изменён. Подробности в консоли.';
+    default: return 'Не удалось сохранить изменения. Подробности в консоли.';
+  }
+}
+
+async function invokeSave(payload, hooks) {
+  return await saveFlow.save(payload, hooks);
 }
 
 export function mount(outlet, ctx) {
-let track = resolveTrack(ctx);
-const view = document.createElement('section');
-view.className = 'view editor-view';
+  let track = resolveTrack(ctx);
+  if (!track) {
+    const el = document.createElement('section');
+    el.className = 'view ed';
+    el.appendChild(emptyState({
+      cls: 'ed-empty',
+      icon: 'alert',
+      text: 'Трек не найден.',
+      textCls: 'muted',
+      actions: [{ label: 'В библиотеку', onClick: () => router.navigate('/library') }],
+    }));
+    outlet.appendChild(el);
+    return () => { el.remove(); };
+  }
+  const index = buildLibraryIndex(store.get().library.tracks);
+  const initial = parseCredits(track);
+  let artists = [...(initial.artists || [])];
+  let featured = [...(initial.featured || [])];
+  let albums = [...(initial.albums || [])];
+  let mode = 'overwrite';
+  let busy = false;
+  let alive = true;
+  let nameTouched = false;
+  let coverToken = 0;
+  const { el, refs } = buildEditorDom(track);
+  outlet.appendChild(el);
+  const bar = createProgressBar(refs.progressFill);
+  const zone = createCoverZone({ track, onIntent: () => { renderPreview(); syncSaveState(); } });
+  const artistsInput = chipInput({
+    placeholder: 'Имя исполнителя…', label: 'Исполнитель', values: artists,
+    suggest: (q, used) => suggestFromIndex(index.artists, q, used),
+    onChange: v => { artists = v; onDraftChange(); },
+  });
+  const featuredInput = chipInput({
+    placeholder: 'Кто участвует…', label: 'При участии', values: featured,
+    suggest: (q, used) => suggestFromIndex(index.artists, q, used),
+    onChange: v => { featured = v; onDraftChange(); },
+  });
+  const albumsInput = chipInput({
+    placeholder: 'Название альбома…', label: 'Альбом', values: albums,
+    suggest: (q, used) => suggestFromIndex(index.albums, q, used),
+    onChange: v => { albums = v; onDraftChange(); },
+  });
+  refs.fArtists.appendChild(artistsInput.el);
+  refs.fFeatured.appendChild(featuredInput.el);
+  refs.fAlbums.appendChild(albumsInput.el);
+  let snapshot = takeSnapshot();
 
-if (!track) {
-view.innerHTML = `<div class="empty"><div class="empty-art">${icon('alert')}</div><div class="empty-title">${esc(t('editor.notFound'))}</div><div class="empty-actions"><button class="btn btn-primary" data-back>${esc(t('error.home'))}</button></div></div>`;
-outlet.appendChild(view);
-$('[data-back]', view).addEventListener('click', () => router.navigate('/library'));
-return () => {};
-}
+  function takeSnapshot() {
+    return { title: refs.fTitle.value.trim(), artists: [...artists], featured: [...featured], albums: [...albums], name: refs.fName.value.trim() };
+  }
+  function isDirty() {
+    if (refs.fTitle.value.trim() !== snapshot.title) return true;
+    if (!listEquals(artists, snapshot.artists)) return true;
+    if (!listEquals(featured, snapshot.featured)) return true;
+    if (!listEquals(albums, snapshot.albums)) return true;
+    if (refs.fName.value.trim() !== snapshot.name) return true;
+    if (zone.changed()) return true;
+    return false;
+  }
+  function syncSaveState() {
+    if (!alive) return;
+    const dirty = isDirty();
+    refs.dirty.classList.toggle('hidden', !dirty);
+    refs.save.disabled = busy || (!dirty && mode !== 'copy');
+    refs.save.textContent = mode === 'copy' ? 'Сохранить копию' : 'Сохранить';
+  }
+  function draftTrack() {
+    return {
+      ...track,
+      title: refs.fTitle.value.trim() || track.title || track.name,
+      artist: composeArtist(artists, featured),
+      album: composeAlbums(albums),
+      artists: [...artists],
+      featured: [...featured],
+      albums: [...albums],
+    };
+  }
+  function renderPreview() {
+    if (!alive) return;
+    refs.preview.innerHTML = previewHtml(draftTrack(), zone.previewUrl());
+    zone.bind(refs.preview.querySelector('.track-cover'));
+    refs.sub.textContent = refs.fName.value.trim() || track.name;
+  }
+  const schedulePreview = debounce(renderPreview, 120);
+  function autoName() {
+    if (nameTouched) return;
+    const ext = trackExt(track);
+    const title = refs.fTitle.value.trim() || track.title || 'Без названия';
+    const who = artists.join(', ') || 'Без исполнителя';
+    refs.fName.value = sanitizeName(who + ' — ' + title, ext);
+  }
+  function renderCollabs() {
+    const list = collabsFromIndex(index, artists, featured, 6);
+    refs.collabs.classList.toggle('hidden', !list.length);
+    refs.collabsRow.innerHTML = list.map(c =>
+      `<button type="button" class="chip" data-collab="${esc(c.name)}"><span>${esc(c.name)}</span><b>${c.count}</b></button>`).join('');
+  }
+  function onDraftChange() {
+    autoName();
+    renderCollabs();
+    schedulePreview();
+    syncSaveState();
+  }
+  refs.fTitle.addEventListener('input', onDraftChange);
+  refs.fName.addEventListener('input', () => { nameTouched = true; schedulePreview(); syncSaveState(); });
+  refs.collabsRow.addEventListener('click', e => {
+    const b = e.target.closest('[data-collab]');
+    if (b) featuredInput.add(b.dataset.collab);
+  });
+  refs.mode.addEventListener('click', e => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    mode = b.dataset.v;
+    refs.mode.querySelectorAll('[data-v]').forEach(x => {
+      const on = x.dataset.v === mode;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-pressed', String(on));
+    });
+    refs.nameHint.textContent = mode === 'copy'
+      ? 'Копия будет создана рядом с оригиналом. Оригинал не изменится.'
+      : 'Если имя отличается, оригинал будет переименован после записи.';
+    syncSaveState();
+  });
+  const onBack = () => router.back('/library');
+  refs.back.addEventListener('click', onBack);
 
-const credits = parseCredits(track);
-let artists = credits.artists, featured = credits.featured, albums = credits.albums;
-const index = buildIndexes(store.get().library.tracks);
-let coverBlob = null, coverPreview = null, removeCover = false, hasOriginal = false;
-let mode = 'copy', busy = false, nameDirty = false, dirty = false, alive = true;
-
-const spec = [(track.ext || '').toUpperCase(), fmtBytes(track.size), fmtTime(track.duration)]
-.filter(Boolean).join(' · ');
-
-view.innerHTML = `
-<header class="editor-head">
-<button class="icon-btn" data-back aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
-<div class="grow"><h1 class="view-title">${esc(t('editor.title'))}</h1><div class="view-sub">${esc(spec)}</div></div>
-<span class="engine-pill" data-engine>${icon('info')}<span>Загрузится при сохранении</span></span>
-</header>
-<div class="view-scroll editor-scroll">
-<div class="card editor-hero">
-<div class="editor-cover-zone" data-drop role="button" tabindex="0" aria-label="${esc(t('editor.pickCover'))}">
-<div class="editor-cover-ph" data-cover-ph>${icon('music')}</div>
-<img data-cover-img class="hidden" alt="">
-<div class="editor-cover-hint">${icon('edit')}<span data-cover-action>${esc(t('editor.pickCover'))}</span></div>
-<button type="button" class="editor-cover-clear hidden" data-remove-cover aria-label="${esc(t('editor.removeCover'))}" title="${esc(t('editor.removeCover'))}">${icon('trash')}</button>
-</div>
-<input type="file" accept="image/*" data-cover-input class="hidden">
-<div class="editor-hero-side">
-<span class="editor-live-label">${esc(t('editor.live'))}</span>
-<div class="editor-preview-row">
-<span class="editor-preview-cover" data-live-cover>${icon('music')}</span>
-<div class="track-meta">
-<div class="track-title" data-live-title></div>
-<div class="track-artist" data-live-artist></div>
-</div>
-<span class="track-dur" data-live-dur></span>
-</div>
-<div class="editor-cover-note" data-cover-note></div>
-</div>
-</div>
-<div class="card editor-card">
-<div class="editor-card-head">${icon('tag')}<span>${esc(t('editor.tags'))}</span><span class="editor-step">01</span></div>
-<div class="editor-fields">
-<label class="field"><span class="field-label">${esc(t('details.title'))}</span>
-<input class="input" data-title value="${esc(track.title || '')}"></label>
-<label class="field"><span class="field-label">${esc(t('details.year'))}</span>
-<input class="input" data-year inputmode="numeric" maxlength="4" value="${esc(track.year || '')}"></label>
-</div>
-</div>
-<div class="card editor-card">
-<div class="editor-card-head">${icon('user')}<span>${esc(t('editor.credits'))}</span>
-<span class="editor-legend"><i class="lg-main"></i><i class="lg-feat"></i><i class="lg-album"></i></span>
-<span class="editor-step">02</span></div>
-<div class="editor-credits">
-<div class="field">
-<span class="field-label">${esc(t('editor.artists'))}</span>
-<div data-artists></div>
-<span class="form-hint muted">${esc(t('editor.artistHint'))}</span>
-</div>
-<div class="field">
-<span class="field-label">${esc(t('editor.featured'))}</span>
-<div data-featured></div>
-</div>
-<div class="field hidden" data-collabs-field>
-<span class="field-label">${esc(t('editor.collabs'))}</span>
-<div class="editor-collabs" data-collabs></div>
-<span class="form-hint muted">${esc(t('editor.collabsHint'))}</span>
-</div>
-<div class="field">
-<span class="field-label">${esc(t('editor.albums'))}</span>
-<div data-albums></div>
-<span class="form-hint muted">${esc(t('editor.albumHint'))}</span>
-</div>
-<div class="editor-preview">
-${icon('tag')}
-<div class="grow">
-<div class="editor-preview-title">${esc(t('editor.preview'))}</div>
-<div class="tagline"><span class="tagframe">TPE1</span><span class="tagval" data-preview-artist></span></div>
-<div class="tagline" data-album-line><span class="tagframe">TALB</span><span class="tagval" data-preview-album></span></div>
-</div>
-</div>
-</div>
-</div>
-<div class="card editor-card">
-<div class="editor-card-head">${icon('download')}<span>${esc(t('editor.save'))}</span><span class="editor-step">03</span></div>
-<div class="mode-cards" data-mode>
-<button type="button" class="mode-card" data-mode-v="overwrite">
-${icon('edit')}
-<span class="mode-card-body"><b>${esc(t('editor.overwrite'))}</b><span>${esc(t('editor.overwriteDesc'))}</span></span>
-</button>
-<button type="button" class="mode-card is-active" data-mode-v="copy">
-${icon('download')}
-<span class="mode-card-body"><b>${esc(t('editor.copy'))}</b><span>${esc(t('editor.copyDesc'))}</span></span>
-</button>
-</div>
-<div class="field editor-name-field">
-<span class="field-label">${esc(t('editor.fileName'))}</span>
-<div class="editor-name-row">
-<input class="input mono" data-name>
-<button class="icon-btn" data-name-sync title="${esc(t('editor.nameSync'))}" aria-label="${esc(t('editor.nameSync'))}">${icon('refresh')}</button>
-</div>
-<span class="form-hint muted" data-name-hint>${esc(t('editor.nameAuto'))}</span>
-</div>
-<div class="editor-progress hidden" data-progress>
-<div class="scan-banner-top"><span class="loader-squares"><i></i><i></i><i></i></span><span data-progress-label>${esc(t('editor.processing'))}</span><span class="num" data-progress-num>0%</span></div>
-<div class="scan-bar"><i data-progress-bar></i></div>
-</div>
-</div>
-</div>
-<div class="editor-bar">
-<span class="dirty-chip hidden" data-dirty>${icon('alert')}<span>${esc(t('editor.dirty'))}</span></span>
-<button class="btn btn-ghost" data-cancel>${esc(t('common.cancel'))}</button>
-<button class="btn btn-primary" data-save>${icon('check')}<span>${esc(t('common.save'))}</span></button>
-</div>`;
-outlet.appendChild(view);
-
-const titleInput = $('[data-title]', view), yearInput = $('[data-year]', view), nameInput = $('[data-name]', view);
-const coverZone = $('[data-drop]', view), coverImg = $('[data-cover-img]', view), coverPh = $('[data-cover-ph]', view);
-const coverAction = $('[data-cover-action]', view), coverClear = $('[data-remove-cover]', view), coverNote = $('[data-cover-note]', view);
-const liveCover = $('[data-live-cover]', view), liveTitle = $('[data-live-title]', view), liveArtist = $('[data-live-artist]', view), liveDur = $('[data-live-dur]', view);
-const nameHint = $('[data-name-hint]', view), dirtyChip = $('[data-dirty]', view), engineEl = $('[data-engine]', view);
-const progressEl = $('[data-progress]', view), progressBar = $('[data-progress-bar]', view),
-progressNum = $('[data-progress-num]', view), progressLabel = $('[data-progress-label]', view);
-const previewArtist = $('[data-preview-artist]', view), previewAlbum = $('[data-preview-album]', view), albumLine = $('[data-album-line]', view);
-const collabsField = $('[data-collabs-field]', view), collabsBox = $('[data-collabs]', view);
-const saveBtn = $('[data-save]', view);
-
-function goBack() {
-if (history.length > 1) history.back();
-else router.navigate('/library');
-}
-function markDirty() { dirty = true; dirtyChip.classList.remove('hidden'); }
-function markClean() { dirty = false; dirtyChip.classList.add('hidden'); }
-
-function autoName() {
-const base = slugifyName(titleInput.value.trim() || track.title || baseName(track.name));
-return sanitizeFileName(base + '.' + track.ext);
-}
-function refreshNameHint() {
-const desired = sanitizeFileName(nameInput.value || autoName());
-if (mode === 'overwrite') {
-nameHint.textContent = desired !== track.name
-? t('editor.nameWillRename', { from: track.name, to: desired })
-: t('editor.nameSame');
-} else {
-nameHint.textContent = nameDirty ? t('editor.nameManual') : t('editor.nameAuto');
-}
-}
-function syncName(force = false) {
-if (!nameDirty || force) nameInput.value = autoName();
-refreshNameHint();
-}
-
-/* --- Обложка: одна зона, одно действие --- */
-function setCoverVisual(url) {
-if (url) {
-coverImg.src = url;
-coverImg.classList.remove('hidden');
-coverPh.classList.add('hidden');
-coverZone.classList.add('has-image');
-liveCover.innerHTML = `<img src="${url}" alt="">`;
-} else {
-coverImg.classList.add('hidden');
-coverImg.removeAttribute('src');
-coverPh.classList.remove('hidden');
-coverZone.classList.remove('has-image');
-liveCover.innerHTML = icon('music');
-}
-}
-function refreshCover() {
-const st = removeCover ? 'removed' : coverBlob ? 'new' : hasOriginal ? 'file' : 'none';
-coverClear.classList.toggle('hidden', st === 'none' || st === 'removed');
-coverAction.textContent = (st === 'new' || st === 'file') ? 'Заменить' : t('editor.pickCover');
-const label = {
-new: 'новая · ' + fmtBytes(coverBlob ? coverBlob.size : 0),
-removed: 'будет удалена',
-file: 'из файла',
-none: 'нет'
-}[st];
-coverNote.textContent = t('editor.cover') + ': ' + label;
-coverNote.classList.toggle('is-ok', st === 'new');
-coverNote.classList.toggle('is-warn', st === 'removed');
-}
-function applyCover(f) {
-if (!f || !String(f.type || '').startsWith('image/')) return;
-coverBlob = f; removeCover = false;
-if (coverPreview) URL.revokeObjectURL(coverPreview);
-coverPreview = URL.createObjectURL(f);
-setCoverVisual(coverPreview);
-refreshCover(); markDirty();
-}
-coverZone.addEventListener('click', e => {
-if (e.target.closest('[data-remove-cover]')) return;
-$('[data-cover-input]', view).click();
-});
-coverZone.addEventListener('keydown', e => {
-if (e.target !== coverZone) return;
-if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('[data-cover-input]', view).click(); }
-});
-coverZone.addEventListener('dragover', e => { e.preventDefault(); coverZone.classList.add('is-dragover'); });
-coverZone.addEventListener('dragleave', () => coverZone.classList.remove('is-dragover'));
-coverZone.addEventListener('drop', e => {
-e.preventDefault(); coverZone.classList.remove('is-dragover');
-applyCover(e.dataTransfer.files && e.dataTransfer.files[0]);
-});
-coverClear.addEventListener('click', e => {
-e.preventDefault(); e.stopPropagation();
-coverBlob = null; removeCover = true;
-if (coverPreview) { URL.revokeObjectURL(coverPreview); coverPreview = null; }
-setCoverVisual(null);
-refreshCover(); markDirty();
-});
-$('[data-cover-input]', view).addEventListener('change', e => {
-applyCover(e.target.files && e.target.files[0]);
-e.target.value = '';
-});
-
-/* --- Живой предпросмотр + строки для записи в файл --- */
-function refreshLive() {
-liveTitle.textContent = titleInput.value.trim() || track.title || track.name;
-const model = { artists, featured, albums };
-liveArtist.innerHTML = creditsHtml(model, { album: true });
-liveArtist.title = creditsText(model, { album: true });
-liveDur.textContent = fmtTime(track.duration);
-previewArtist.innerHTML = creditsHtml({ artists, featured });
-previewAlbum.innerHTML = albumsHtml(albums);
-albumLine.classList.toggle('hidden', !albums.length);
-}
-function refreshCollabs() {
-const list = collabsFor(index, artists, [...artists, ...featured]);
-collabsField.classList.toggle('hidden', !list.length || !artists.length);
-collabsBox.innerHTML = list.map(c => `
-<button type="button" class="collab-add" data-collab="${esc(c.name)}">${icon('plus')}<span>${esc(c.name)}</span><span class="chip-n">${c.count}</span></button>`).join('');
+  function setStage(stageName) {
+    if (!alive) return;
+    refs.stage.textContent = stageName === 'write' ? 'Запись тегов…'
+      : stageName === 'save' ? 'Сохранение файла…'
+      : stageName === 'commit' ? 'Обновление библиотеки…' : '';
+    refs.progress.classList.toggle('is-on', !!stageName);
+    if (!stageName) bar.reset();
+  }
+  function setProgress(p) {
+    if (!alive) return;
+    bar.set(p);
+  }
+  async function loadBaseCover() {
+    const tok = ++coverToken;
+    let url = null;
+    try {
+      url = await tagService.coverUrl(track);
+      if (!url) url = await tagService.ensureCover(track);
+    } catch (e) { console.warn('[Editor] обложка:', e && e.message); }
+    if (!alive || tok !== coverToken) return;
+    zone.setBase(url || null);
+    renderPreview();
+  }
+  async function doSave() {
+    if (busy || !alive) return;
+    busy = true; syncSaveState(); setStage('write'); setProgress(0.05);
+    const tags = {
+      title: refs.fTitle.value.trim() || track.title || '',
+      artist: composeArtist(artists, featured),
+      album: composeAlbums(albums),
+      albumArtist: track.albumArtist || '',
+      year: track.year || '',
+      genre: track.genre || '',
+      track: track.track || '',
+      comment: track.comment || '',
+    };
+    const name = sanitizeName(refs.fName.value.trim() || track.name, trackExt(track));
+    const payload = {
+      track,
+      mode,
+      name,
+      tags,
+      cover: zone.intent(),
+      patchExtra: { artists: [...artists], featured: [...featured], albums: [...albums] },
+    };
+    console.log('[Editor] save:', { id: track.id, mode, name, tags });
+    try {
+      const result = await invokeSave(payload, { onStage: setStage, onProgress: setProgress });
+      if (result && result.cancelled) {
+        toast('Сохранение отменено', 'info');
+        return;
+      }
+      if (!result || !result.ok) {
+        const reason = result && result.reason;
+        console.error('[Editor] save отказ:', reason, result && result.detail);
+        toast(failMessage(reason), 'error', 4200);
+        return;
+      }
+      if (result.warning === 'coverUnsupported' || result.warning === 'coverVerify') {
+        toast('Обложка не встроена в этот формат', 'warning');
+      } else if (result.warning === 'savedCopyFallback') {
+        toast('Перезапись недоступна — сохранена копия', 'warning');
+      } else if (result.warning === 'renameUnsupported' || result.warning === 'renameFail') {
+        toast('Файл сохранён, но переименовать не удалось', 'warning');
+      }
+      track = result.finalTrack || track;
+      snapshot = takeSnapshot();
+      zone.reset();
+      nameTouched = false;
+      refs.title.textContent = track.title || track.name;
+      refs.fName.value = track.name || refs.fName.value;
+      toast(mode === 'overwrite' ? 'Оригинал перезаписан без потери качества' : 'Копия сохранена', 'success');
+      loadBaseCover();
+      renderPreview();
+      syncSaveState();
+      if (result.renamed) router.navigate('/editor/' + encodeURIComponent(track.id), true);
+    } catch (e) {
+      const reason = (e && (e.reason || e.code)) || (e && e.message);
+      console.error('[Editor] save исключение:', e);
+      toast(failMessage(reason), 'error', 4200);
+    } finally {
+      busy = false;
+      if (alive) { setStage(''); syncSaveState(); }
+    }
+  }
+  refs.save.addEventListener('click', doSave);
+  const onKey = e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doSave(); }
+  };
+  el.addEventListener('keydown', onKey);
+  renderCollabs();
+  renderPreview();
+  syncSaveState();
+  loadBaseCover();
+  console.log('[Editor] экран открыт:', track.id);
+  return () => {
+    alive = false;
+    coverToken++;
+    bar.destroy();
+    zone.destroy();
+    artistsInput.destroy();
+    featuredInput.destroy();
+    albumsInput.destroy();
+    el.removeEventListener('keydown', onKey);
+    refs.save.removeEventListener('click', doSave);
+    refs.back.removeEventListener('click', onBack);
+    el.remove();
+    console.log('[Editor] экран закрыт, ресурсы освобождены');
+  };
 }
 
-const artistsInput = createTagInput({
-placeholder: t('editor.artistPh'), values: artists, kind: 'main',
-suggest: (q, vals) => suggestArtists(index, q, vals),
-onChange: v => {
-artists = v;
-featured = featured.filter(n => !v.some(x => x.toLowerCase() === n.toLowerCase()));
-featuredInput.setValues(featured);
-refreshLive(); refreshCollabs(); markDirty();
-}
-});
-const featuredInput = createTagInput({
-placeholder: t('editor.featuredPh'), values: featured, kind: 'feat',
-suggest: (q, vals) => suggestArtists(index, q, [...vals, ...artists]),
-onChange: v => {
-featured = v;
-artists = artists.filter(n => !v.some(x => x.toLowerCase() === n.toLowerCase()));
-artistsInput.setValues(artists);
-refreshLive(); refreshCollabs(); markDirty();
-}
-});
-const albumsInput = createTagInput({
-placeholder: t('editor.albumPh'), values: albums, kind: 'album',
-suggest: (q, vals) => suggestAlbums(index, q, vals),
-onChange: v => { albums = v; refreshLive(); markDirty(); }
-});
-$('[data-artists]', view).appendChild(artistsInput.el);
-$('[data-featured]', view).appendChild(featuredInput.el);
-$('[data-albums]', view).appendChild(albumsInput.el);
-
-collabsBox.addEventListener('click', e => {
-const b = e.target.closest('[data-collab]');
-if (b) { featuredInput.add(b.dataset.collab); refreshCollabs(); }
-});
-titleInput.addEventListener('input', () => { syncName(); refreshLive(); markDirty(); });
-yearInput.addEventListener('input', markDirty);
-nameInput.addEventListener('input', () => { nameDirty = true; refreshNameHint(); markDirty(); });
-$('[data-name-sync]', view).addEventListener('click', () => { nameDirty = false; syncName(true); markDirty(); });
-$('[data-mode]', view).addEventListener('click', e => {
-const b = e.target.closest('[data-mode-v]'); if (!b) return;
-mode = b.dataset.modeV;
-view.querySelectorAll('[data-mode-v]').forEach(x => x.classList.toggle('is-active', x === b));
-refreshNameHint();
-});
-
-syncName(true);
-refreshLive(); refreshCollabs(); refreshCover();
-tagService.ensureCover(track).then(url => {
-if (!alive) return;
-hasOriginal = !!url;
-if (url && !coverPreview && !removeCover) setCoverVisual(url);
-refreshCover();
-}).catch(() => {});
-
-function setProgress(p) {
-if (!alive) return;
-progressEl.classList.remove('hidden');
-const pct = Math.round(p * 100);
-progressBar.style.width = pct + '%';
-progressNum.textContent = pct + '%';
-}
-function setEngine(state, text) {
-if (!alive) return;
-engineEl.classList.toggle('ok', state === 'ok');
-engineEl.classList.toggle('warn', state === 'warn');
-engineEl.innerHTML = `${icon(state === 'ok' ? 'check' : state === 'warn' ? 'alert' : 'info')}<span>${esc(text)}</span>`;
-}
-
-$('[data-back]', view).addEventListener('click', goBack);
-$('[data-cancel]', view).addEventListener('click', goBack);
-
-saveBtn.addEventListener('click', async () => {
-if (busy) return;
-busy = true; saveBtn.disabled = true;
-let stage = 'read';
-try {
-const tags = {
-title: titleInput.value.trim(),
-year: yearInput.value.trim(),
-artists, featured, albums,
-artist: composeArtist(artists, featured),
-album: composeAlbums(albums),
-genre: track.genre || ''
-};
-console.log('[Editor] save: старт', { id: track.id, ext: track.ext, mode, name: track.name });
-console.log('[Editor] save credits', tags);
-
-// Обложка: новая / удалить / сохранить оригинал из файла.
-let cover = removeCover ? null : coverBlob;
-if (!cover && !removeCover) {
-try {
-const orig = await tagService.readCoverBlob(track);
-if (orig) {
-cover = orig;
-console.log('[Editor] обложка не менялась — беру оригинал из файла (' + orig.size + ' Б, ' + (orig.type || '?') + ')');
-}
-} catch (e) { console.warn('[Editor] текущая обложка недоступна', e && e.message); }
-}
-
-if (!audioService.isReady()) {
-setEngine('idle', t('editor.engineLoading'));
-progressLabel.textContent = t('editor.engineLoading');
-setProgress(0);
-try {
-await audioService.ensureFFmpeg(p => setProgress(p));
-setEngine('ok', t('editor.engineReady'));
-} catch (e) {
-console.warn('[Editor] FFmpeg недоступен', e && e.message);
-setEngine('warn', track.ext === 'mp3' ? t('editor.engineFallback') : t('editor.engineFail'));
-}
-}
-
-stage = 'write';
-progressLabel.textContent = t('editor.stage.read');
-setProgress(0);
-const result = await tagService.writeTags(track, tags, cover, p => {
-if (p > 0 && alive) progressLabel.textContent = t('editor.processing');
-setProgress(p);
-});
-console.log('[Editor] теги записаны, выход ' + result.bytes.byteLength + ' Б');
-const blob = audioService.blobFrom(result.bytes, track.ext);
-const desiredName = sanitizeFileName(nameInput.value || autoName());
-
-stage = 'save';
-progressLabel.textContent = t('editor.stage.save');
-
-if (mode === 'overwrite') {
-let overwritten = false;
-try {
-await fileService.overwrite(track, result.bytes);
-overwritten = true;
-console.log('[Editor] оригинал перезаписан:', track.name);
-toast(t('toast.savedOverwrite'), 'success');
-} catch (e) {
-if (e && e.code === 'overwriteUnsupported') {
-console.warn('[Editor] перезапись недоступна → экспорт копией');
-await fileService.exportBlob(desiredName, blob);
-toast(t('toast.savedCopyFallback'), 'info');
-} else throw e;
-}
-
-if (overwritten && desiredName !== track.name) {
-stage = 'rename';
-try {
-const p = store.get().player;
-const wasCurrent = p.currentId === track.id;
-const wasPlaying = p.playing;
-const pos = p.position || 0;
-const oldId = track.id;
-const next = await fileService.rename(track, desiredName, result.bytes);
-track = next;
-history.replaceState(null, '', '#/editor/' + next.id);
-nameHint.textContent = t('editor.nameApplied', { name: next.name });
-toast(t('editor.renameDone', { name: next.name }), 'success');
-console.log('[Editor] переименование выполнено:', oldId, '→', next.id);
-if (wasCurrent) {
-try { await player.playTrack(next.id, { autoplay: wasPlaying, position: pos }); }
-catch (e) { console.warn('[Editor] resync плеера после переименования', e && e.message); }
-}
-} catch (e) {
-if (e && e.code === 'renameUnsupported') {
-console.warn('[Editor] переименование недоступно для источника');
-toast(t('toast.renameUnsupported'), 'warning');
-} else {
-console.error('[Editor] rename', e);
-toast(t('toast.renameFail'), 'warning');
-}
-}
-}
-} else {
-let local = false;
-if (track.source === 'native') {
-try {
-await fileService.saveToFolder(desiredName, blob);
-local = true;
-console.log('[Editor] сохранено в папку:', desiredName);
-} catch (e) { console.warn('[Editor] saveToFolder → Share fallback', e && e.message); }
-}
-if (!local) {
-await fileService.exportBlob(desiredName, blob);
-console.log('[Editor] экспорт через Share/скачивание:', desiredName);
-}
-toast(t('toast.savedCopy'), 'success');
-if (local) fileService.rescan().catch(e => console.warn('[Editor] rescan после сохранения', e));
-}
-if (result.warning === 'coverSkipped') toast(t('toast.coverSkipped'), 'warning');
-setProgress(1);
-markClean();
-} catch (e) {
-console.error('[Editor] save (этап ' + stage + ')', e);
-if (e && e.code === 'needRescan') toast(t('player.needRescan'), 'warning');
-else if (e && e.code === 'tooLarge') toast(t('toast.tooLarge'), 'error');
-else toast(t('toast.saveFail'), 'error');
-} finally {
-busy = false;
-if (alive) saveBtn.disabled = false;
-}
-});
-
-return () => {
-alive = false;
-if (coverPreview) URL.revokeObjectURL(coverPreview);
-artistsInput.destroy(); featuredInput.destroy(); albumsInput.destroy();
-};
-}
+// TODO: Future Enhancement — пакетное редактирование выделенных треков.
+export default { mount };

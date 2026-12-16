@@ -1,9 +1,21 @@
-/* ONYX · триммер */
+/* ONYX · триммер.
+НОВОЕ: классы trimmer-fields / trimmer-progress / trimmer-actions.
+Раньше разметка использовала editor-* классы, которых не было ни
+в одном CSS — блоки были голыми. Теперь своя сетка полей, отступы
+действий и прогресс на transform (без layout на кадр).
+Все цвета/размеры — из токенов variables.css. */
 .trimmer-scroll { display: flex; flex-direction: column; gap: var(--space-3); }
 .trimmer-wave { border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border); padding: var(--space-2); min-height: var(--wave-h); overflow: hidden; }
 .trimmer-times { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); margin-top: var(--space-3);
-  font-size: var(--fs-s); font-variant-numeric: tabular-nums; color: var(--text-1); font-weight: 700; flex-wrap: wrap; }
+font-size: var(--fs-s); font-variant-numeric: tabular-nums; color: var(--text-1); font-weight: 700; flex-wrap: wrap; }
 .trimmer-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
 .trimmer-preview { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); flex-wrap: wrap; }
 .trimmer-preview .muted { margin-left: auto; }
 audio[data-result-audio] { border-radius: var(--radius-m); background: var(--surface-2); width: 100%; }
+/* --- Экспорт: поля, прогресс, действия --- */
+.trimmer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); }
+.trimmer-progress { margin-top: var(--space-3); }
+.trimmer-progress .scan-bar i { width: 100%; transform-origin: left center; transform: scaleX(0); transition: transform 120ms linear; will-change: transform; }
+.trimmer-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+.trimmer-actions .btn { flex: 1 1 auto; }
+@media (prefers-reduced-motion: reduce) { .trimmer-progress .scan-bar i { transition: none; } }

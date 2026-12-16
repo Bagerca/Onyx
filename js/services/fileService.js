@@ -1,64 +1,115 @@
 // js/services/fileService.js
 /* ============================================================
 ONYX · Файловый сервис.
-ОПТИМИЗАЦИЯ: readBytes(track,{head}) — частичное чтение через SAF;
-mtime из modifiedAt; SAF-first без тихих fallback.
-НОВОЕ: rename(track, newName, bytes) — настоящее переименование
-файла (Android: DocumentsContract.renameDocument; web: запись
-нового + удаление старого) с переносом id в индексе, IndexedDB,
-коллекциях и очереди плеера.
+ФИКС ГОНКИ НА СТАРТЕ: restoreWeb() — идемпотентный Promise со
+шлюзом ready(): все асинхронные чтения ждут его, boot не блокируется.
+scan() помечает доступ свежим (поколение restoreGen).
+НОВОЕ: КАРТИНКИ-АВАТАРЫ. Те же обходы (web walkHandle / SAF
+walkSaf / webkitdirectory) параллельно собирают реестр изображений
+(webImages / safImages) — отдельного второго обхода нет.
+imageEntries() отдаёт реестр, refreshImageIndex() лениво обходит
+папку (native-restore не рекурсивен), imageBlob() читает картинку
+тем же readBytes, что и аудио. Потребитель — artistAvatarService.
+Прочее сохранено: SAF-first, head-чтение, rename с переносом id.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
-import { hashId, isAudio, baseName, extOf, isNative, capPlugin } from '../utils/helpers.js';
+import { hashId, isAudio, isImage, imageMime, baseName, extOf, isNative, capPlugin } from '../utils/helpers.js';
+import { bytesToB64, b64ToBytes, blobToBytes } from '../utils/bytes.js';
 import { mimeFor } from '../utils/loader.js';
 import { toast } from '../components/modal.js';
 import { t } from '../utils/strings.js';
-
 const CAP = 5000;
+const IMAGE_CAP = 400;
+const RESTORE_TIMEOUT_MS = 25000;
 let webFiles = new Map(), dirHandle = null, safTree = null, needsRescan = false;
-
-function bytesToB64(u8) { let bin = ''; const CH = 0x8000; for (let i = 0; i < u8.length; i += CH) bin += String.fromCharCode.apply(null, u8.subarray(i, i + CH)); return btoa(bin); }
-function b64ToBytes(b64) { const bin = atob(b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; }
-
+let webImages = new Map(), safImages = [];
+let inited = false;
+let restoring = null, restoreDone = false, restoreGen = 0, waitLogged = false;
 export async function init() {
 try { dirHandle = (await db.kv.get('dirHandle')) || null; } catch (e) { console.warn('[FS] dirHandle', e); }
 try { safTree = (await db.kv.get('safTree')) || null; } catch (e) { console.warn('[FS] safTree', e); }
+inited = true;
 }
-
-export async function restoreWeb() {
+async function ensureInit() { if (!inited) await init(); }
+function markRestored() {
+restoreGen++;
+restoreDone = true;
+restoring = Promise.resolve(true);
+}
+async function doRestore(gen) {
+await ensureInit();
 const source = store.get().library.source;
-if (!source) return;
+if (!source) return true;
 if (source.kind === 'web') {
-if (!dirHandle) { needsRescan = true; return; }
-try {
+if (!dirHandle) { needsRescan = true; return false; }
 let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
 if (perm !== 'granted') perm = await dirHandle.queryPermission({ mode: 'read' });
-if (perm === 'granted') {
+if (perm !== 'granted') { needsRescan = true; console.warn('[FS] нет прав на папку — нужен рескан'); return false; }
 const entries = await walkHandle(dirHandle);
+if (gen !== restoreGen) { console.log('[FS] обход устарел — папка уже перечитана'); return true; }
 webFiles = new Map(entries.map(e => [e.path, e.file]));
-console.log(`[FS] web-доступ восстановлен: ${webFiles.size}`);
-} else needsRescan = true;
-} catch (e) { console.warn('[FS] restoreWeb', e); needsRescan = true; }
-} else if (source.kind === 'native' && safTree) {
+needsRescan = false;
+console.log(`[FS] web-доступ восстановлен: ${webFiles.size} аудио, ${webImages.size} картинок`);
+return true;
+}
+if (source.kind === 'native' && safTree) {
 try {
 const SS = capPlugin('ScopedStorage');
 if (SS && typeof SS.listFiles === 'function') {
 await SS.listFiles({ uri: safTree });
 console.log('[FS] SAF-дерево доступно:', source.name);
-} else needsRescan = true;
-} catch (e) { console.warn('[FS] SAF restore', e); needsRescan = true; }
+return true;
+}
+needsRescan = true;
+return false;
+} catch (e) {
+console.warn('[FS] SAF restore', e && e.message);
+needsRescan = true;
+return false;
 }
 }
-
+return true;
+}
+export function restoreWeb() {
+if (restoring) return restoring;
+const gen = restoreGen;
+restoring = doRestore(gen)
+.catch(e => { console.warn('[FS] restoreWeb:', e && e.message); needsRescan = true; return false; })
+.then(ok => { restoreDone = true; return ok !== false; });
+return restoring;
+}
+export async function ready() {
+if (restoreDone) return true;
+const job = restoreWeb();
+if (!waitLogged) { waitLogged = true; console.log('[FS] чтение ждёт восстановления доступа к папке…'); }
+let timer = 0;
+try {
+await Promise.race([
+job,
+new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('restoreTimeout')), RESTORE_TIMEOUT_MS); }),
+]);
+} catch (e) {
+console.warn('[FS] доступ не восстановлен вовремя:', e && e.message);
+} finally {
+clearTimeout(timer);
+waitLogged = false;
+}
+return restoreDone;
+}
+/* Обход web-папки: аудио в результат, картинки в реестр аватаров. */
 async function walkHandle(handle) {
 const out = [];
+webImages = new Map();
 async function walk(dir, prefix) {
 for await (const entry of dir.values()) {
 if (out.length >= CAP) return;
 const path = prefix ? prefix + '/' + entry.name : entry.name;
 if (entry.kind === 'directory') await walk(entry, path);
 else if (isAudio(entry.name)) { try { out.push({ path, file: await entry.getFile() }); } catch (e) { console.warn('[FS] getFile', path, e); } }
+else if (isImage(entry.name) && webImages.size < IMAGE_CAP) {
+try { webImages.set(path, await entry.getFile()); } catch (e) { console.warn('[FS] image getFile', path, e); }
+}
 }
 }
 await walk(handle, '');
@@ -66,11 +117,12 @@ return out;
 }
 function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
 function isDir(f) { return f.type === 'directory' || f.isDirectory === true || f.mime === 'vnd.android.document/directory'; }
-
+/* Обход SAF-дерева: аудио в результат, картинки в реестр аватаров. */
 async function walkSaf(treeUri) {
 const SS = capPlugin('ScopedStorage');
 if (!SS || typeof SS.listFiles !== 'function') { const e = new Error('safMissing'); e.code = 'nativeMissing'; throw e; }
 const out = [];
+safImages = [];
 const t0 = performance.now();
 async function walk(uri, prefix) {
 let res;
@@ -82,21 +134,28 @@ const name = f.name || decodeURIComponent(String(f.uri).split('/').pop() || '');
 const path = prefix ? prefix + '/' + name : name;
 if (isDir(f)) dirs.push({ uri: f.uri, path });
 else if (isAudio(name)) out.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, native: true });
+else if (isImage(name) && safImages.length < IMAGE_CAP) {
+safImages.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, source: 'native' });
+}
 }
 for (const d of dirs) { if (out.length >= CAP) break; await walk(d.uri, d.path); }
 }
 await walk(treeUri, '');
-console.log(`[FS] SAF-обход: ${out.length} файлов за ${Math.round(performance.now() - t0)} мс`);
+console.log(`[FS] SAF-обход: ${out.length} аудио, ${safImages.length} картинок за ${Math.round(performance.now() - t0)} мс`);
 return out;
 }
-
 function inputPick() {
 return new Promise(resolve => {
 const input = document.createElement('input');
 input.type = 'file'; input.multiple = true; input.setAttribute('webkitdirectory', ''); input.style.display = 'none';
 document.body.appendChild(input);
 input.addEventListener('change', () => {
-const files = Array.from(input.files || []).filter(f => isAudio(f.name));
+const all = Array.from(input.files || []);
+const files = all.filter(f => isAudio(f.name));
+webImages = new Map();
+for (const f of all) {
+if (isImage(f.name) && webImages.size < IMAGE_CAP) webImages.set(f.webkitRelativePath || f.name, f);
+}
 const first = input.files && input.files[0];
 const name = first && first.webkitRelativePath ? first.webkitRelativePath.split('/')[0] : 'Music';
 const entries = files.map(f => ({ path: f.webkitRelativePath || f.name, file: f }));
@@ -106,7 +165,6 @@ input.addEventListener('cancel', () => { input.remove(); resolve(null); }, { onc
 input.click();
 });
 }
-
 async function nativePickFiles() {
 const FilePicker = capPlugin('FilePicker');
 if (!FilePicker) { const e = new Error('nativeMissing'); e.code = 'nativeMissing'; throw e; }
@@ -123,7 +181,6 @@ catch (e) { console.warn('[FS] persistPermissions', e && e.message); }
 console.log(`[FS] FilePicker: выбрано ${entries.length}`);
 return { entries, name: 'Выбранные файлы', kind: 'native' };
 }
-
 async function nativePickFolder() {
 const SS = capPlugin('ScopedStorage');
 if (!SS || typeof SS.openDocumentTree !== 'function') {
@@ -143,7 +200,6 @@ try { await db.kv.set('safTree', uri); } catch (e) { console.warn('[FS] safTree 
 const entries = await walkSaf(uri);
 return { entries, name: (res && res.name) || 'Music', kind: 'native' };
 }
-
 export async function pickFolder() {
 if (isNative()) return nativePickFolder();
 if (window.showDirectoryPicker) {
@@ -152,17 +208,19 @@ const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
 dirHandle = handle;
 try { await db.kv.set('dirHandle', handle); } catch (e) { console.warn('[FS] handle persist', e); }
 const entries = await walkHandle(handle);
-webFiles = new Map(entries.map(e => [e.path, e.file])); needsRescan = false;
+webFiles = new Map(entries.map(e => [e.path, e.file]));
+markRestored(); needsRescan = false;
 return { entries, name: handle.name, kind: 'web' };
 } catch (e) { if (e && e.name === 'AbortError') return null; console.warn('[FS] fallback', e); }
 }
 const picked = await inputPick(); if (!picked) return null;
-webFiles = new Map(picked.entries.map(e => [e.path, e.file])); needsRescan = false;
+webFiles = new Map(picked.entries.map(e => [e.path, e.file]));
+markRestored(); needsRescan = false;
 return picked;
 }
-
 export async function scan(picked) {
 const { entries, name, kind } = picked;
+markRestored();
 if (!entries.length) { toast(t('toast.scanEmpty'), 'warning'); return 0; }
 if (entries.length >= CAP) toast(t('toast.scanCap'), 'warning');
 store.setScan({ status: 'scanning', total: entries.length, done: 0, error: null });
@@ -184,7 +242,6 @@ store.setScan({ status: 'idle', done: entries.length });
 if (fresh.length) { const ts = await import('./tagService.js'); ts.startQueue(fresh); }
 return tracks.length;
 }
-
 export async function pickAndScan() {
 try {
 const picked = await pickFolder(); if (!picked) return;
@@ -196,7 +253,6 @@ if (e && e.code === 'nativeMissing') toast(t('toast.nativeMissing'), 'warning');
 else store.setScan({ status: 'error', error: String(e && e.message || e) });
 }
 }
-
 export async function rescan() {
 const source = store.get().library.source;
 if (!source) return pickAndScan();
@@ -206,7 +262,8 @@ let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
 if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
 if (perm !== 'granted') { toast(t('player.needRescan'), 'warning'); return; }
 const entries = await walkHandle(dirHandle);
-webFiles = new Map(entries.map(e => [e.path, e.file])); needsRescan = false;
+webFiles = new Map(entries.map(e => [e.path, e.file]));
+markRestored(); needsRescan = false;
 const n = await scan({ entries, name: dirHandle.name, kind: 'web' });
 if (n) toast(t('toast.folderPicked', { name: dirHandle.name, n }), 'success');
 return;
@@ -233,20 +290,22 @@ if (e && e.code === 'nativeMissing') { toast(t('toast.nativeMissing'), 'warning'
 }
 return pickAndScan();
 }
-
 export function getFile(track) { return webFiles.get(track.path) || null; }
 export function nativeUrl(track) {
 const p = track.uri || track.path;
 return window.Capacitor && window.Capacitor.convertFileSrc ? window.Capacitor.convertFileSrc(p) : p;
 }
 export async function playableUrl(track) {
-if (track.source === 'native') return nativeUrl(track);
-const file = getFile(track); if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
+if (track.source === 'native') { await ready(); return nativeUrl(track); }
+await ready();
+const file = getFile(track);
+if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
 return URL.createObjectURL(file);
 }
 /* opts.head — прочитать только первые N байт. */
 export async function readBytes(track, opts = {}) {
 const head = opts.head > 0 ? opts.head : 0;
+await ready();
 if (track.source === 'native') {
 const SS = capPlugin('ScopedStorage');
 if (head && SS && track.uri && typeof SS.readFile === 'function') {
@@ -275,19 +334,46 @@ const res = await FS.readFile({ path: track.uri || track.path });
 const b = b64ToBytes(res.data);
 return head ? b.subarray(0, head) : b;
 }
-const file = getFile(track); if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
+const file = getFile(track);
+if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
 const slice = head ? file.slice(0, head) : file;
 return new Uint8Array(await slice.arrayBuffer());
 }
-
+/* ---------- Реестр картинок-аватаров ---------- */
+/** Все известные изображения папки: web File-ы + SAF-записи. */
+export function imageEntries() {
+const out = [];
+for (const [path, file] of webImages) out.push({ name: file.name, path, file, mtime: file.lastModified || 0, source: 'web' });
+for (const e of safImages) out.push(e);
+return out;
+}
+/** Ленивый обход ради картинок (native-restore не рекурсивен). */
+export async function refreshImageIndex() {
+await ready();
+const source = store.get().library.source;
+if (!source) return imageEntries().length;
+try {
+if (source.kind === 'web' && dirHandle) await walkHandle(dirHandle);
+else if (source.kind === 'native' && safTree) await walkSaf(safTree);
+} catch (e) { console.warn('[FS] refreshImageIndex', e && e.message); }
+return imageEntries().length;
+}
+/** Blob картинки: web File как есть, native — тем же readBytes. */
+export async function imageBlob(entry) {
+if (!entry) return null;
+if (entry.file) return entry.file;
+const bytes = await readBytes(entry);
+if (!bytes || !bytes.length) return null;
+return new Blob([bytes], { type: imageMime(entry.name) });
+}
 async function resolveFileHandle(path) {
 const parts = path.split('/').filter(Boolean);
 let dir = dirHandle;
 for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
 return dir.getFileHandle(parts[parts.length - 1]);
 }
-
 export async function overwrite(track, bytes) {
+await ready();
 const blob = new Blob([bytes], { type: mimeFor(track.ext) });
 if (track.source === 'native') {
 const SS = capPlugin('ScopedStorage');
@@ -310,29 +396,21 @@ const nf = new File([bytes], track.name, { type: mimeFor(track.ext), lastModifie
 webFiles.set(track.path, nf);
 store.upsertTracks([{ id: track.id, size: blob.size, mtime: nf.lastModified }]);
 await db.tracks.putMany([store.findTrack(track.id)]);
+console.log('[FS] оригинал перезаписан:', track.name, blob.size, 'Б');
 return true;
 }
 const e = new Error('overwriteUnsupported'); e.code = 'overwriteUnsupported'; throw e;
 }
-
-/**
- * Переименование САМОГО файла на диске.
- * native: SAF renameDocument (возвращает новый uri).
- * web: запись нового файла + удаление старого (FS Access без move()).
- * После успеха переносит id (hash от пути) в Store/IndexedDB/коллекциях.
- * bytes — уже обработанные байты (web пишет их сразу, без повторного чтения).
- * Бросает { code:'renameUnsupported' }, если источник не позволяет переименование.
- */
+/** Переименование САМОГО файла на диске. */
 export async function rename(track, newName, bytes = null) {
 const clean = String(newName || '').trim();
 if (!clean || clean === track.name) return store.findTrack(track.id) || track;
+await ready();
 const kind = track.source;
 const dir = track.path.includes('/') ? track.path.slice(0, track.path.lastIndexOf('/')) : '';
 const newPath = dir ? dir + '/' + clean : clean;
 let newUri = track.uri || null;
-
 console.log('[FS] переименование:', track.name, '→', clean);
-
 if (kind === 'native') {
 const SS = capPlugin('ScopedStorage');
 if (!SS || typeof SS.renameFile !== 'function' || !track.uri) {
@@ -364,12 +442,10 @@ webFiles.set(newPath, nf);
 } else {
 const e = new Error('renameUnsupported'); e.code = 'renameUnsupported'; throw e;
 }
-
 const oldId = track.id;
 const newId = hashId(kind + ':' + newPath);
 const base = store.findTrack(oldId) || track;
 const next = { ...base, id: newId, name: clean, path: newPath, uri: newUri };
-
 await db.tracks.delete(oldId);
 store.replaceTrack(oldId, next);
 await db.tracks.putMany([store.findTrack(newId) || next]);
@@ -377,25 +453,23 @@ try {
 const { default: collectionService } = await import('./collectionService.js');
 await collectionService.replaceTrackId(oldId, newId);
 } catch (e) { console.warn('[FS] перенос коллекций после переименования', e && e.message); }
-
 console.log('[FS] переименование выполнено:', newPath, 'id', oldId, '→', newId);
 return store.findTrack(newId) || next;
 }
-
 export async function saveToFolder(name, blob) {
+await ready();
 const SS = capPlugin('ScopedStorage');
 if (!safTree || !SS || typeof SS.createFile !== 'function') { const e = new Error('noSafTree'); e.code = 'noSafTree'; throw e; }
-const data = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
+const data = bytesToB64(await blobToBytes(blob));
 const res = await SS.createFile({ treeUri: safTree, name, mimeType: blob.type || 'application/octet-stream', data });
 console.log('[FS] новый файл в папке:', res && res.name);
 return res;
 }
-
 export async function exportBlob(name, blob) {
 if (isNative()) {
 const FS = capPlugin('Filesystem'), Share = capPlugin('Share');
 if (!FS) { const e = new Error('Filesystem plugin missing'); e.code = 'nativeMissing'; throw e; }
-const b64 = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
+const b64 = bytesToB64(await blobToBytes(blob));
 const w = await FS.writeFile({ path: name, data: b64, directory: 'CACHE' });
 if (Share) await Share.share({ title: name, url: w.uri, dialogTitle: name });
 return;
@@ -403,6 +477,9 @@ return;
 const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
 document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-
 export function isNeedsRescan() { return needsRescan; }
-export default { init, restoreWeb, pickFolder, pickAndScan, rescan, scan, getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan };
+export default {
+init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan,
+getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan,
+imageEntries, refreshImageIndex, imageBlob
+};

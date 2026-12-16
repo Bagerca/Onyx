@@ -1,5 +1,6 @@
 /* ============================================================
 ONYX · Экран эквалайзера (#/equalizer).
+УНИФИКАЦИЯ: «Назад» → router.back('/library'). Остальное без изменений.
 Тумблер, пресеты-чипы, полосы (число и частоты — от устройства
 в native, 5 фиксированных в web), бас-буст, тумблер живого спектра.
 Все контролы — фабрики controls.js, все цвета — токены темы.
@@ -60,14 +61,12 @@ export function mount(outlet) {
   cards.appendChild(bandsCard.el);
 
   let bandRows = [], builtCount = -1;
-
   function freqLabel(i) {
     const hz = eq.bandHz(i);
     return hz >= 1000
       ? t('eq.khz', { v: (hz / 1000).toFixed(1).replace(/\.0$/, '') })
       : t('eq.hz', { v: Math.round(hz) });
   }
-
   function buildBands() {
     const n = eq.bandCount();
     builtCount = n;
@@ -89,19 +88,16 @@ export function mount(outlet) {
       row.nodes.forEach(nd => bandsBox.appendChild(nd));
     }
   }
-
   function renderPresets() {
     const cur = store.get().equalizer.preset;
     chips.innerHTML = PRESET_KEYS.map(k =>
       `<button class="chip${cur === k ? ' is-active' : ''}" data-preset="${k}">${esc(t('eq.preset.' + k))}</button>`
     ).join('') + (cur === 'custom' ? `<span class="chip is-active">${esc(t('eq.preset.custom'))}</span>` : '');
   }
-
   chips.addEventListener('click', e => {
     const b = e.target.closest('[data-preset]');
     if (b) eq.setPreset(b.dataset.preset);
   });
-
   function sync() {
     const s = store.get().equalizer;
     enable.set(s.enabled);
@@ -117,12 +113,7 @@ export function mount(outlet) {
       ? t('eq.mode.native', { n: eq.bandCount() })
       : (s.mode === 'web' ? t('eq.mode.web') : t('eq.mode.off'));
   }
-
-  $('[data-back]', view).addEventListener('click', () => {
-    if (history.length > 1) history.back();
-    else router.navigate('/library');
-  });
-
+  $('[data-back]', view).addEventListener('click', () => router.back('/library'));
   const un = store.subscribe(['equalizer', 'settings'], sync);
   buildBands();
   sync();

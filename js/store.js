@@ -6,17 +6,16 @@ ONYX · Единый Store. Pub/Sub с батчингом через rAF.
 · Позиция воспроизведения идёт по отдельному каналу.
 · Индекс треков Map → findTrack за O(1).
 · patchTracks / touchLibrary — тихое накопление патчей.
-НОВОЕ: replaceTrack(oldId, next) — атомарная замена трека при
+replaceTrack(oldId, next) — атомарная замена трека при
 переименовании файла: библиотека, индекс, очередь и currentId
 переносятся на новый id одним уведомлением.
+НОВОЕ: ui.colMode (альбомы/исполнители) + сортировка профилей.
 ============================================================ */
 import { debounce } from './utils/helpers.js';
 import perf from './utils/perf.js';
-
 const LS_SETTINGS = 'onyx.settings', LS_RESUME = 'onyx.resume';
 function loadLS(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
 const savedSettings = loadLS(LS_SETTINGS, {});
-
 const state = {
 settings: {
 theme: 'onyx-green', mode: 'system', density: 'auto', language: 'ru',
@@ -31,22 +30,21 @@ player: { currentId: null, queue: [], playing: false, position: 0, duration: 0, 
 equalizer: { enabled: false, preset: 'flat', bands: [0, 0, 0, 0, 0], bass: 0, mode: 'off', info: null },
 ui: {
 search: '', sort: 'title', sortDir: 'asc',
+colMode: 'albums',
 colSearch: '', colSort: 'created', colSortDir: 'desc',
+artistSort: 'tracks', artistSortDir: 'desc',
 healthFilter: 'issues', healthSearch: '', healthSort: 'issues', healthSortDir: 'desc'
 }
 };
-
 /* --- Индекс треков: O(1) доступ --- */
 let trackIndex = new Map();
 function reindex() {
 trackIndex = new Map();
 for (const t of state.library.tracks) trackIndex.set(t.id, t);
 }
-
 const listeners = new Set();
 const posListeners = new Set();
 let notifyQueued = false, posQueued = false;
-
 function sameArr(a, b) {
 if (a === b) return true;
 if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -81,7 +79,6 @@ const p = state.player;
 for (const fn of posListeners) { try { fn(p); } catch (e) { console.error('[Store] position sub', e); } }
 });
 }
-
 export function subscribe(keys, fn, selector = null) {
 const l = { keys, fn, sel: selector, last: {}, lastSel: null };
 keys.forEach(k => { l.last[k] = state[k]; });
@@ -170,7 +167,6 @@ export function removeCollection(id) { state.collections = state.collections.fil
 export function findCollection(id) { return state.collections.find(c => c.id === id) || null; }
 export function persistResume(snapshot) { try { localStorage.setItem(LS_RESUME, JSON.stringify(snapshot)); } catch (e) { console.warn('[Store] resume persist', e); } }
 export function loadResume() { return loadLS(LS_RESUME, null); }
-
 export default {
 get, set, subscribe, subscribePosition, setSettings, setUi, setTracks,
 upsertTracks, patchTracks, touchLibrary, replaceTrack, setScan, setPlayer, setPosition,

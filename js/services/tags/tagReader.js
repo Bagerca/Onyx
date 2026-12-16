@@ -1,29 +1,25 @@
 // js/services/tags/tagReader.js
 /* ============================================================
-   ONYX · Чтение тегов. Три источника под одним контрактом:
-   · getMetadataBatch — один вызов моста на батч (APK, скан);
-   · getMetadata — одиночный нативный трек;
-   · jsmediatags — голова файла (1 МБ) → целиком, если не хватило.
-   Длительность добирается Audio-пробником с таймаутом и очисткой.
-   ============================================================ */
-
+ONYX · Чтение тегов. Три источника под одним контрактом:
+· getMetadataBatch — один вызов моста на батч (APK, скан);
+· getMetadata — одиночный нативный трек;
+· jsmediatags — голова файла (1 МБ) → целиком, если не хватило.
+Длительность добирается Audio-пробником с таймаутом и очисткой.
+УНИФИКАЦИЯ: URL-список jsmediatags → utils/vendorUrls.js
+(единый реестр, супerset из 3 адресов вместо локальных 2).
+============================================================ */
 import fileService from '../fileService.js';
 import { loadScript, capPlugin } from '../../utils/helpers.js';
+import { JSMEDIATAGS_URLS } from '../../utils/vendorUrls.js';
 import { parseArtistString, splitAlbums } from '../../utils/credits.js';
 import { putCover } from './coverCache.js';
 
 const TAG_HEAD_BYTES = 1024 * 1024;
 const PROBE_TIMEOUT_MS = 9000;
-
 let lib = null;
 
 export function ensureLib() {
-  if (!lib) {
-    lib = loadScript([
-      'js/vendor/jsmediatags.min.js',
-      'https://cdn.jsdelivr.net/npm/jsmediatags@3.9.7/dist/jsmediatags.min.js'
-    ], 'jsmediatags');
-  }
+  if (!lib) lib = loadScript(JSMEDIATAGS_URLS, 'jsmediatags');
   return lib;
 }
 
@@ -69,7 +65,6 @@ export async function readTagsFromBlob(track, blob) {
       });
     } catch (e) { reject(e); }
   });
-
   const patch = { id: track.id };
   if (tags.title) patch.title = String(tags.title);
   if (tags.artist) patch.artist = String(tags.artist);
@@ -77,7 +72,6 @@ export async function readTagsFromBlob(track, blob) {
   if (tags.year) patch.year = String(tags.year).slice(0, 4);
   if (tags.genre) patch.genre = String(tags.genre);
   creditsPatch(patch, track);
-
   if (tags.picture && tags.picture.data && tags.picture.data.length) {
     try {
       const raw = new Blob([new Uint8Array(tags.picture.data)], { type: tags.picture.format || 'image/jpeg' });
@@ -154,7 +148,6 @@ export function probeDuration(track) {
     let done = false, url = null, timer = 0;
     const probe = new Audio();
     probe.preload = 'metadata';
-
     const finish = val => {
       if (done) return;
       done = true;
@@ -165,11 +158,9 @@ export function probeDuration(track) {
       if (url && url.startsWith('blob:')) { try { URL.revokeObjectURL(url); } catch (_) { /* noop */ } }
       resolve(Number.isFinite(val) && val > 0 ? val : 0);
     };
-
     timer = setTimeout(() => finish(0), PROBE_TIMEOUT_MS);
     probe.onloadedmetadata = () => finish(probe.duration);
     probe.onerror = () => finish(0);
-
     (async () => {
       try {
         url = await fileService.playableUrl(track);

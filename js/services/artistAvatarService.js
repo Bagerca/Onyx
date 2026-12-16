@@ -1,0 +1,143 @@
+// js/services/artistAvatarService.js
+/* ============================================================
+ONYX · Аватары исполнителей из папки музыки.
+Замысел: рядом с треками лежат картинки, названные именами
+артистов («CG5.jpg», «GeoffPlaysGuitar.png»). Сервис сопоставляет
+нормализованное имя артиста с нормализованным именем файла
+(одна и та же sanitize-функция, что и для ожидаемого имени —
+«AC/DC» → «AC_DC.jpg», регистр не важен, любое расширение).
+Конвейер:
+· индекс картинок — реестр fileService (тот же обход, что скан);
+  native-restore не рекурсивен → один ленивый refreshImageIndex;
+· квадратный кроп 512 (helpers.downscaleImage — тот же, что обложки);
+· кэш IndexedDB: ключ artist:<matchKey>:<mtime>:v1 — правка файла
+  на диске автоматически пересоздаёт аватар;
+· objectURL в памяти с LRU; сброс по событию onyx:covers-invalidated
+  (кнопка «Очистить кэш» в настройках чистит и аватары).
+resolve() никогда не бросает: нет файла → null, UI показывает
+пунктирный аватар и предлагает скопировать ожидаемое имя файла.
+============================================================ */
+import db from '../utils/db.js';
+import store from '../store.js';
+import fileService from './fileService.js';
+import { downscaleImage, isImage, baseName } from '../utils/helpers.js';
+import { sanitizeFileName } from '../utils/loader.js';
+const PREFIX = 'artist:';
+const VERSION = 'v1';
+const SIZE = 512;
+const MEM_CAP = 160;
+const mem = new Map();        // matchKey → { url, idbKey, mtime }
+let index = new Map();        // matchKey(baseName файла) → entry
+let builtFor = null;          // ссылка на library.source построенного индекса
+let building = null;
+let triedRefresh = false;
+/** Ключ сопоставления: sanitize + lowercase (одна функция для файла и артиста). */
+export function matchKey(name) {
+return sanitizeFileName(String(name || '')).toLowerCase();
+}
+/** Имя файла, которое приложение будет читать для артиста. */
+export function expectedFileName(name) {
+return sanitizeFileName(String(name || '')) + '.jpg';
+}
+async function ensureIndex() {
+const source = store.get().library.source;
+if (builtFor === source) return index;
+if (building) return building;
+triedRefresh = false;
+building = (async () => {
+let entries = fileService.imageEntries();
+if (!entries.length && source && source.kind === 'native' && !triedRefresh) {
+triedRefresh = true;
+try {
+await fileService.refreshImageIndex();
+entries = fileService.imageEntries();
+} catch (e) { console.warn('[Avatars] обход папки не удался:', e && e.message); }
+}
+const map = new Map();
+for (const e of entries) {
+if (!e || !isImage(e.name)) continue;
+const k = matchKey(baseName(e.name));
+if (k && !map.has(k)) map.set(k, e);
+}
+index = map;
+builtFor = source;
+console.log(`[Avatars] индекс картинок: ${map.size} имён из ${entries.length} файлов`);
+return map;
+})().finally(() => { building = null; });
+return building;
+}
+function memPut(k, rec) {
+const prev = mem.get(k);
+if (prev && prev.url && prev.url !== rec.url) {
+try { URL.revokeObjectURL(prev.url); } catch (_) { /* noop */ }
+}
+mem.set(k, rec);
+while (mem.size > MEM_CAP) {
+const first = mem.keys().next().value;
+const old = mem.get(first);
+if (old && old.url) { try { URL.revokeObjectURL(old.url); } catch (_) { /* noop */ } }
+mem.delete(first);
+}
+}
+/**
+* { url, idbKey, mtime } | null. Никогда не бросает.
+* artist — объект профиля ({ name, key }) либо строка-имя.
+*/
+export async function resolve(artist) {
+if (!artist) return null;
+const name = typeof artist === 'string' ? artist : (artist.name || artist.key || '');
+const k = matchKey(name);
+if (!k) return null;
+try {
+const map = await ensureIndex();
+const entry = map.get(k) || null;
+const mtime = entry ? (entry.mtime || 0) : 0;
+const hit = mem.get(k);
+if (hit && hit.mtime === mtime && entry) return hit;
+if (!entry) return null;
+const idbKey = PREFIX + k + ':' + mtime + ':' + VERSION;
+let blob = null;
+try {
+const rec = await db.covers.get(idbKey);
+blob = rec && rec.blob;
+} catch (e) { console.warn('[Avatars] чтение кэша:', e && e.message); }
+if (!blob) {
+const src = await fileService.imageBlob(entry);
+if (!src || !src.size) return null;
+blob = await downscaleImage(src, SIZE);
+try { await db.covers.put(idbKey, blob); }
+catch (e) { console.warn('[Avatars] кэш не записан:', e && e.message); }
+console.log('[Avatars] аватар сохранён:', name, '→', entry.name);
+}
+const rec = { url: URL.createObjectURL(blob), idbKey, mtime };
+memPut(k, rec);
+return rec;
+} catch (e) {
+console.warn('[Avatars] resolve:', name, e && e.message);
+return null;
+}
+}
+export async function avatarUrl(artist) {
+const r = await resolve(artist);
+return r ? r.url : null;
+}
+/** Ключ в db.covers — фон профиля может запекаться из аватара. */
+export async function avatarKey(artist) {
+const r = await resolve(artist);
+return r ? r.idbKey : null;
+}
+export function invalidate() {
+for (const r of mem.values()) {
+if (r && r.url) { try { URL.revokeObjectURL(r.url); } catch (_) { /* noop */ } }
+}
+mem.clear();
+index = new Map();
+builtFor = null;
+triedRefresh = false;
+console.log('[Avatars] кэш аватаров сброшен');
+}
+/* «Очистить кэш» в настройках шлёт это событие — аватары живут там же. */
+try { window.addEventListener('onyx:covers-invalidated', invalidate); } catch (_) { /* noop */ }
+// TODO: Future Enhancement — ручная привязка файла-аватара через пикер,
+// если имя на диске не совпадает с именем артиста.
+export default { resolve, avatarUrl, avatarKey, expectedFileName, matchKey, invalidate };

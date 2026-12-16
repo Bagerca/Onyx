@@ -1,109 +1,106 @@
 // js/services/tags/tagWriter.js
 /* ============================================================
-   ONYX · Запись тегов в файл.
-   Движок: FFmpeg (-c:a copy — аудиопоток не перекодируется).
-   Fallback: browser-id3-writer для MP3.
-   Кэш обложки обновляется ТОЛЬКО если обложка реально встроена:
-   при warning === 'coverSkipped' coverKey не меняется — UI не врёт.
-   ============================================================ */
+ONYX · Оркестратор записи тегов. Двухфазность:
+writeTags()  → готовит байты + план кэша (ничего не коммитит!)
+commitCover()→ коммитит кэш ТОЛЬКО после успешной записи файла.
 
-import db from '../../utils/db.js';
-import store from '../../store.js';
+ФИКС КАЧЕСТВА:
+· SD-превью делается ТЕМ ЖЕ downscaleImage(COVER_SIZE), что и
+  при сканировании — размер и кроп совпадают, «после редактора
+  картинка другая» больше не бывает;
+· HI кладётся СРАЗУ: plan.blob — это ровно тот JPEG, который
+  ушёл в файл, поэтому плеер получает оригинал без перечитывания;
+· ключ = mtime записанного файла (cache.newKey), запись force —
+  идемпотентность не съедает новую картинку.
+Legacy-совместимость: Blob → replace, null → keep,
+opts.removeCover → remove.
+============================================================ */
 import fileService from '../fileService.js';
 import audioService from '../audioService.js';
-import { loadScript, downscaleImage } from '../../utils/helpers.js';
-import { parseArtistString, splitAlbums, composeArtist, composeAlbums } from '../../utils/credits.js';
-import { coverKeyOf, untried } from './coverCache.js';
+import cache from './coverCache.js';
+import { downscaleImage } from '../../utils/helpers.js';
+import { audit } from '../../utils/audit.js';
 
-async function id3Fallback(bytes, tags, coverBlob) {
-  const ID3Writer = await loadScript([
-    'js/vendor/browser-id3-writer.js',
-    'https://cdn.jsdelivr.net/npm/browser-id3-writer@4.4.0/dist/browser-id3-writer.js'
-  ], 'ID3Writer');
+function normalizeCover(cover, opts) {
+  if (opts && opts.removeCover) return { mode: 'remove' };
+  if (cover && typeof cover === 'object' && cover.mode) return cover;
+  if (cover instanceof Blob) return { mode: 'replace', blob: cover };
+  return { mode: 'keep' };
+}
 
-  const writer = new ID3Writer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-  if (tags.title) writer.setFrame('TIT2', tags.title);
-  if (tags.artist) writer.setFrame('TPE1', [tags.artist]);
-  if (tags.album) writer.setFrame('TALB', tags.album);
-  if (tags.year) writer.setFrame('TYER', Number(tags.year) || tags.year);
-  if (tags.genre) writer.setFrame('TCON', [tags.genre]);
-  if (coverBlob) {
-    writer.setFrame('APIC', { type: 3, data: await coverBlob.arrayBuffer(), description: 'Cover' });
+export async function writeTags(track, tags, cover, opts = {}) {
+  const intent = normalizeCover(cover, opts);
+  let bytes;
+  try {
+    bytes = await fileService.readBytes(track);
+  } catch (e) {
+    console.error('[Tags] чтение файла провалилось:', track.name, e && e.message);
+    return { ok: false, reason: 'readFailed', detail: String(e && e.message) };
   }
-  writer.addTag();
-  return new Uint8Array(writer.arrayBuffer);
+
+  const res = await audioService.writeTags(bytes, track.ext, tags, intent, opts);
+  bytes = null;
+  if (!res.ok) return res;
+
+  const patch = {};
+  for (const k of ['title', 'artist', 'album', 'year', 'genre', 'track', 'albumArtist', 'comment']) {
+    if (tags[k] !== undefined) patch[k] = String(tags[k]).trim();
+  }
+
+  let coverPlan;
+  if (intent.mode === 'replace') {
+    coverPlan = { action: 'put', blob: res.coverPreview || intent.blob, oldKey: track.coverKey || null };
+  } else if (intent.mode === 'remove') {
+    coverPlan = { action: 'delete', oldKey: track.coverKey || null };
+  } else {
+    coverPlan = { action: 'none' };
+  }
+
+  return { ok: true, bytes: res.bytes, ext: track.ext, engine: res.engine, warning: res.warning, patch, coverPlan };
 }
 
 /**
- * @param {object} track
- * @param {{title,artist,artists,featured,album,albums,year,genre}} tags
- * @param {Blob|null} coverBlob
- * @param {Function} onProgress
- * @returns {Promise<{bytes: Uint8Array, warning: string|null}>}
+ * Коммит кэша обложки ПОСЛЕ успешной записи файла.
+ * finalTrack — трек с УЖЕ обновлённым mtime (после overwrite/rename).
+ * Возвращает патч для store ({coverKey} либо {}).
  */
-export async function writeTags(track, tags, coverBlob, onProgress = () => {}) {
-  const bytes = await fileService.readBytes(track);
-  if (!bytes || !bytes.byteLength) {
-    const e = new Error('needRescan');
-    e.code = 'needRescan';
-    throw e;
-  }
-
-  console.log(`[Tags] запись тегов: ${track.name} (${track.ext}, вход ${bytes.byteLength} Б, обложка: ${coverBlob ? coverBlob.size + ' Б ' + (coverBlob.type || '?') : 'нет'})`);
-
-  const artistStr = tags.artist || composeArtist(tags.artists, tags.featured);
-  const albumStr = tags.album || composeAlbums(tags.albums);
-  const fileTags = {
-    title: tags.title,
-    artist: artistStr,
-    album: albumStr,
-    year: tags.year,
-    genre: tags.genre
-  };
-
-  let result;
+export async function commitCover(finalTrack, plan, original) {
   try {
-    result = await audioService.writeTags({ bytes, ext: track.ext, tags: fileTags, coverBlob, onProgress });
-    console.log('[Tags] движок: FFmpeg, выход ' + result.bytes.byteLength + ' Б');
-  } catch (e) {
-    if (track.ext === 'mp3') {
-      console.warn('[Tags] FFmpeg недоступен, ID3Writer fallback:', e && e.message);
-      result = { bytes: await id3Fallback(bytes, fileTags, coverBlob), warning: 'fallback' };
-      console.log('[Tags] движок: ID3Writer, выход ' + result.bytes.byteLength + ' Б');
-    } else throw e;
-  }
+    if (!plan || plan.action === 'none') return {};
 
-  const parsed = parseArtistString(artistStr);
-  const patch = {
-    id: track.id,
-    title: tags.title || track.title,
-    artist: artistStr,
-    album: albumStr,
-    year: tags.year || '',
-    genre: tags.genre || track.genre || '',
-    artists: tags.artists || parsed.artists,
-    featured: tags.featured || parsed.featured,
-    albums: tags.albums || splitAlbums(albumStr)
-  };
-
-  if (coverBlob && result.warning !== 'coverSkipped') {
-    try {
-      const small = await downscaleImage(coverBlob, 300);
-      const key = coverKeyOf(track, Date.now());
-      await db.covers.put(key, small);
-      patch.coverKey = key;
-      untried(track.id);
-    } catch (e) {
-      console.warn('[Tags] превью новой обложки не построено:', e && e.message);
+    if (plan.action === 'delete') {
+      if (plan.oldKey) await cache.deleteCover(plan.oldKey);
+      cache.untried(finalTrack.id);
+      cache.markTried(finalTrack.id);
+      return { coverKey: null };
     }
-  } else if (coverBlob) {
-    console.warn('[Tags] обложка не встроена — кэш и coverKey не меняю');
-  }
 
-  store.upsertTracks([patch]);
-  await db.tracks.putMany([store.findTrack(track.id)].filter(Boolean));
-  console.log('[Tags] записано:', patch.title, '/', patch.artist);
-  return result;
+    if (!plan.blob || !plan.blob.size) return {};
+
+    const key = cache.newKey(finalTrack);
+    if (!key) return {};
+
+    /* SD — тот же конвейер, что у скана: одинаковый размер и кроп. */
+    let preview = plan.blob;
+    try { preview = await downscaleImage(plan.blob, cache.COVER_SIZE); }
+    catch (e) { console.warn('[Tags] превью новой обложки не сделано, кладу как есть:', e && e.message); }
+    await cache.putCover(key, preview, { force: true });
+
+    /* HI — ровно те байты, что встроены в файл. Плеер возьмёт их сразу. */
+    try { await cache.putCoverHi(key, plan.blob, { force: true }); }
+    catch (e) { console.warn('[Tags] HI новой обложки не сохранён:', e && e.message); }
+
+    if (plan.oldKey && plan.oldKey !== key) await cache.deleteCover(plan.oldKey);
+    cache.untried(finalTrack.id);
+    audit('cover.commit', { id: finalTrack.id, key });
+    console.log('[Tags] обложка закоммичена:', finalTrack.name, key);
+    return { coverKey: key };
+  } catch (e) {
+    console.error('[Tags] commitCover провалился (файл уже записан, кэш перечитает из файла):', e && e.message);
+    audit('cover.commitFail', { id: finalTrack.id, msg: String(e && e.message) });
+    return {};
+  }
 }
 
-export default { writeTags };
+// TODO: Future Enhancement — batch-редактор тегов для выделенных треков.
+export default { writeTags, commitCover };

@@ -4,9 +4,10 @@ ONYX · Фабрики строк настроек. Контракт контр�
 Строки добавляются в карточку ПРЯМЫМИ соседями — сохраняется
 CSS-правило .set-row + .set-row (разделители между строками).
 Все цвета/размеры — из существующих токенов, CSS не трогаем.
+УНИФИКАЦИЯ: заполнение range → helpers.paintRange (единый источник).
 ============================================================ */
 import { icon } from '../utils/icons.js';
-import { esc, clamp } from '../utils/helpers.js';
+import { esc, paintRange } from '../utils/helpers.js';
 
 /* Карточка-секция. add() принимает DOM-узлы и контролы ({nodes}). */
 export function sectionCard(title) {
@@ -82,7 +83,7 @@ ${o.icon ? icon(o.icon) : ''}<span class="seg-label">${esc(o.label)}</span>
   return { nodes: [row, seg], set };
 }
 
-/*<Select-строка. */
+/* Select-строка. */
 export function selectRow({ name, desc = '', options = [], value, onChange = () => {} }) {
   const el = document.createElement('div');
   el.className = 'set-row';
@@ -99,7 +100,7 @@ export function selectRow({ name, desc = '', options = [], value, onChange = () 
 }
 
 /* Слайдер 0..1 с живым процентом. Внешний set() игнорируется,
-пока пользователь тянет ползунок — нет «дёрганья» от эха Store. */
+   пока пользователь тянет ползунок — нет «дёрганья» от эха Store. */
 export function rangeRow({ name, desc = '', value = 0, onChange = () => {}, format = v => Math.round(v * 100) + '%' }) {
   const el = document.createElement('div');
   el.className = 'set-row';
@@ -114,9 +115,9 @@ export function rangeRow({ name, desc = '', value = 0, onChange = () => {}, form
   el.appendChild(label);
   let dragging = false;
   function paint(v) {
-    const pct = clamp(v * 100, 0, 100);
+    const pct = Math.min(100, Math.max(0, v * 100));
     input.value = String(pct);
-    input.style.setProperty('--p', pct + '%');
+    paintRange(input, pct);
     label.textContent = format(v);
   }
   paint(value);
@@ -125,7 +126,7 @@ export function rangeRow({ name, desc = '', value = 0, onChange = () => {}, form
   input.addEventListener('pointercancel', () => { dragging = false; });
   input.addEventListener('input', () => {
     const v = Number(input.value) / 100;
-    input.style.setProperty('--p', input.value + '%');
+    paintRange(input, Number(input.value));
     label.textContent = format(v);
     try { onChange(v); } catch (e) { console.error('[Controls] range onChange', e); }
   });

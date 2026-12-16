@@ -1,9 +1,11 @@
 /* ============================================================
-   ONYX · Hash-роутер. URL управляет интерфейсом: #/track/:id,
-   #/editor?file=... (query парсится). Строгий SPA.
-   Прокрутка каждого скролл-контейнера запоминается на выходе
-   и восстанавливается при возврате на маршрут.
-   ============================================================ */
+ONYX · Hash-роутер. URL управляет интерфейсом: #/track/:id,
+#/editor?file=... (query парсится). Строгий SPA.
+Прокрутка каждого скролл-контейнера запоминается на выходе
+и восстанавливается при возврате на маршрут.
+Новое: back(fallback) — единый «Назад» вместо трёх копий
+history.length>1 ? back() : navigate('/library') во вьюхах.
+============================================================ */
 import { rememberScroll, restoreScroll } from './utils/scrollMemory.js';
 
 const routes = [];
@@ -18,6 +20,7 @@ function parse() {
   if (qs) new URLSearchParams(qs).forEach((v, k) => { query[k] = v; });
   return { path: path || '/', segments: (path || '/').split('/').filter(Boolean), query };
 }
+
 function match(segments) {
   for (const r of routes) {
     const pat = r.pattern.split('/').filter(Boolean);
@@ -32,14 +35,17 @@ function match(segments) {
   }
   return null;
 }
+
 function scrollKey(path, el, i) {
   const cls = (typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '') || el.tagName.toLowerCase();
   return `${path}::${cls}::${i}`;
 }
+
 function stopScrollTracking() {
   scrollStops.forEach(fn => { try { fn(); } catch (e) { console.warn('[Router] scroll stop', e); } });
   scrollStops = [];
 }
+
 function startScrollTracking(path) {
   if (!outlet) return;
   const els = Array.from(outlet.querySelectorAll(SCROLL_SEL));
@@ -51,6 +57,7 @@ function startScrollTracking(path) {
   // Виртуальные списки перерисовывают окно под восстановленный offset
   els.forEach(el => { if (el.scrollTop > 0) el.dispatchEvent(new Event('scroll')); });
 }
+
 async function handle() {
   const { path, segments, query } = parse();
   currentPath = path;
@@ -72,18 +79,29 @@ async function handle() {
   document.title = `${title} — Onyx`;
   window.dispatchEvent(new CustomEvent('onyx:route', { detail: { path } }));
 }
+
 export function register(pattern, handler, title = '') { routes.push({ pattern, handler, title }); }
 export function setNotFound(fn) { notFound = fn; }
+
 export function navigate(path, replace = false) {
   if (replace) { history.replaceState(null, '', '#' + path); handle(); }
   else if (location.hash === '#' + path) handle();
   else location.hash = path;
 }
+
+/** Единый «Назад»: история браузера, иначе fallback-маршрут. */
+export function back(fallback = '/library') {
+  if (history.length > 1) history.back();
+  else navigate(fallback);
+}
+
 export function reload() { handle(); }
 export function current() { return currentPath; }
+
 export function start(el) {
   outlet = el;
   window.addEventListener('hashchange', handle);
   handle();
 }
-export default { register, setNotFound, navigate, reload, current, start };
+
+export default { register, setNotFound, navigate, back, reload, current, start };

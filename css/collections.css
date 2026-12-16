@@ -1,62 +1,128 @@
 /* ============================================================
-ONYX · Коллекции — альбомный вид.
-ОПТИМИЗАЦИЯ: фон детали больше не блюрится на GPU — приходит
-pre-baked миниатюра 48px, растяжение даёт мягкость бесплатно.
-.is-raw — fallback со слабым blur. В eco-тире свечения сняты.
+ONYX · Коллекции — альбомы + профили исполнителей.
+ФОН: тот же симметричный оверскан, что у плеера (player-screen.css)
+— глобальный img{max-width:100%} больше не обрезает слой справа.
+Blur запечён в картинку (utils/backdrop.js → resolveBackdrop),
+per-frame фильтров нет. Аура — --col-art-glow от доминанты обложки.
+ГЕРОЙ v2: композиция «арт → титул → кредиты → чипы → действия».
+Мобайл — центральная колонка, десктоп — арт слева.
+АЛЬБОМ: арт-стопка (вторая «пластина» позади) + цветное отражение.
+ИСПОЛНИТЕЛЬ: БЕЗ задней пластины (.is-artist::before = none) —
+аватар читается сам по себе; остаётся только мягкое отражение.
+АВАТАР ИСПОЛНИТЕЛЯ: квадрат со скруглением (как альбом), пустой
+аватар — пунктирная тач-цель с бейджем copy: тап копирует имя
+файла, который приложение будет читать из папки музыки.
+ГОДЫ: на странице альбома больше не выводятся (чипы = треки +
+длительность); на профиле исполнителя их и не было.
+HOVER КАРТОЧКИ: без подъёма и без акцентной рамки.
+СТРОКИ: .col-row наследует вид библиотечной строки.
 ============================================================ */
+.col-modes { margin-bottom: var(--space-3); flex: none; }
 .col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
 .col-card { position: relative; display: flex; gap: var(--space-3); align-items: center; background: var(--surface-1);
 border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-3); cursor: pointer; min-width: 0;
-transition: transform var(--motion-fast) var(--ease), border-color var(--motion-fast), background var(--motion-fast); }
-.col-card:hover { border-color: var(--accent); background: var(--surface-2); transform: translateY(-2px); }
-[data-perf="low"] .col-card:hover { transform: none; }
+transition: border-color var(--motion-fast), background var(--motion-fast); }
+.col-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
 .col-card-cover { width: var(--cover-l); height: var(--cover-l); border-radius: var(--radius-m); background: var(--surface-3); flex: none;
 overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--accent); }
 .col-card-cover img { width: 100%; height: 100%; object-fit: cover; }
 .col-card-cover svg { width: 42%; height: 42%; }
+/* Профиль исполнителя: тот же язык форм, что у альбома — квадрат со скруглением */
+.col-card.is-artist .col-card-cover { border-radius: var(--radius-m); }
 .col-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-right: var(--tap-s); }
 .col-card-name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-m); }
 .col-card-artist { font-size: var(--fs-s); color: var(--text-2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .col-card-meta { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-card-more { position: absolute; top: 4px; right: 4px; width: var(--tap-s); height: var(--tap-s); }
 .col-card-more svg { width: var(--icon-s); height: var(--icon-s); }
-/* --- Детальная страница: pre-baked фон + альбомный герой --- */
+/* --- Детальная страница: общий фон-конвейер + герой --- */
 .col-detail { position: relative; overflow: hidden; }
 .col-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.col-backdrop img { position: absolute; inset: -6%; width: 112%; height: 112%; object-fit: cover;
-filter: saturate(1.3); transform: translateZ(0);
+.col-backdrop img { position: absolute; top: 50%; left: 50%; right: auto; bottom: auto;
+width: 100%; height: 100%; min-width: 100% !important; min-height: 100% !important;
+max-width: none !important; max-height: none !important;
+object-fit: cover; object-position: center;
+transform: translate(-50%, -50%) scale(1.2);
 opacity: 0; transition: opacity var(--motion-slow) var(--ease); will-change: opacity; }
-.col-backdrop img.is-raw { filter: blur(14px) saturate(1.2); inset: -14%; width: 128%; height: 128%; }
-.col-backdrop img.is-visible { opacity: 0.5; }
+.col-backdrop img.is-raw { transform: translate(-50%, -50%) scale(1.34); filter: blur(clamp(18px, 6vw, 34px)) saturate(1.2); }
+.col-backdrop img.is-visible { opacity: var(--player-backdrop-opacity); }
+.col-backdrop-aurora { position: absolute; inset: -20%;
+background: radial-gradient(closest-side, var(--col-art-glow, var(--accent-glow)), transparent 70%);
+opacity: 0.2; transform: translateZ(0); animation: col-aurora 18s var(--ease) infinite alternate; will-change: transform; }
+@keyframes col-aurora {
+from { transform: translate3d(-3%, -2%, 0) scale(1); }
+to   { transform: translate3d(3%, 2%, 0) scale(1.1); }
+}
+[data-perf="mid"] .col-backdrop-aurora { animation-duration: 26s; }
+[data-perf="low"] .col-backdrop-aurora { animation: none; opacity: 0.14; }
 .col-backdrop-dim { position: absolute; inset: 0; background: var(--bg); opacity: 0.55; }
 .col-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 8%, var(--bg) 62%); }
 .col-head { position: relative; z-index: 1; }
 .col-head-label { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); text-align: center;
 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.col-hero { position: relative; z-index: 1; display: flex; gap: var(--space-4); align-items: flex-end; padding: var(--space-2) 0 var(--space-3); flex: none; min-width: 0; }
-.col-hero-cover { width: clamp(104px, 30vw, 168px); height: clamp(104px, 30vw, 168px); border-radius: var(--radius-l); background: var(--surface-2);
-border: 1px solid var(--border-strong); overflow: hidden; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent);
-box-shadow: var(--shadow-2), var(--glow-accent); }
+/* --- Герой: центральная композиция (мобайл), арт слева (десктоп) --- */
+.col-hero { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr; justify-items: center; text-align: center;
+gap: var(--space-4); padding: var(--space-3) 0 var(--space-4); flex: none; min-width: 0; }
+.col-hero-art { position: relative; width: clamp(168px, 56vw, 248px); aspect-ratio: 1; }
+/* Вторая «пластина» позади обложки — глубина без лишних узлов (только альбом) */
+.col-hero-art::before { content: ''; position: absolute; inset: 5% -4% -5% 5%; border-radius: var(--radius-l);
+background: var(--surface-2); border: 1px solid var(--border); transform: rotate(3deg); opacity: 0.75; }
+/* Профиль исполнителя: задняя карточка убрана — аватар сам по себе */
+.col-hero-art.is-artist::before { content: none; }
+/* Мягкое цветное отражение под артом */
+.col-hero-art::after { content: ''; position: absolute; left: 10%; right: 10%; bottom: -16%; height: 24%;
+background: radial-gradient(50% 100% at 50% 0%, var(--col-art-glow, var(--accent-glow)), transparent 72%);
+filter: blur(10px); opacity: 0.55; pointer-events: none; }
+[data-perf="low"] .col-hero-art::after { filter: none; opacity: 0.3; }
+.col-hero-cover { position: relative; width: 100%; height: 100%; border-radius: var(--radius-l); background: var(--surface-2);
+border: 1px solid var(--border-strong); overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--accent);
+box-shadow: var(--shadow-2); padding: 0; }
 [data-perf="low"] .col-hero-cover { box-shadow: var(--shadow-1); }
 .col-hero-cover img { width: 100%; height: 100%; object-fit: cover; }
-.col-hero-cover svg { width: 40%; height: 40%; }
-.col-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.col-hero-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-xl); line-height: 1.25;
-display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 2px 18px var(--scrim); }
-.col-hero-artist { color: var(--accent); font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-text-shadow: 0 0 12px var(--accent-glow); }
+.col-hero-cover svg { width: 38%; height: 38%; }
+/* Аватар исполнителя — квадрат со скруглением, как альбом */
+.col-hero-cover.is-artist { border-radius: var(--radius-l); }
+/* Пустой аватар: пунктирная тач-цель, тап = копировать имя файла */
+.col-hero-cover.is-empty { cursor: pointer; border-style: dashed; border-color: var(--border-strong);
+background: var(--surface-1); color: var(--text-3);
+transition: border-color var(--motion-fast), color var(--motion-fast), background var(--motion-fast); }
+.col-hero-cover.is-empty:hover, .col-hero-cover.is-empty:focus-visible { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); outline: none; }
+.col-hero-cover.is-empty:active { transform: scale(0.98); }
+.col-cover-copy { position: absolute; right: 8px; bottom: 8px; width: var(--tap-s); height: var(--tap-s);
+border-radius: var(--radius-s); background: var(--surface-2); border: 1px solid var(--border-strong);
+display: flex; align-items: center; justify-content: center; color: var(--accent); pointer-events: none; }
+.col-cover-copy svg { width: var(--icon-s); height: var(--icon-s); }
+.col-hero-info { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); min-width: 0; width: 100%; }
+.col-hero-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 6.4vw, 34px); line-height: 1.15; letter-spacing: 0.01em;
+display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+text-shadow: 0 2px 24px var(--scrim); }
+.col-hero-artist { color: var(--accent); font-weight: 700; font-size: var(--fs-m); max-width: 100%;
+white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 12px var(--accent-glow); }
 [data-perf="low"] .col-hero-artist { text-shadow: none; }
-.col-meta-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.col-meta-chip { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border);
-border-radius: var(--radius-s); padding: 3px 8px; font-variant-numeric: tabular-nums; }
-.col-hero-actions { position: relative; z-index: 1; display: flex; gap: var(--space-2); flex-wrap: wrap; padding-bottom: var(--space-3); flex: none; }
-.col-hero-actions .btn { flex: 1 1 auto; }
-.col-hero-actions .col-play { flex: 2 1 140px; }
+/* Пилюля с именем файла аватара: видна только пока аватара нет */
+.col-avatar-file { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap-s); max-width: 100%;
+padding: 0 var(--space-3); border-radius: var(--radius-s); border: 1px dashed var(--border-strong);
+background: var(--surface-1); color: var(--text-2); font-size: var(--fs-xs); font-weight: 700; cursor: pointer;
+transition: border-color var(--motion-fast), color var(--motion-fast), background var(--motion-fast); }
+.col-avatar-file span { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-avatar-file svg { width: var(--icon-s); height: var(--icon-s); color: var(--accent); flex: none; }
+.col-avatar-file:hover, .col-avatar-file:focus-visible { border-color: var(--accent); color: var(--text-1); background: var(--accent-soft); outline: none; }
+.col-meta-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; }
+.col-meta-chip { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 700; color: var(--text-2);
+background: color-mix(in srgb, var(--surface-1) 78%, transparent); border: 1px solid var(--border);
+border-radius: var(--radius-s); padding: 4px 9px; font-variant-numeric: tabular-nums; backdrop-filter: blur(4px); }
+.col-meta-chip svg { width: 12px; height: 12px; color: var(--accent); flex: none; }
+[data-perf="low"] .col-meta-chip { backdrop-filter: none; }
+.col-hero-actions { display: flex; gap: var(--space-2); width: 100%; max-width: 440px; }
+.col-hero-actions .btn { min-width: 0; }
+.col-hero-actions .col-play { flex: 1 1 auto; min-height: calc(var(--tap) + 4px); font-size: var(--fs-m); }
+.col-hero-actions .col-side { flex: 0 0 auto; padding: 0 var(--space-3); }
 .col-hero-actions .btn.is-playing { box-shadow: 0 0 34px var(--accent-glow); }
 [data-perf="low"] .col-hero-actions .btn.is-playing { box-shadow: var(--glow-accent); }
 .col-list { position: relative; z-index: 1; }
 .col-detail .empty { position: relative; z-index: 1; }
-.col-row { border-bottom: 1px solid var(--border); border-radius: 0; }
+/* Строка альбома = строка библиотеки: свои только ручка и номер */
 .col-row .col-handle { color: var(--text-3); display: flex; align-items: center; flex: none; cursor: grab; }
 .col-row .col-handle svg { width: var(--icon-s); height: var(--icon-s); }
 .col-num { width: 22px; flex: none; display: flex; align-items: center; justify-content: center; text-align: center;
@@ -83,10 +149,23 @@ background: var(--surface-2); display: flex; align-items: center; justify-conten
 .picker-row.is-selected { background: var(--accent-soft); }
 .picker-row.is-selected .picker-check { background: var(--accent); border-color: var(--accent); }
 .picker-row .track-cover { width: var(--cover-s); height: var(--cover-s); }
-@media (max-width: 560px) {
-.col-hero { align-items: center; gap: var(--space-3); }
-.col-hero-cover { width: clamp(88px, 26vw, 120px); height: clamp(88px, 26vw, 120px); }
+/* --- Десктоп: арт слева, инфо и действия справа --- */
+@media (min-width: 680px) {
+.col-hero { grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left;
+align-items: center; column-gap: var(--space-6); row-gap: var(--space-3); }
+.col-hero-art { grid-row: 1 / span 2; width: clamp(180px, 26vw, 240px); }
+.col-hero-info { align-items: flex-start; }
+.col-meta-chips { justify-content: flex-start; }
+.col-hero-actions { grid-column: 2; max-width: none; }
+}
+@media (max-width: 420px) {
+.col-hero-actions .col-side .btn-label { display: none; }
+.col-hero-actions .col-side { width: var(--tap); padding: 0; }
 }
 @media (max-width: 400px) {
 .col-row .col-handle { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+.col-backdrop-aurora { animation: none; }
+.col-hero-cover.is-empty { transition: none; }
 }
