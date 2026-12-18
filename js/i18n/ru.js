@@ -1,5 +1,6 @@
 // js/i18n/ru.js
-/* ONYX · Словарь RU.
+/* ============================================================
+ONYX · Словарь RU.
 НОВОЕ: trimmer.extCopyFallback — смена контейнера без rename
 не трогает оригинал и сохраняет копию.
 НОВОЕ: player.locate* — кнопка «найти играющий трек» в мини-плеере:
@@ -8,16 +9,25 @@
 (Спокойно / Обычно / Мощно), настройка на экране эквалайзера.
 НОВОЕ: toast.scanSkipped — обход папки больше не теряет файлы
 молча: сколько не прочитано и где смотреть причину.
-НОВОЕ: объединённые профили исполнителей — artists.merge*/
-//artists.unmerge*, artists.aliases, artists.mergedLabel и plural/
-//«profiles» (N профилей в группе). Теги файлов не меняются. */
+НОВОЕ: объединённые профили исполнителей — artists.merge*,
+artists.unmerge*, artists.aliases, artists.mergedLabel и plural/
+«profiles» (N профилей в группе). Теги файлов не меняются.
+НОВОЕ: ПЕРЕНОСИМОСТЬ САЙДКАРОВ — artists.fileWarn и
+trackColor.fileWarn (запись в папку отказала → данные только на
+устройстве), settings.artistMerges* и settings.sidecarHint:
+объединения и цвета живут в JSON рядом с музыкой и переживают
+сброс библиотеки и перенос папки на другое устройство.
+НОВОЕ: адаптивная тема — theme.adaptive, settings.trackColors*,
+editor.color* и picker.*: карточка цвета трека, массовый подбор
+и пипетка больше не показывают сырые ключи i18n.
+============================================================ */
 export default {
 'app.name': 'Onyx',
 'nav.library': 'Библиотека', 'nav.collections': 'Коллекции', 'nav.player': 'Плеер', 'nav.settings': 'Настройки',
 'tracks': { one: 'трек', few: 'трека', many: 'треков', other: 'трека' },
 'albums': { one: 'альбом', few: 'альбома', many: 'альбомов', other: 'альбома' },
 'profiles': { one: 'профиль', few: 'профиля', many: 'профилей', other: 'профиля' },
-'theme.onyx': 'Onyx Green', 'theme.dark': 'Тёмная', 'theme.light': 'Светлая', 'theme.system': 'Системная',
+'theme.onyx': 'Onyx Green', 'theme.adaptive': 'Onyx Adaptive', 'theme.dark': 'Тёмная', 'theme.light': 'Светлая', 'theme.system': 'Системная',
 'density.auto': 'Авто', 'density.comfortable': 'Просторно', 'density.compact': 'Компактно',
 'lang.ru': 'Русский',
 'common.cancel': 'Отмена', 'common.save': 'Сохранить', 'common.close': 'Закрыть', 'common.delete': 'Удалить',
@@ -83,7 +93,7 @@ export default {
 'artists.mergeMore': 'Объединить ещё…',
 'artists.mergeWith': 'Объединить с…',
 'artists.mergeTitle': 'Объединение профилей',
-'artists.mergeHint': 'Треки выбранных профилей будут показаны вместе. Теги файлов не меняются — объединение можно отменить в любой момент.',
+'artists.mergeHint': 'Треки выбранных профилей будут показаны вместе. Теги файлов не меняются. Объединение хранится в файле onyx-artists.json в папке музыки и переносится вместе с ней.',
 'artists.mergeBase': 'Текущий профиль: {name}',
 'artists.mergeSearch': 'Поиск исполнителя…',
 'artists.mergeSelected': 'Выбрано: {n}',
@@ -100,6 +110,7 @@ export default {
 'artists.unmergeFail': 'Не удалось разъединить профили',
 'artists.aliases': 'также известен как: {names}',
 'artists.mergedLabel': 'Объединённый профиль',
+'artists.fileWarn': 'Объединения профилей сохранены только на этом устройстве: нет доступа к записи в папку музыки.',
 'health.title': 'Настройка треков', 'health.subtitle': 'Состояние метаданных каждой песни',
 'health.total': 'всего', 'health.complete': 'заполнено', 'health.withIssues': 'с проблемами',
 'health.filter.issues': 'С проблемами', 'health.filter.all': 'Все', 'health.filter.complete': 'Заполненные',
@@ -162,6 +173,21 @@ export default {
 'settings.appearance': 'Оформление и язык', 'settings.theme': 'Тема', 'settings.mode': 'Режим',
 'settings.density': 'Размер элементов', 'settings.densityDesc': 'Авто подстраивается под экран; компактно помещает больше',
 'settings.language': 'Язык', 'settings.languageDesc': 'Новые языки подключаются одним файлом-словарём',
+'settings.trackColors': 'Цвета треков',
+'settings.trackColorsStat': 'Окрашено треков',
+'settings.trackColorsDesc': 'Авто из обложки и ручные цвета для адаптивной темы',
+'settings.trackColorsStatDesc': '{auto} авто · {manual} ручных',
+'settings.trackColorsRun': 'Подобрать цвета',
+'settings.trackColorsProgress': 'Подбор цветов…',
+'settings.trackColorsHint': 'Цвета сохраняются в onyx-colors.json рядом с музыкой. Ручные цвета не перезаписываются; треки без обложки пропускаются.',
+'settings.trackColorsEmpty': 'В библиотеке нет треков',
+'settings.trackColorsConfirmTitle': 'Подобрать цвета автоматически?',
+'settings.trackColorsConfirm': 'Будет обработано треков: {n}. Ручные цвета сохранятся, треки без обложки будут пропущены.',
+'settings.trackColorsFail': 'Не удалось подобрать цвета',
+'settings.trackColorsCancelled': 'Подбор отменён. Окрашено: {n}',
+'settings.trackColorsDone': 'Окрашено: {n}',
+'settings.trackColorsSkipped': 'пропущено: {n}',
+'settings.trackColorsKept': 'ручных сохранено: {n}',
 'settings.playback': 'Воспроизведение', 'settings.volume': 'Громкость',
 'settings.normalize': 'Постоянная громкость', 'settings.normalizeDesc': 'Выравнивает громкость треков до одного уровня',
 'settings.normalizeTarget': 'Целевой уровень',
@@ -170,8 +196,12 @@ export default {
 'settings.resume': 'Продолжать с последнего места', 'settings.resumeDesc': 'Восстанавливать трек и позицию при запуске',
 'settings.keepQueue': 'Сохранять очередь', 'settings.keepQueueDesc': 'Очередь переживёт перезапуск приложения',
 'settings.storage': 'Хранилище', 'settings.tracks': 'Треков в индексе', 'settings.covers': 'Обложек в кэше', 'settings.collections': 'Коллекций',
+'settings.artistMerges': 'Объединённые профили',
+'settings.artistMergesDesc': 'Группы имён хранятся в {file} в папке музыки',
+'settings.artistMergesLocal': 'Только на этом устройстве: папка музыки недоступна для записи',
+'settings.sidecarHint': 'Сброс библиотеки удаляет индекс, обложки и коллекции. Файлы onyx-colors.json и onyx-artists.json в папке музыки остаются — следующий скан той же папки вернёт цвета и объединения.',
 'settings.clearCovers': 'Очистить кэш обложек', 'settings.resetLibrary': 'Сбросить библиотеку',
-'settings.resetConfirm': 'Удалить индекс библиотеки, коллекции и кэш? Аудиофайлы на диске не затрагиваются.',
+'settings.resetConfirm': 'Удалить индекс библиотеки, коллекции и кэш? Аудиофайлы и JSON-настройки в папке музыки не затрагиваются.',
 'settings.coversCleared': 'Кэш обложек очищен', 'settings.libraryReset': 'Библиотека сброшена',
 'settings.about': 'О приложении', 'settings.aboutText': 'Локальный плеер, редактор тегов и обрезка аудио. HTML5 + Capacitor.',
 'settings.version': 'Версия',
@@ -202,6 +232,28 @@ export default {
 'editor.collabs': 'Замечен в коллаборациях', 'editor.collabsHint': 'Нажмите, чтобы добавить автора в фиты.',
 'editor.featWith': 'фит с {names}', 'editor.asMain': 'основной автор', 'editor.asFeat': 'участвовал в фитах',
 'editor.new': 'новый тег', 'editor.preview': 'В файл будет записано',
+'editor.color': 'Цвет трека',
+'editor.colorHint': 'Цвет для адаптивной темы. Сохраняется отдельно и не меняет аудиофайл.',
+'editor.color.src.none': 'не задан',
+'editor.color.src.manual': 'ручной',
+'editor.color.src.auto': 'авто',
+'editor.color.auto': 'Из обложки',
+'editor.color.pick': 'Пипетка',
+'editor.color.reset': 'Сбросить',
+'editor.color.hexPh': '#RRGGBB',
+'editor.color.hexLabel': 'HEX-код цвета',
+'editor.color.apply': 'Применить',
+'editor.color.noCover': 'Нет обложки для автоподбора. Выберите цвет вручную.',
+'editor.color.derived': 'Цвет из обложки: {hex}',
+'editor.color.deriveFail': 'Не удалось подобрать цвет из обложки',
+'editor.color.applied': 'Цвет применён: {hex}',
+'editor.color.invalid': 'Введите HEX в формате #RRGGBB',
+'editor.color.resetDone': 'Ручной цвет сброшен',
+'picker.title': 'Выбор цвета',
+'picker.hint': 'Нажмите или проведите по обложке, чтобы выбрать цвет',
+'picker.apply': 'Применить',
+'picker.system': 'Системная пипетка',
+'picker.fail': 'Не удалось загрузить обложку',
 'trimmer.title': 'Обрезка аудио', 'trimmer.notFound': 'Трек не найден',
 'trimmer.waveform': 'Волна и выделение', 'trimmer.start': 'Начало', 'trimmer.end': 'Конец',
 'trimmer.fragment': 'Фрагмент',
@@ -240,5 +292,6 @@ export default {
 'toast.exitHint': 'Нажмите «Назад» ещё раз, чтобы выйти',
 'toast.renameUnsupported': 'Теги сохранены. Переименование недоступно для этого источника — сохраните копию с новым именем',
 'toast.renameFail': 'Теги сохранены, но переименовать файл не удалось',
+'trackColor.fileWarn': 'Цвета треков сохранены только на этом устройстве: нет доступа к записи в папку музыки.',
 'error.notFound': 'Страница не найдена', 'error.notFoundText': 'Такого маршрута нет.', 'error.home': 'На главную'
 };

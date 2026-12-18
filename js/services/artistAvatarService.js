@@ -8,14 +8,23 @@ ONYX · Аватары исполнителей из папки музыки.
 «AC/DC» → «AC_DC.jpg», регистр не важен, любое расширение).
 Конвейер:
 · индекс картинок — реестр fileService (тот же обход, что скан);
-  native-restore не рекурсивен → один ленивый refreshImageIndex;
+native-restore не рекурсивен → один ленивый refreshImageIndex;
 · квадратный кроп 512 (helpers.downscaleImage — тот же, что обложки);
 · кэш IndexedDB: ключ artist:<matchKey>:<mtime>:v1 — правка файла
-  на диске автоматически пересоздаёт аватар;
+на диске автоматически пересоздаёт аватар;
 · objectURL в памяти с LRU; сброс по событию onyx:covers-invalidated
-  (кнопка «Очистить кэш» в настройках чистит и аватары).
+(кнопка «Очистить кэш» в настройках чистит и аватары).
 resolve() никогда не бросает: нет файла → null, UI показывает
 пунктирный аватар и предлагает скопировать ожидаемое имя файла.
+ФИКС blob:… ERR_FILE_NOT_FOUND (ленивые <img> в сетке коллекций):
+· ДЕДУП параллельных resolve() одного имени (pending по matchKey).
+Раньше front- и back-аватар объединённой группы одновременно
+резолвили одно имя → создавались ДВА objectURL, и memPut отзывал
+тот, что уже стоял в <img> → 404 при отложенной lazy-загрузке.
+Теперь конкурентные вызовы делят один URL;
+· БЕЗОПАСНЫЙ revoke: URL, ещё присутствующий в каком-то <img>
+документа, не отзывается мгновенно — откладывается (grace), чтобы
+ленивая загрузка успела дочитать картинку.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
@@ -26,7 +35,10 @@ const PREFIX = 'artist:';
 const VERSION = 'v1';
 const SIZE = 512;
 const MEM_CAP = 160;
+const REVOKE_GRACE_MS = 45000;   // отложенный revoke для URL, ещё стоящих в DOM
 const mem = new Map();        // matchKey → { url, idbKey, mtime }
+const pending = new Map();    // matchKey → Promise<rec|null> (дедуп параллельных resolve)
+const deferred = new Map();   // url → timer отложенного revoke
 let index = new Map();        // matchKey(baseName файла) → entry
 let builtFor = null;          // ссылка на library.source построенного индекса
 let building = null;
@@ -66,18 +78,60 @@ return map;
 })().finally(() => { building = null; });
 return building;
 }
+/* URL ещё стоит в каком-то <img> (ленивая загрузка могла отложить
+fetch) — мгновенный revoke дал бы ERR_FILE_NOT_FOUND. Откладываем. */
+function inDom(url) {
+try { return !!document.querySelector('img[src="' + url + '"]'); }
+catch (_) { return false; }
+}
+function releaseUrl(url) {
+if (!url) return;
+if (inDom(url)) {
+if (deferred.has(url)) return;
+const timer = setTimeout(() => {
+deferred.delete(url);
+try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+}, REVOKE_GRACE_MS);
+deferred.set(url, timer);
+return;
+}
+try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+}
 function memPut(k, rec) {
 const prev = mem.get(k);
-if (prev && prev.url && prev.url !== rec.url) {
-try { URL.revokeObjectURL(prev.url); } catch (_) { /* noop */ }
-}
+if (prev && prev.url && prev.url !== rec.url) releaseUrl(prev.url);
 mem.set(k, rec);
 while (mem.size > MEM_CAP) {
 const first = mem.keys().next().value;
 const old = mem.get(first);
-if (old && old.url) { try { URL.revokeObjectURL(old.url); } catch (_) { /* noop */ } }
+if (old && old.url) releaseUrl(old.url);
 mem.delete(first);
 }
+}
+/* Сборка записи (IndexedDB → файл → кроп → objectURL). Вызывается
+только через дедуп pending — один objectURL на имя за раз. */
+async function buildRec(k, entry, mtime, name) {
+const idbKey = PREFIX + k + ':' + mtime + ':' + VERSION;
+let blob = null;
+try {
+const rec = await db.covers.get(idbKey);
+blob = rec && rec.blob;
+} catch (e) { console.warn('[Avatars] чтение кэша:', e && e.message); }
+if (!blob) {
+const src = await fileService.imageBlob(entry);
+if (!src || !src.size) return null;
+blob = await downscaleImage(src, SIZE);
+try { await db.covers.put(idbKey, blob); }
+catch (e) { console.warn('[Avatars] кэш не записан:', e && e.message); }
+console.log('[Avatars] аватар сохранён:', name, '→', entry.name);
+}
+/* Пока читали/кропили, запись могла появиться из другого потока —
+не плодим второй objectURL на то же имя. */
+const again = mem.get(k);
+if (again && again.mtime === mtime) return again;
+const rec = { url: URL.createObjectURL(blob), idbKey, mtime };
+memPut(k, rec);
+return rec;
 }
 /**
 * { url, idbKey, mtime } | null. Никогда не бросает.
@@ -95,23 +149,14 @@ const mtime = entry ? (entry.mtime || 0) : 0;
 const hit = mem.get(k);
 if (hit && hit.mtime === mtime && entry) return hit;
 if (!entry) return null;
-const idbKey = PREFIX + k + ':' + mtime + ':' + VERSION;
-let blob = null;
-try {
-const rec = await db.covers.get(idbKey);
-blob = rec && rec.blob;
-} catch (e) { console.warn('[Avatars] чтение кэша:', e && e.message); }
-if (!blob) {
-const src = await fileService.imageBlob(entry);
-if (!src || !src.size) return null;
-blob = await downscaleImage(src, SIZE);
-try { await db.covers.put(idbKey, blob); }
-catch (e) { console.warn('[Avatars] кэш не записан:', e && e.message); }
-console.log('[Avatars] аватар сохранён:', name, '→', entry.name);
-}
-const rec = { url: URL.createObjectURL(blob), idbKey, mtime };
-memPut(k, rec);
-return rec;
+/* Дедуп: параллельные resolve одного имени делят один objectURL. */
+const shared = pending.get(k);
+if (shared) return shared;
+const job = buildRec(k, entry, mtime, name).finally(() => {
+if (pending.get(k) === job) pending.delete(k);
+});
+pending.set(k, job);
+return job;
 } catch (e) {
 console.warn('[Avatars] resolve:', name, e && e.message);
 return null;
@@ -128,9 +173,10 @@ return r ? r.idbKey : null;
 }
 export function invalidate() {
 for (const r of mem.values()) {
-if (r && r.url) { try { URL.revokeObjectURL(r.url); } catch (_) { /* noop */ } }
+if (r && r.url) releaseUrl(r.url);
 }
 mem.clear();
+pending.clear();
 index = new Map();
 builtFor = null;
 triedRefresh = false;
