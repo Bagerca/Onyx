@@ -1,0 +1,27 @@
+/* ============================================================
+ONYX · Компоненты / 7 · Утилиты и адаптив (ПОСЛЕДНИМ).
+Служебные классы и все глобальные @media бывшего components.css:
+узкие экраны, планшет и prefers-reduced-motion. Подключается
+после остальных шести — перекрывающие правила остаются в силе.
+============================================================ */
+.hidden { display: none !important; }
+.muted { color: var(--text-2); } .grow { flex: 1; min-width: 0; }
+.mono { font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) {
+.details-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.details-grid dt { margin-top: var(--space-2); }
+}
+@media (max-width: 360px) {
+.segmented .seg-label { display: none; }
+.set-control { max-width: 100%; }
+.sort-dir span { display: none; }
+}
+@media (max-width: 330px) {
+.track-dur { display: none; }
+[data-mini-next] { display: none; }
+}
+@media (min-width: 720px) {
+.view { padding: 0 var(--space-6); }
+.nav-item svg { width: calc(var(--icon) * 1.12); height: calc(var(--icon) * 1.12); }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

@@ -1,6 +1,8 @@
 /* ============================================================
 ONYX · Единый источник SVG. currentColor → наследуют тему.
 Язык форм: скругленные квадраты, без кругов.
+НОВОЕ: locate — прицел для кнопки «найти играющий трек»
+(скруглённый квадрат + центральный квадрат + 4 риски).
 ============================================================ */
 const S = (inner, filled = false) =>
 `<svg viewBox="0 0 24 24" ${filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'} aria-hidden="true">${inner}</svg>`;
@@ -18,6 +20,7 @@ music: S('<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M10 16V8l6-1
 folder: S('<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>'),
 folderPlus: S('<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M12 10v6"/><path d="M9 13h6"/>'),
 search: S('<rect x="4" y="4" width="12" height="12" rx="4"/><path d="M15 15l5 5"/>'),
+locate: S('<rect x="4" y="4" width="16" height="16" rx="5"/><rect x="10" y="10" width="4" height="4" rx="1.5"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/>'),
 settings: S('<path d="M4 7h10"/><path d="M18 7h2"/><rect x="14" y="5" width="4" height="4" rx="1.5"/><path d="M4 17h2"/><path d="M10 17h10"/><rect x="6" y="15" width="4" height="4" rx="1.5"/><path d="M4 12h16"/>'),
 sun: S('<rect x="8" y="8" width="8" height="8" rx="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/>'),
 moon: S('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'),

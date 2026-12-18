@@ -1,0 +1,53 @@
+/* ============================================================
+ONYX · Компоненты / 1 · База и каркас.
+Разбивка бывшего css/components.css на семь файлов по зонам
+ответственности; порядок подключения в index.html повторяет
+порядок блоков старого файла — каскад не меняется.
+Здесь: reset, скроллбары, ambient-фон, #app/.shell/.scanline,
+бренд, outlet и .view*-каркас экрана. Все размеры — токены.
+============================================================ */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font-family: var(--font-body); font-size: var(--fs-m); color: var(--text-1); background: var(--bg); overflow: hidden;
+-webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; overscroll-behavior: none;
+-webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+input, select { font: inherit; color: inherit; min-width: 0; }
+img { display: block; max-width: 100%; }
+::selection { background: var(--accent); color: var(--on-accent); }
+* { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--radius-s); border: 2px solid var(--bg); }
+*::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+.ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.ambient-glow { position: absolute; inset: -20%; background:
+radial-gradient(42% 34% at 18% 0%, var(--accent-soft), transparent 70%),
+radial-gradient(36% 30% at 92% 100%, var(--info-soft), transparent 70%);
+animation: ambient-drift 26s var(--ease) infinite alternate; will-change: transform; }
+.ambient-grain { position: absolute; inset: 0; opacity: 0.05; mix-blend-mode: overlay;
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); }
+@keyframes ambient-drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 2%, 0) scale(1.06); } }
+[data-perf="low"] .ambient-glow { animation: none; inset: -10%; }
+[data-perf="low"] .ambient-grain { mix-blend-mode: normal; opacity: 0.03; }
+[data-perf="low"] dialog.modal::backdrop,
+[data-perf="low"] dialog.modal.sort-sheet::backdrop { backdrop-filter: none; }
+[data-perf="low"] .editor-bar { backdrop-filter: none; background: var(--bg); }
+[data-perf="mid"] .ambient-grain { opacity: 0.04; }
+#app { position: relative; z-index: 1; height: 100%; height: 100dvh; display: flex; flex-direction: column; }
+.shell { position: relative; height: 100%; display: flex; flex-direction: column; max-width: 920px; margin: 0 auto; width: 100%; padding-top: var(--safe-t); min-width: 0; }
+.scanline { position: absolute; top: 0; left: 0; height: 2px; width: 100%; transform: scaleX(0); transform-origin: left;
+background: var(--accent); box-shadow: 0 0 10px var(--accent-glow); z-index: 40;
+transition: transform var(--motion-med) var(--ease), opacity var(--motion-med); will-change: transform; }
+.scanline.hidden { opacity: 0; }
+.brand-mark { width: var(--tap-s); height: var(--tap-s); color: var(--accent); filter: drop-shadow(0 0 8px var(--accent-glow)); flex: none; display: inline-flex; }
+.brand-mark svg { width: 100%; height: 100%; }
+.brand-name { font-family: var(--font-display); letter-spacing: 0.12em; }
+main.outlet { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; padding: 0 var(--space-4); animation: view-in var(--motion-med) var(--ease); }
+@keyframes view-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.view-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: calc(var(--space-6) + var(--mini-inset, 0px)); }
+.view-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 0; flex: none; min-width: 0; }
+.view-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-xl); letter-spacing: 0.01em; line-height: 1.2;
+display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.view-sub { color: var(--text-2); font-size: var(--fs-s); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

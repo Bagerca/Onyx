@@ -3,17 +3,20 @@
 ONYX · Экран «Сейчас играет» — оркестратор.
 УНИФИКАЦИЯ: deep-link → utils/resolveTrack.js (общий с editor/trim);
 «Назад» → router.back('/library'). Остальное без изменений.
-НОВОЕ:
-· год выпуска БОЛЬШЕ НЕ выводится на экране плеера — в чипах
-только альбом и жанр (год остаётся в редакторе/деталях/health);
+· год выпуска НЕ выводится на экране плеера — в чипах только
+  альбом и жанр (год остаётся в редакторе/деталях/health);
 · имена авторов и фитующих кликабельны: creditsHtml(tr,{link:true})
-рендерит кнопки [data-artist], делегированный клик открывает
-профиль исполнителя (#/artists/:key) с его треками.
+  рендерит кнопки [data-artist], делегированный клик открывает
+  профиль исполнителя (#/artists/:key).
+НОВОЕ: заголовок ведёт player/title.js — одна строка, длинный
+хвост растворяется в градиенте только при реальном переполнении
+(замер после догрузки шрифтов, resize, смены плотности и тира).
 Модули:
 player/dom.js        каркас + портал в <body> + нижний инсет
 player/adapter.js    команды к components/player.js
 player/backdrop.js   кроссфейд запечённого стекла + цвет ауры
 player/cover.js      обложка, плейсхолдер, EQ, 3D-наклон
+player/title.js      однострочный заголовок + градиентный хвост
 player/progress.js   перемотка: drag/клавиатура/досчётка
 player/transport.js  play/prev/next/shuffle/repeat + громкость
 player/actions.js    Теги / Обрезать
@@ -32,11 +35,13 @@ import { initMiniProgress } from '../components/miniProgress.js';
 import { buildScreen, buildEmpty, mountPortal, bindBottomInset } from './player/dom.js';
 import { createBackdrop } from './player/backdrop.js';
 import { createCover } from './player/cover.js';
+import { createTitle } from './player/title.js';
 import { createProgress } from './player/progress.js';
 import { createTransport } from './player/transport.js';
 import { createActions } from './player/actions.js';
 import { openQueueSheet } from './player/queueSheet.js';
 import * as cmd from './player/adapter.js';
+
 /* - Legacy-алиасы триммера: #/trimmer… → канонический #/trim… - */
 function fixLegacyHash() {
 const h = location.hash || '';
@@ -48,22 +53,27 @@ catch (e) { console.warn('[PlayerScreen] alias replace', e && e.message); }
 }
 window.addEventListener('hashchange', fixLegacyHash);
 fixLegacyHash();
+
 /* Плавный хотбар — живёт всё время приложения, не только на экране плеера */
 try { initMiniProgress(); }
 catch (e) { console.warn('[PlayerScreen] miniProgress не стартовал:', e && e.message); }
+
 function goBack() { router.back('/library'); }
+
 export function mount(outlet, ctx) {
 /* Якорь .player-view нужен glass-runtime (utils/backdrop.js). */
 const anchor = document.createElement('section');
 anchor.className = 'view player-view';
 anchor.setAttribute('aria-hidden', 'true');
 outlet.appendChild(anchor);
+
 const routeTrack = resolveTrack(ctx);
 if (routeTrack && routeTrack.id !== cmd.state().currentId) {
 console.log('[PlayerScreen] deep-link → трек', routeTrack.id);
 cmd.playTrack(routeTrack.id);
 }
 const current = cmd.trackOf(cmd.state().currentId) || routeTrack;
+
 /* - Пустое состояние - */
 if (!current) {
 const empty = buildEmpty('Откройте библиотеку и запустите любой трек — он появится здесь.');
@@ -85,6 +95,7 @@ unmount();
 anchor.remove();
 };
 }
+
 /* - Каркас и ссылки - */
 const root = buildScreen();
 const unmountPortal = mountPortal(root);
@@ -106,15 +117,19 @@ mute: q('[data-mute]'), vol: q('[data-vol]'),
 volWrap: q('[data-vol-wrap]'), volPct: q('[data-vol-pct]'),
 actions: q('[data-actions]')
 };
+
 const unbindBottom = bindBottomInset(root);
 const backdrop = createBackdrop(refs);
 const cover = createCover(refs);
+const title = createTitle(refs.title);
 const progress = createProgress(refs);
 const transport = createTransport(refs);
 const actions = createActions(refs, () => cmd.trackOf(cmd.state().currentId));
+
 /* - Шапка - */
 const onBack = () => goBack();
 refs.back.addEventListener('click', onBack);
+
 const onQueue = () => {
 try {
 const p = cmd.state();
@@ -132,6 +147,7 @@ toast('Не удалось открыть очередь', 'warning');
 }
 };
 refs.queueBtn.addEventListener('click', onQueue);
+
 /* - Кликабельные имена авторов → профиль исполнителя - */
 const onArtistClick = e => {
 const btn = e.target.closest('[data-artist]');
@@ -149,6 +165,7 @@ console.log('[PlayerScreen] артист →', g.key);
 router.navigate('/artists/' + encodeURIComponent(g.key));
 };
 refs.artist.addEventListener('click', onArtistClick);
+
 /* - Инфо о треке - */
 let shownId = null;
 function refreshTrack() {
@@ -159,7 +176,7 @@ shownId = tr.id;
 backdrop.update(tr);
 cover.update(tr);
 }
-refs.title.textContent = tr.title || tr.name || '';
+title.set(tr.title || tr.name || '');
 refs.artist.innerHTML = creditsHtml(tr, { link: true });
 refs.artist.title = creditsText(tr);
 /* Год выпуска на экране плеера не показываем — только альбом и жанр. */
@@ -170,10 +187,13 @@ refs.tags.innerHTML = [tr.album, tr.genre]
 const n = (cmd.state().queue || []).length;
 refs.qBadge.hidden = n === 0;
 refs.qBadge.textContent = n > 99 ? '99+' : String(n);
+/* Теги могли изменить высоту строки инфо — перепроверяем хвост. */
+title.refresh();
 }
 const un1 = store.subscribe(['player', 'library'], refreshTrack,
 s => [s.player.currentId, s.player.queue, s.library.tracks]);
 refreshTrack();
+
 /* Space — play/pause, когда фокус не на контроле */
 const onKey = e => {
 if (e.code !== 'Space') return;
@@ -185,6 +205,7 @@ cmd.toggle();
 root.addEventListener('keydown', onKey);
 requestAnimationFrame(() => { try { root.focus({ preventScroll: true }); } catch { /* noop */ } });
 console.log('[PlayerScreen] экран открыт:', shownId);
+
 return () => {
 un1();
 root.removeEventListener('keydown', onKey);
@@ -194,6 +215,7 @@ refs.artist.removeEventListener('click', onArtistClick);
 actions.destroy();
 transport.destroy();
 progress.destroy();
+title.destroy();
 cover.destroy();
 backdrop.destroy();
 unbindBottom();

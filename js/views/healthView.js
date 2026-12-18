@@ -1,13 +1,21 @@
+// js/views/healthView.js
 /* ============================================================
 ONYX · Настройка треков: дашборд полноты, фильтры, сортировка.
 УНИФИКАЦИЯ:
 · разметка строки → trackCard.healthRow (бейджи — доменная логика
-  этого экрана, передаются как готовая разметка);
+этого экрана, передаются как готовая разметка);
 · клик/клавиатура → components/trackList.js;
 · пустое состояние → components/emptyState.js;
 · сортировка → utils/sorters.js, поиск → utils/search.js;
 · ленивые обложки → components/coverLoader.js (ключ=coverKey).
 Дашборд и фильтры красятся только при изменившихся числах.
+НОВОЕ: массовая нормализация имён файлов («Исполнитель —
+Название.ext», канон редактора) — кнопка рядом с «Заполнить
+названия», confirm с планом (переименовать/пропуски/уже канон),
+локальный прогресс-баннер (.scan-banner + progressBar width) с
+отменой между файлами. Store.library.scan НЕ трогаем — scanline
+не должен врать «Сканирование». Логика плана/исполнения —
+services/renameService; уход с экрана отменяет цикл (cleanup).
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
@@ -18,13 +26,15 @@ import { createTrackList } from '../components/trackList.js';
 import { createCoverLoader } from '../components/coverLoader.js';
 import { renderEmpty } from '../components/emptyState.js';
 import { openSortSheet } from '../components/sortSheet.js';
+import { createProgressBar } from '../components/progressBar.js';
+import renameService from '../services/renameService.js';
 import { FIELDS, FIELD_ICON, issuesOf } from '../utils/trackHealth.js';
 import { HEALTH_CMP, makeSort, healthSortOptions } from '../utils/sorters.js';
 import { matchesQuery } from '../utils/search.js';
 import { icon } from '../utils/icons.js';
 import { $, esc, debounce, baseName } from '../utils/helpers.js';
 import { t } from '../utils/strings.js';
-import { toast } from '../components/modal.js';
+import { toast, confirmDialog } from '../components/modal.js';
 
 const MAX_BADGES = 3;
 
@@ -57,7 +67,15 @@ export function mount(outlet) {
 <div class="health-stat warn"><b data-bad></b><span>${esc(t('health.withIssues'))}</span></div>
 </div>
 <div class="health-bar"><i data-bar></i></div>
-<div class="health-actions"><button class="btn btn-s" data-fixtitles>${icon('tag')}<span>${esc(t('health.fixTitles'))}</span></button></div>
+<div class="health-actions">
+<button class="btn btn-s" data-fixtitles>${icon('tag')}<span>${esc(t('health.fixTitles'))}</span></button>
+<button class="btn btn-s" data-normalize>${icon('edit')}<span>${esc(t('health.normalizeNames'))}</span></button>
+</div>
+</div>
+<div class="scan-banner hidden" data-rename-banner>
+<div class="scan-banner-top"><span class="loader-squares"><i></i><i></i><i></i></span><span data-rename-label>${esc(t('health.normalizeProgress'))}</span><span class="num" data-rename-num>0/0</span></div>
+<div class="scan-bar"><i data-rename-bar></i></div>
+<div class="set-actions"><button class="btn btn-s btn-ghost" data-rename-cancel>${esc(t('common.cancel'))}</button></div>
 </div>
 <div class="chips health-filters" data-filters></div>
 <div class="lib-top">
@@ -68,9 +86,19 @@ export function mount(outlet) {
 <div class="empty hidden" data-empty></div>
 </div>`;
   outlet.appendChild(view);
+
   const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
   const dashBar = createDashBar($('[data-bar]', view));
   let visible = [];
+
+  /* ---------- массовая нормализация имён (локальный прогресс) ---------- */
+  const fixTitlesBtn = $('[data-fixtitles]', view);
+  const normalizeBtn = $('[data-normalize]', view);
+  const renameBanner = $('[data-rename-banner]', view);
+  const renameNum = $('[data-rename-num]', view);
+  const renameCancelBtn = $('[data-rename-cancel]', view);
+  const renameBar = createProgressBar($('[data-rename-bar]', view), { mode: 'width' });
+  let renameBusy = false, renameCancelled = false;
 
   /* Полоса дашборда — тот же width-контракт, что у scan-bar. */
   function createDashBar(el) {
@@ -189,7 +217,9 @@ export function mount(outlet) {
     });
   });
   $('[data-back]', view).addEventListener('click', () => router.navigate('/settings'));
-  $('[data-fixtitles]', view).addEventListener('click', async () => {
+
+  fixTitlesBtn.addEventListener('click', async () => {
+    if (renameBusy) return;
     const patches = store.get().library.tracks.filter(tr => !tr.title || !tr.title.trim()).map(tr => ({ id: tr.id, title: baseName(tr.name) }));
     if (!patches.length) { toast(t('health.titlesOk'), 'info'); return; }
     store.upsertTracks(patches);
@@ -198,9 +228,91 @@ export function mount(outlet) {
     refresh();
   });
 
+  /* ---------- нормализация имён: план → confirm → цикл → отчёт ---------- */
+  async function doNormalize() {
+    if (renameBusy || !alive) return;
+    let plan;
+    try { plan = renameService.buildPlan(); }
+    catch (e) {
+      console.error('[Health] план переименования не собран', e);
+      toast(t('health.normalizeFail'), 'error');
+      return;
+    }
+    if (!plan.items.length) { toast(t('health.normalizeNone'), 'info'); return; }
+
+    const ok = await confirmDialog({
+      title: t('health.normalizeTitle'),
+      text: t('health.normalizeConfirm', { n: plan.items.length, k: plan.conflicts.length, s: plan.same }),
+      confirmLabel: t('health.normalizeRun'),
+    });
+    if (!ok || !alive) return;
+
+    renameBusy = true; renameCancelled = false;
+    normalizeBtn.disabled = true; fixTitlesBtn.disabled = true;
+    renameCancelBtn.disabled = false;
+    renameBanner.classList.remove('hidden');
+    renameNum.textContent = '0/' + plan.items.length;
+    renameBar.reset();
+    console.log('[Health] массовая нормализация имён:', plan.items.length, 'файлов');
+
+    let result = null;
+    try {
+      result = await renameService.run(plan, {
+        onProgress: p => {
+          if (!alive) return;
+          renameNum.textContent = p.done + '/' + p.total;
+          renameBar.set(p.total ? p.done / p.total : 0);
+        },
+        isCancelled: () => renameCancelled || !alive,
+      });
+    } catch (e) {
+      console.error('[Health] нормализация упала', e);
+      toast(t('health.normalizeFail'), 'error');
+    }
+
+    renameBusy = false;
+    if (!alive) return;   // экран ушёл — DOM не трогаем, плеер синхронизирован внутри run
+    renameBanner.classList.add('hidden');
+    renameBar.reset();
+    normalizeBtn.disabled = false; fixTitlesBtn.disabled = false;
+
+    if (result) {
+      if (result.cancelled) {
+        toast(t('health.normalizeCancelled', { n: result.renamed }), 'info');
+      } else if (result.aborted) {
+        const why = result.aborted === 'needRescan' ? t('player.needRescan') : t('health.normalizeFail');
+        const head = result.renamed ? t('health.normalizeDone', { n: result.renamed }) + ' · ' : '';
+        toast(head + why, result.aborted === 'needRescan' ? 'warning' : 'error');
+      } else {
+        let msg = t('health.normalizeDone', { n: result.renamed });
+        const skipped = result.skipped + plan.conflicts.length;
+        if (skipped) msg += ' · ' + t('health.normalizeSkipped', { n: skipped });
+        if (result.failed) msg += ' · ' + t('health.normalizeFailed', { n: result.failed });
+        toast(msg, result.renamed ? 'success' : (result.failed ? 'error' : 'info'));
+      }
+    }
+    refresh();
+  }
+
+  normalizeBtn.addEventListener('click', doNormalize);
+  renameCancelBtn.addEventListener('click', () => {
+    if (!renameBusy) return;
+    renameCancelled = true;
+    renameCancelBtn.disabled = true;
+    console.log('[Health] отмена нормализации по запросу');
+  });
+
   const un = store.subscribe(['library', 'ui'], refreshDebounced,
     s => [s.library.tracks, s.ui.healthFilter, s.ui.healthSearch, s.ui.healthSort, s.ui.healthSortDir]);
   refresh();
 
-  return () => { alive = false; un(); list.destroy(); vlist.destroy(); covers.destroy(); };
+  return () => {
+    alive = false;
+    renameCancelled = true;   // цикл остановится между файлами (каждый rename атомарен)
+    un();
+    list.destroy();
+    vlist.destroy();
+    covers.destroy();
+    renameBar.destroy();
+  };
 }

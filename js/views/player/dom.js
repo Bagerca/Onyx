@@ -1,20 +1,29 @@
 // js/views/player/dom.js
 /* ============================================================
 ONYX · Каркас экрана «Сейчас играет».
-Стили разделены по ответственности и грузятся тремя ссылками:
-player-screen.css   корень / фон / шапка / обложка / инфо
-player-controls.css прогресс / транспорт / громкость / чипы
-player-sheet.css    шторка очереди
-Инлайн-критикал дублирует структурную часть на случай, если
-файл стилей не доехал до сборки.
+ФИКС «ПЕРВЫЕ СЕКУНДЫ ВИСТЯТ ИКОНКИ»:
+листы player-screen / player-controls / player-sheet раньше
+подключались ЗДЕСЬ, в момент монтирования экрана. DOM вставлялся
+в body сразу, а CSS приезжал позже → кадр-другой экран рисовался
+без размеров кнопок и SVG: иконки раздувались до натуральных
+размеров, шапка/транспорт/обложка расползались, потом «щёлкало»
+в нормальный вид. Теперь листы грузятся вместе с документом
+(index.html, те же id) — экран появляется уже одетым.
+ensureStyles() остался страховкой: добирает лист ТОЛЬКО если его
+нет (dev/hot-reload), существующий не переподключает и href не
+переписывает — прежний '?v=6' заставлял WebView тянуть файл
+заново на каждом заходе и снова моргал.
+Инлайн-критикал вставляется ПЕРЕД первым листом плеера (не в
+конец head): иначе он перебивал бы канонические правила равной
+специфики — в частности десктопную сетку .pv-stage из @media.
+Критикал расширен размерами иконок/кнопок и геометрией обложки:
+даже если лист не доехал, гигантских SVG больше не будет.
+Цвета, типографика и градиенты — только в player-screen.css.
 ФОН: симметричный оверскан (50% + translate + scale).
 НАВИГАЦИЯ: --pv-bottom = реальная высота таб-бара.
 SEEK: thumb живёт в carrier-слое (translateX от --pv-p).
 УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js
-с pv-классами. Обёртка действий берёт класс pv-empty-cta — она
-получает те же width/max-width, что и кнопка, поэтому ширина
-CTA остаётся прежней без правок CSS. Кнопка навешивает переход
-сама (emptyState wiring), playerView её больше не ищет.
+с pv-классами; обёртка действий берёт класс pv-empty-cta.
 ============================================================ */
 import router from '../../router.js';
 import { icon } from '../../utils/icons.js';
@@ -22,59 +31,92 @@ import { esc } from '../../utils/helpers.js';
 import { t } from '../../utils/strings.js';
 import { emptyState } from '../../components/emptyState.js';
 
-const CSS_VERSION = '6';
+/* id → путь. Совпадают со статическими <link> в index.html. */
 const CSS_FILES = [
-  ['onyx-pv-screen-css', 'css/player-screen.css'],
-  ['onyx-pv-controls-css', 'css/player-controls.css'],
-  ['onyx-pv-sheet-css', 'css/player-sheet.css']
+['onyx-pv-screen-css', 'css/player-screen.css'],
+['onyx-pv-controls-css', 'css/player-controls.css'],
+['onyx-pv-sheet-css', 'css/player-sheet.css']
 ];
 
+/* Сравнение без query: статический лист и наш href — один файл. */
+function sameHref(link, href) {
+const cur = String(link.getAttribute('href') || '').split('?')[0];
+return cur === String(href).split('?')[0];
+}
+
 function ensureStyles() {
-  try {
-    if (!document.getElementById('onyx-pv-critical')) {
-      const st = document.createElement('style');
-      st.id = 'onyx-pv-critical';
-      st.textContent = [
-        '.pv-root{position:fixed;left:0;right:0;top:0;bottom:var(--pv-bottom,calc(var(--nav-h) + var(--safe-b)));display:flex;flex-direction:column;overflow:hidden;z-index:45}',
-        '.pv-bg{position:absolute;inset:0;overflow:hidden;pointer-events:none}',
-        '.pv-bg img{position:absolute;top:50%;left:50%;right:auto;bottom:auto;width:100%;height:100%;min-width:100%!important;min-height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover;object-position:center;transform:translate(-50%,-50%) scale(1.2)}',
-        '.pv-bg img.is-raw{transform:translate(-50%,-50%) scale(1.34)}',
-        '.pv-cover img{max-width:none!important;max-height:none!important;object-fit:cover}',
-        '.pv-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}',
-        '.pv-scroll::-webkit-scrollbar{width:0;height:0;display:none}',
-        '.pv-transport{display:flex;align-items:center;justify-content:center}',
-        '.pv-actions{display:grid;grid-template-columns:1fr 1fr}'
-      ].join('');
-      document.head.appendChild(st);
-    }
-    for (const [id, href] of CSS_FILES) {
-      const want = href + '?v=' + CSS_VERSION;
-      let link = document.getElementById(id);
-      if (link) {
-        if (link.getAttribute('href') !== want) link.setAttribute('href', want);
-        continue;
-      }
-      link = document.createElement('link');
-      link.id = id;
-      link.rel = 'stylesheet';
-      link.href = want;
-      link.onerror = () => console.warn('[PlayerScreen] ' + href + ' не загружен — работает инлайн-критикал');
-      document.head.appendChild(link);
-    }
-  } catch (e) {
-    console.warn('[PlayerScreen] стили не подключены:', e && e.message);
-  }
+try {
+if (!document.getElementById('onyx-pv-critical')) {
+const st = document.createElement('style');
+st.id = 'onyx-pv-critical';
+st.textContent = [
+'.pv-root{position:fixed;left:0;right:0;top:0;bottom:var(--pv-bottom,calc(var(--nav-h) + var(--safe-b)));display:flex;flex-direction:column;overflow:hidden;z-index:45}',
+'.pv-bg{position:absolute;inset:0;overflow:hidden;pointer-events:none}',
+'.pv-bg img{position:absolute;top:50%;left:50%;right:auto;bottom:auto;width:100%;height:100%;min-width:100%!important;min-height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover;object-position:center;transform:translate(-50%,-50%) scale(1.2)}',
+'.pv-bg img.is-raw{transform:translate(-50%,-50%) scale(1.34)}',
+'.pv-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}',
+'.pv-scroll::-webkit-scrollbar{width:0;height:0;display:none}',
+'.pv-head{display:flex;align-items:center;justify-content:space-between}',
+'.pv-stage{width:100%;max-width:460px;margin:0 auto;display:flex;flex-direction:column}',
+'.pv-cover-wrap{width:100%;max-width:var(--player-cover);align-self:center}',
+'.pv-cover{position:relative;width:100%;aspect-ratio:1;overflow:hidden}',
+'.pv-cover img{max-width:none!important;max-height:none!important;object-fit:cover}',
+'.pv-cover-ph{position:absolute;inset:0;display:grid;place-items:center}',
+'.pv-cover-ph svg{width:30%;height:30%}',
+'.pv-icon-btn{display:grid;place-items:center;width:var(--tap);height:var(--tap);flex:none}',
+'.pv-icon-btn svg{width:var(--icon);height:var(--icon)}',
+'.pv-transport{display:flex;align-items:center;justify-content:center}',
+'.pv-tbtn{display:grid;place-items:center;flex:none}',
+'.pv-tbtn svg{width:var(--icon);height:var(--icon)}',
+'.pv-tbtn--mode{width:var(--tap);height:var(--tap)}',
+'.pv-tbtn--main{width:var(--ctrl-btn);height:var(--ctrl-btn)}',
+'.pv-tbtn--play{width:var(--play-btn);height:var(--play-btn)}',
+'.pv-progress{display:flex;flex-direction:column}',
+'.pv-seek-wrap{position:relative;height:var(--tap-s);display:flex;align-items:center}',
+'.pv-volume{display:flex;align-items:center}',
+'.pv-actions{display:grid;grid-template-columns:1fr 1fr}',
+'.pv-chip{display:flex;align-items:center;justify-content:center;min-height:var(--tap)}',
+'.pv-chip svg{width:var(--icon-s);height:var(--icon-s)}',
+'.pv-info{display:flex;flex-direction:column;align-items:center;text-align:center}',
+'.pv-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}',
+'.pv-empty-art svg{width:clamp(48px,16vw,72px);height:clamp(48px,16vw,72px)}'
+].join('');
+/* СТРОГО до листов плеера: иначе критикал перебивает канон
+   равной спецификой (десктопная сетка .pv-stage и др.). */
+const first = document.getElementById(CSS_FILES[0][0]);
+if (first && first.parentNode === document.head) document.head.insertBefore(st, first);
+else document.head.appendChild(st);
+}
+for (const [id, href] of CSS_FILES) {
+const link = document.getElementById(id);
+if (link) {
+/* Лист уже в документе (index.html) — ничего не трогаем,
+   повторная запись href = повторный запрос и мигание. */
+if (!sameHref(link, href)) link.setAttribute('href', href);
+continue;
+}
+const fallback = document.createElement('link');
+fallback.id = id;
+fallback.rel = 'stylesheet';
+fallback.href = href;
+fallback.onerror = () => console.warn('[PlayerScreen] ' + href + ' не загружен — работает инлайн-критикал');
+document.head.appendChild(fallback);
+console.warn('[PlayerScreen] лист не найден в index.html, добран на месте:', href);
+}
+} catch (e) {
+console.warn('[PlayerScreen] стили не подключены:', e && e.message);
+}
 }
 
 export function buildScreen() {
-  ensureStyles();
-  const root = document.createElement('section');
-  root.className = 'pv-root';
-  root.tabIndex = -1;
-  root.setAttribute('role', 'region');
-  root.setAttribute('aria-label', 'Сейчас играет');
-  /* TODO: Future Enhancement — слот под визуализатор между обложкой и прогрессом. */
-  root.innerHTML = `
+ensureStyles();
+const root = document.createElement('section');
+root.className = 'pv-root';
+root.tabIndex = -1;
+root.setAttribute('role', 'region');
+root.setAttribute('aria-label', 'Сейчас играет');
+/* TODO: Future Enhancement — слот под визуализатор между обложкой и прогрессом. */
+root.innerHTML = `
 <div class="pv-bg" aria-hidden="true">
 <img class="pv-bg-img" data-bd-a alt="">
 <img class="pv-bg-img" data-bd-b alt="">
@@ -139,16 +181,16 @@ aria-label="${esc(t('player.volume'))}">
 </nav>
 </div>
 </div>`;
-  return root;
+return root;
 }
 
 export function buildEmpty(text) {
-  ensureStyles();
-  const root = document.createElement('section');
-  root.className = 'pv-root pv-root--empty';
-  root.setAttribute('role', 'region');
-  root.setAttribute('aria-label', 'Сейчас играет');
-  root.innerHTML = `
+ensureStyles();
+const root = document.createElement('section');
+root.className = 'pv-root pv-root--empty';
+root.setAttribute('role', 'region');
+root.setAttribute('aria-label', 'Сейчас играет');
+root.innerHTML = `
 <div class="pv-bg" aria-hidden="true"><div class="pv-bg-dim"></div></div>
 <header class="pv-head">
 <button class="pv-icon-btn" data-back type="button" aria-label="${esc(t('editor.back'))}">${icon('back')}</button>
@@ -156,57 +198,57 @@ export function buildEmpty(text) {
 <span class="pv-icon-btn pv-head-spacer" aria-hidden="true"></span>
 </header>
 <div class="pv-scroll" data-scroll></div>`;
-  root.querySelector('[data-scroll]').appendChild(emptyState({
-    cls: 'pv-empty',
-    icon: 'music',
-    text,
-    artCls: 'pv-empty-art',
-    textCls: 'pv-empty-text',
-    /* Обёртка наследует сайзинг CTA: ширина кнопки остаётся 260px. */
-    actionsCls: 'pv-empty-cta',
-    actionCls: 'pv-chip pv-empty-cta',
-    actions: [{ label: t('player.empty.cta'), icon: 'music', onClick: () => router.navigate('/library') }],
-  }));
-  return root;
+root.querySelector('[data-scroll]').appendChild(emptyState({
+cls: 'pv-empty',
+icon: 'music',
+text,
+artCls: 'pv-empty-art',
+textCls: 'pv-empty-text',
+/* Обёртка наследует сайзинг CTA: ширина кнопки остаётся 260px. */
+actionsCls: 'pv-empty-cta',
+actionCls: 'pv-chip pv-empty-cta',
+actions: [{ label: t('player.empty.cta'), icon: 'music', onClick: () => router.navigate('/library') }],
+}));
+return root;
 }
 
 export function mountPortal(el) {
-  document.body.appendChild(el);
-  return () => { try { el.remove(); } catch { /* noop */ } };
+document.body.appendChild(el);
+return () => { try { el.remove(); } catch { /* noop */ } };
 }
 
 /* Нижний инсет: меряем реальную позицию таб-бара и отдаём корню
 через --pv-bottom. Пересчёт на resize / роут / смену плотности. */
 export function bindBottomInset(root) {
-  const SEL = '.tab-bar, .bottom-nav, .shell > nav, nav.tabbar';
-  let nav = null, ro = null, raf = 0;
-  const apply = () => {
-    raf = 0;
-    nav = (nav && nav.isConnected) ? nav : document.querySelector(SEL);
-    let px = 0;
-    if (nav) {
-      const r = nav.getBoundingClientRect();
-      px = Math.max(0, window.innerHeight - r.top);
-    } else {
-      const cs = getComputedStyle(document.documentElement);
-      px = (parseFloat(cs.getPropertyValue('--nav-h')) || 64);
-    }
-    root.style.setProperty('--pv-bottom', px + 'px');
-  };
-  const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
-  apply();
-  window.addEventListener('resize', schedule);
-  window.addEventListener('onyx:route', schedule);
-  window.addEventListener('onyx:density', schedule);
-  try {
-    nav = document.querySelector(SEL);
-    if (nav && 'ResizeObserver' in window) { ro = new ResizeObserver(schedule); ro.observe(nav); }
-  } catch (e) { console.warn('[PlayerScreen] bottom inset observer', e && e.message); }
-  return () => {
-    if (raf) cancelAnimationFrame(raf);
-    window.removeEventListener('resize', schedule);
-    window.removeEventListener('onyx:route', schedule);
-    window.removeEventListener('onyx:density', schedule);
-    if (ro) ro.disconnect();
-  };
+const SEL = '.tab-bar, .bottom-nav, .shell > nav, nav.tabbar';
+let nav = null, ro = null, raf = 0;
+const apply = () => {
+raf = 0;
+nav = (nav && nav.isConnected) ? nav : document.querySelector(SEL);
+let px = 0;
+if (nav) {
+const r = nav.getBoundingClientRect();
+px = Math.max(0, window.innerHeight - r.top);
+} else {
+const cs = getComputedStyle(document.documentElement);
+px = (parseFloat(cs.getPropertyValue('--nav-h')) || 64);
+}
+root.style.setProperty('--pv-bottom', px + 'px');
+};
+const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
+apply();
+window.addEventListener('resize', schedule);
+window.addEventListener('onyx:route', schedule);
+window.addEventListener('onyx:density', schedule);
+try {
+nav = document.querySelector(SEL);
+if (nav && 'ResizeObserver' in window) { ro = new ResizeObserver(schedule); ro.observe(nav); }
+} catch (e) { console.warn('[PlayerScreen] bottom inset observer', e && e.message); }
+return () => {
+if (raf) cancelAnimationFrame(raf);
+window.removeEventListener('resize', schedule);
+window.removeEventListener('onyx:route', schedule);
+window.removeEventListener('onyx:density', schedule);
+if (ro) ro.disconnect();
+};
 }

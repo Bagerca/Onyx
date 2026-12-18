@@ -11,11 +11,15 @@ collectionService.backdropUrl (тот же, что у плеера).
 Строка — trackCard.collectionRow (вид библиотеки), поведение —
 trackList (slot), обложки — coverLoader, drag-reorder — специфика
 коллекции, меню строки на общих trackActions, пикер — ./picker.js.
+НОВОЕ: провайдер «найти играющий трек» (services/locateService).
+Если трека нет в этой коллекции — возвращаем false, сервис сам
+уводит в библиотеку и показывает строку там.
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
 import player from '../../components/player.js';
 import collectionService from '../../services/collectionService.js';
+import locateService from '../../services/locateService.js';
 import VirtualList from '../../components/virtualList.js';
 import { collectionRow } from '../../components/trackCard.js';
 import { createTrackList } from '../../components/trackList.js';
@@ -30,6 +34,7 @@ import { $, esc, debounce, fmtTime } from '../../utils/helpers.js';
 import { t, plural } from '../../utils/strings.js';
 import { artistLabel, playCollectionTracks } from './shared.js';
 import { openTrackPicker } from './picker.js';
+
 export function mountDetail(outlet, id) {
 const col = () => collectionService.get(id);
 if (!col()) {
@@ -45,6 +50,7 @@ actions: [{ label: t('collections.title'), kind: 'primary', onClick: () => route
 outlet.appendChild(el);
 return () => {};
 }
+
 let alive = true, coverToken = 0, playState = '';
 const view = document.createElement('section');
 view.className = 'view col-detail';
@@ -76,11 +82,13 @@ view.innerHTML = `
 <div class="vlist col-list" data-list></div>
 <div class="empty hidden" data-empty></div>`;
 outlet.appendChild(view);
+
 const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
 const refs = {
 cover: $('[data-cover]', view), name: $('[data-name]', view),
 artist: $('[data-artist]', view), meta: $('[data-meta]', view), play: $('[data-play]', view)
 };
+
 /* ---------- фон: общий контроллер + общий конвейер ---------- */
 const backdrop = createBackdropLayers({
 a: $('[data-bd-a]', view),
@@ -90,6 +98,7 @@ glowVar: '--col-art-glow',
 idOf: c => c.id,
 resolve: c => collectionService.backdropUrl(c),
 });
+
 /* ---------- ленивые обложки (единый конвейер) ---------- */
 const covers = createCoverLoader({
 onPaint: (tr, url) => {
@@ -107,6 +116,7 @@ playing: p.playing,
 });
 }, { keyOf: tr => tr.id });
 vlist.onPaint = items => covers.load(items);
+
 /* ---------- поведение списка (единый контроллер) ---------- */
 const list = createTrackList(listEl, {
 rowSel: '.col-row',
@@ -126,6 +136,7 @@ if (ok) console.warn('[Collections] битый URL обложки, переза�
 return ok;
 },
 });
+
 function updatePlayButton() {
 const p = store.get().player;
 const c = col();
@@ -137,6 +148,7 @@ playState = st;
 refs.play.innerHTML = icon(st === 'pause' ? 'pause' : 'play') + `<span>${esc(st === 'pause' ? t('common.pause') : t('collections.play'))}</span>`;
 refs.play.classList.toggle('is-playing', st === 'pause');
 }
+
 function openRowMenu(i) {
 const c = col(); if (!c) return;
 const tr = store.findTrack(c.trackIds[i]); if (!tr) return;
@@ -155,6 +167,7 @@ toast(t('collections.trackRemoved'), 'info', 6000, { label: t('toast.undo'), onC
 ]
 });
 }
+
 async function render() {
 if (!alive) return;
 const c = col(); if (!c) { router.navigate('/collections'); return; }
@@ -190,10 +203,12 @@ updatePlayButton();
 list.refresh();
 }
 const renderDebounced = debounce(render, 150);
+
 function openPicker() {
 const c = col();
 openTrackPicker(c, { onAdded: render });
 }
+
 /* --- Drag-reorder: специфика коллекции --- */
 let dragFrom = null;
 listEl.addEventListener('dragstart', e => { const row = e.target.closest('[data-idx]'); if (!row) return; dragFrom = Number(row.dataset.idx); row.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; });
@@ -205,6 +220,7 @@ e.preventDefault();
 await collectionService.reorder(id, dragFrom, Number(row.dataset.idx));
 dragFrom = null; render();
 });
+
 $('[data-back]', view).addEventListener('click', () => router.navigate('/collections'));
 refs.play.addEventListener('click', () => {
 const p = store.get().player;
@@ -232,11 +248,38 @@ toast(t('collections.deleted'), 'info', 6000, { label: t('toast.undo'), onClick:
 ]
 });
 });
+
+/* ---------- «Найти играющий трек» внутри этой коллекции ---------- */
+function locate(trackId) {
+if (!trackId || !alive) return false;
+const c = col();
+if (!c) return false;
+const tracks = collectionService.tracksOf(c);
+const idx = tracks.findIndex(tr => tr.id === trackId);
+if (idx < 0) return false;
+/* Список мог ещё не доехать после async-обложки — гарантируем окно. */
+vlist.setItems(tracks);
+return locateService.revealInList({ listEl, vlist, index: idx, id: trackId });
+}
+const unLocate = locateService.registerProvider(locate);
+
 const un1 = store.subscribe(['collections', 'library'], renderDebounced,
 s => [s.collections, s.library.tracks]);
 const un2 = store.subscribe(['player'], updatePlayButton,
 s => [s.player.currentId, s.player.playing]);
 render();
-return () => { alive = false; coverToken++; un1(); un2(); list.destroy(); vlist.destroy(); covers.destroy(); backdrop.destroy(); };
+
+return () => {
+alive = false;
+coverToken++;
+unLocate();
+un1();
+un2();
+list.destroy();
+vlist.destroy();
+covers.destroy();
+backdrop.destroy();
+};
 }
+
 export default { mountDetail };

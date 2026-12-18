@@ -13,12 +13,16 @@ ONYX · Профиль исполнителя (#/artists/:key).
 файла, тост объясняет, куда его положить. Фон запекается из
 аватара (если есть), иначе из обложки трека — общий конвейер.
 Список — канон библиотеки (trackRow + createTrackList inline-eq).
+НОВОЕ: провайдер «найти играющий трек» (services/locateService).
+Если трека нет у этого артиста — возвращаем false, сервис сам
+уводит в библиотеку и показывает строку там.
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
 import player from '../../components/player.js';
 import collectionService from '../../services/collectionService.js';
 import artistAvatarService from '../../services/artistAvatarService.js';
+import locateService from '../../services/locateService.js';
 import VirtualList from '../../components/virtualList.js';
 import { trackRow } from '../../components/trackCard.js';
 import { createTrackList } from '../../components/trackList.js';
@@ -31,6 +35,7 @@ import { icon } from '../../utils/icons.js';
 import { $, esc, debounce, fmtTime, collator, copyText } from '../../utils/helpers.js';
 import { t, plural } from '../../utils/strings.js';
 import { playCollectionTracks } from './shared.js';
+
 export function mountArtist(outlet, key) {
 const group = () => collectionService.artistByKey(key);
 if (!group()) {
@@ -46,6 +51,7 @@ actions: [{ label: t('collections.title'), kind: 'primary', onClick: () => route
 outlet.appendChild(el);
 return () => {};
 }
+
 let alive = true, coverToken = 0, playState = '';
 const view = document.createElement('section');
 view.className = 'view col-detail';
@@ -77,12 +83,14 @@ view.innerHTML = `
 <div class="vlist col-list" data-list></div>
 <div class="empty hidden" data-empty></div>`;
 outlet.appendChild(view);
+
 const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
 const refs = {
 cover: $('[data-cover]', view), name: $('[data-name]', view),
 roles: $('[data-roles]', view), meta: $('[data-meta]', view), play: $('[data-play]', view),
 fileBtn: $('[data-file]', view), fileName: $('[data-file-name]', view),
 };
+
 /* ---------- фон: аватар приоритетнее обложки трека ---------- */
 const backdrop = createBackdropLayers({
 a: $('[data-bd-a]', view),
@@ -96,6 +104,7 @@ if (ak) return collectionService.backdropUrl({ ...g, coverKey: ak });
 return collectionService.backdropUrl(g);
 },
 });
+
 /* ---------- ленивые обложки списка (единый конвейер) ---------- */
 const covers = createCoverLoader({
 onPaint: (tr, url) => {
@@ -108,6 +117,7 @@ const p = store.get().player;
 return trackRow(tr, { url: covers.urlFor(tr), current: p.currentId === tr.id, playing: p.playing });
 }, { keyOf: tr => tr.id });
 vlist.onPaint = items => covers.load(items);
+
 const list = createTrackList(listEl, {
 onActivate: tid => { const g = group(); if (g && tid) player.setQueue(g.trackIds, tid); },
 onMore: btn => {
@@ -123,6 +133,7 @@ if (ok) console.warn('[Artist] битый URL обложки, перезапра
 return ok;
 },
 });
+
 function updatePlayButton() {
 const p = store.get().player;
 const g = group();
@@ -134,6 +145,7 @@ playState = st;
 refs.play.innerHTML = icon(st === 'pause' ? 'pause' : 'play') + `<span>${esc(st === 'pause' ? t('common.pause') : t('collections.play'))}</span>`;
 refs.play.classList.toggle('is-playing', st === 'pause');
 }
+
 /* ---------- аватар + ожидаемое имя файла ---------- */
 async function copyExpected() {
 const g = group(); if (!g) return;
@@ -146,6 +158,7 @@ refs.cover.addEventListener('click', () => {
 if (refs.cover.classList.contains('is-empty')) copyExpected();
 });
 refs.fileBtn.addEventListener('click', copyExpected);
+
 async function paintAvatar(g, token) {
 const expected = artistAvatarService.expectedFileName(g.name);
 let av = null;
@@ -168,6 +181,7 @@ refs.fileBtn.title = t('artists.copyHint');
 refs.fileBtn.classList.remove('hidden');
 }
 }
+
 async function render() {
 if (!alive) return;
 const g = group();
@@ -194,6 +208,7 @@ updatePlayButton();
 list.refresh();
 }
 const renderDebounced = debounce(render, 150);
+
 $('[data-back]', view).addEventListener('click', () => router.back('/collections'));
 refs.play.addEventListener('click', () => {
 const p = store.get().player;
@@ -202,11 +217,37 @@ if (g && p.currentId && g.trackIds.includes(p.currentId)) player.playPause();
 else playCollectionTracks(group());
 });
 $('[data-shuffle]', view).addEventListener('click', () => playCollectionTracks(group(), { shuffle: true }));
+
+/* ---------- «Найти играющий трек» внутри профиля артиста ---------- */
+function locate(trackId) {
+if (!trackId || !alive) return false;
+const g = group();
+if (!g) return false;
+const tracks = collectionService.tracksOf(g).slice().sort((a, b) => collator.compare(a.title, b.title));
+const idx = tracks.findIndex(tr => tr.id === trackId);
+if (idx < 0) return false;
+vlist.setItems(tracks);
+return locateService.revealInList({ listEl, vlist, index: idx, id: trackId });
+}
+const unLocate = locateService.registerProvider(locate);
+
 const un1 = store.subscribe(['library'], renderDebounced, s => [s.library.tracks]);
 const un2 = store.subscribe(['player'], updatePlayButton, s => [s.player.currentId, s.player.playing]);
 render();
 console.log('[Artist] профиль открыт:', key);
+
 // TODO: Future Enhancement — топ-коллаборации артиста чипами (cooc из credits).
-return () => { alive = false; coverToken++; un1(); un2(); list.destroy(); vlist.destroy(); covers.destroy(); backdrop.destroy(); };
+return () => {
+alive = false;
+coverToken++;
+unLocate();
+un1();
+un2();
+list.destroy();
+vlist.destroy();
+covers.destroy();
+backdrop.destroy();
+};
 }
+
 export default { mountArtist };

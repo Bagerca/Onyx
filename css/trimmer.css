@@ -1,21 +1,58 @@
 /* ONYX · триммер.
-НОВОЕ: классы trimmer-fields / trimmer-progress / trimmer-actions.
-Раньше разметка использовала editor-* классы, которых не было ни
-в одном CSS — блоки были голыми. Теперь своя сетка полей, отступы
-действий и прогресс на transform (без layout на кадр).
+Сетка полей, отступы действий и прогресс на transform (без layout на кадр).
+НОВОЕ: точные границы — у каждого ползунка пара кнопок −/+ с шагом
+(0.1/0.5/1/5 с) и значение с десятыми; превью трёх видов
+(начало / конец / целиком) с длиной отрывка, живой позицией и полосой.
 Все цвета/размеры — из токенов variables.css. */
 .trimmer-scroll { display: flex; flex-direction: column; gap: var(--space-3); }
 .trimmer-wave { border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border); padding: var(--space-2); min-height: var(--wave-h); overflow: hidden; }
 .trimmer-times { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); margin-top: var(--space-3);
-font-size: var(--fs-s); font-variant-numeric: tabular-nums; color: var(--text-1); font-weight: 700; flex-wrap: wrap; }
-.trimmer-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
-.trimmer-preview { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); flex-wrap: wrap; }
-.trimmer-preview .muted { margin-left: auto; }
+font-size: var(--fs-s); font-variant-numeric: tabular-nums; color: var(--text-2); font-weight: 700; flex-wrap: wrap; }
+.trimmer-times [data-region-len] { color: var(--accent); font-size: var(--fs-m); text-shadow: 0 0 12px var(--accent-glow); }
+[data-perf="low"] .trimmer-times [data-region-len] { text-shadow: none; }
 audio[data-result-audio] { border-radius: var(--radius-m); background: var(--surface-2); width: 100%; }
+/* --- Границы: значение с десятыми + шаг −/+ --- */
+.trimmer-handles { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
+.trimmer-handle { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.trimmer-handle-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.trimmer-handle-head b { font-size: var(--fs-m); font-variant-numeric: tabular-nums; color: var(--text-1); }
+.trimmer-handle-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.trimmer-handle-row .range { flex: 1 1 auto; min-width: 0; }
+.trimmer-nudge { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none;
+min-width: var(--tap-s); height: var(--tap-s); padding: 0 var(--space-2);
+border-radius: var(--radius-s); background: var(--surface-2); border: 1px solid var(--border);
+color: var(--text-2); font-size: var(--fs-xs); font-weight: 800; font-variant-numeric: tabular-nums;
+-webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+transition: transform var(--motion-fast) var(--ease), background var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast); }
+.trimmer-nudge svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
+.trimmer-nudge:hover { border-color: var(--border-strong); color: var(--text-1); background: var(--surface-3); }
+.trimmer-nudge:active { transform: scale(0.94); background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.trimmer-nudge:focus-visible { outline: none; border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.trimmer-nudge[disabled] { opacity: 0.45; pointer-events: none; }
+.trimmer-step { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+/* --- Превью: начало / конец / целиком --- */
+.trimmer-preview { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3);
+padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.trimmer-preview-run { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.trimmer-preview-run .mono { margin-left: auto; color: var(--text-2); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.trimmer-preview-bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.trimmer-preview-bar i { display: block; height: 100%; width: 100%; border-radius: 2px; background: var(--accent);
+transform-origin: left center; transform: scaleX(0); transition: transform 90ms linear; will-change: transform; }
+.trimmer-preview.is-playing .trimmer-preview-bar i { box-shadow: 0 0 8px var(--accent-glow); }
+.trimmer-preview.is-playing [data-preview] { box-shadow: 0 0 26px var(--accent-glow); }
+.trimmer-preview .form-hint { margin: 0; }
+[data-perf="low"] .trimmer-preview-bar i { transition: none; box-shadow: none; }
+[data-perf="low"] .trimmer-preview.is-playing [data-preview] { box-shadow: var(--glow-accent); }
 /* --- Экспорт: поля, прогресс, действия --- */
 .trimmer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); }
 .trimmer-progress { margin-top: var(--space-3); }
 .trimmer-progress .scan-bar i { width: 100%; transform-origin: left center; transform: scaleX(0); transition: transform 120ms linear; will-change: transform; }
 .trimmer-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
 .trimmer-actions .btn { flex: 1 1 auto; }
-@media (prefers-reduced-motion: reduce) { .trimmer-progress .scan-bar i { transition: none; } }
+@media (max-width: 360px) {
+.trimmer-nudge span { display: none; }
+.trimmer-preview-run .mono { margin-left: 0; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+.trimmer-progress .scan-bar i, .trimmer-preview-bar i, .trimmer-nudge { transition: none; }
+}

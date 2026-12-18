@@ -9,8 +9,23 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%2339FF14'/%3E%3Crect x='9' y='9' width='6' height='6' rx='2' fill='%230A0A0B'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/variables.css">
 <link rel="stylesheet" href="css/themes/onyx-green.css">
-<link rel="stylesheet" href="css/components.css">
+<!-- Компоненты: семь файлов в порядке каскада бывшего components.css -->
+<link rel="stylesheet" href="css/components/base.css">
+<link rel="stylesheet" href="css/components/controls.css">
+<link rel="stylesheet" href="css/components/list.css">
+<link rel="stylesheet" href="css/components/empty.css">
+<link rel="stylesheet" href="css/components/shell.css">
+<link rel="stylesheet" href="css/components/overlay.css">
+<link rel="stylesheet" href="css/components/utilities.css">
 <link rel="stylesheet" href="css/player.css">
+<!-- Экран плеера: листы грузятся ВМЕСТЕ с документом, а не в момент
+     монтирования. Раньше их inject'ил player/dom.js при первом заходе
+     на #/track/:id — до приезда файлов экран рисовался без размеров
+     кнопок и SVG (гигантские иконки, «висящая» вёрстка). id совпадают
+     с CSS_FILES в player/dom.js: он видит их и больше не переподключает. -->
+<link rel="stylesheet" id="onyx-pv-screen-css" href="css/player-screen.css">
+<link rel="stylesheet" id="onyx-pv-controls-css" href="css/player-controls.css">
+<link rel="stylesheet" id="onyx-pv-sheet-css" href="css/player-sheet.css">
 <link rel="stylesheet" href="css/editor.css">
 <link rel="stylesheet" href="css/trimmer.css">
 <link rel="stylesheet" href="css/collections.css">
@@ -29,26 +44,26 @@
 <link rel="modulepreload" href="js/views/libraryView.js">
 <script type="importmap">
 {
-  "imports": {
-    "tslib": "./js/vendor/tslib.es6.mjs",
-    "@capacitor/core": "./js/vendor/capacitor/core/index.js",
-    "@capacitor/app": "./js/vendor/capacitor/app/index.js",
-    "@capacitor/synapse": "./js/vendor/capacitor/synapse/index.js",
-    "@capacitor/filesystem": "./js/vendor/capacitor/filesystem/index.js",
-    "@capacitor/share": "./js/vendor/capacitor/share/index.js",
-    "@capawesome/capacitor-file-picker": "./js/vendor/capacitor/file-picker/index.js"
-  }
+"imports": {
+"tslib": "./js/vendor/tslib.es6.mjs",
+"@capacitor/core": "./js/vendor/capacitor/core/index.js",
+"@capacitor/app": "./js/vendor/capacitor/app/index.js",
+"@capacitor/synapse": "./js/vendor/capacitor/synapse/index.js",
+"@capacitor/filesystem": "./js/vendor/capacitor/filesystem/index.js",
+"@capacitor/share": "./js/vendor/capacitor/share/index.js",
+"@capawesome/capacitor-file-picker": "./js/vendor/capacitor/file-picker/index.js"
+}
 }
 </script>
 </head>
 <body>
 <div class="ambient" aria-hidden="true"><div class="ambient-glow"></div><div class="ambient-grain"></div></div>
 <div id="app">
-  <div id="splash" class="splash" aria-hidden="true">
-    <div class="splash-mark"></div>
-    <div class="splash-word">ONYX</div>
-    <div class="loader-squares"><i></i><i></i><i></i></div>
-  </div>
+<div id="splash" class="splash" aria-hidden="true">
+<div class="splash-mark"></div>
+<div class="splash-word">ONYX</div>
+<div class="loader-squares"><i></i><i></i><i></i></div>
+</div>
 </div>
 <noscript><p style="padding:24px;font-family:sans-serif">Для работы Onyx необходим JavaScript.</p></noscript>
 <script type="module" src="js/app.js"></script>

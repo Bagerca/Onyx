@@ -1,0 +1,63 @@
+/* ============================================================
+ONYX · Компоненты / 4 · Пустые состояния.
+.empty* + иконка-действие без подписи (.empty-icon-btn) +
+неоновый маяк ожидания (.is-beacon / .eb-*): аура дышит,
+сквиркл-волны расходятся, плитка парит, искры мерцают,
+контент входит ступенчато (.is-staged). Только transform/opacity;
+тиры [data-perf] и prefers-reduced-motion гасят движение.
+Цвет наследуется от .empty-art (tone или --accent) через currentColor.
+============================================================ */
+.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--space-4); padding: var(--space-8) var(--space-3); min-width: 0; }
+.empty-art { width: clamp(72px, 22vw, 96px); height: clamp(72px, 22vw, 96px); border-radius: var(--radius-xl); background: var(--surface-1); border: 1px solid var(--border);
+display: flex; align-items: center; justify-content: center; color: var(--accent); box-shadow: var(--glow-accent); flex: none; }
+.empty-art svg { width: 40%; height: 40%; }
+.empty-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); }
+.empty-text { color: var(--text-2); font-size: var(--fs-s); max-width: 340px; line-height: 1.6; }
+.empty-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; }
+/* Иконка-действие без подписи: квадратная неоновая тач-цель.
+   Текст живёт в aria-label/title (доступность), не на экране. */
+.empty-icon-btn { width: calc(var(--tap) + 10px); height: calc(var(--tap) + 10px); min-height: 0; padding: 0; border-radius: var(--radius-l); flex: none; }
+.empty-icon-btn svg { width: calc(var(--icon) * 1.25); height: calc(var(--icon) * 1.25); }
+.empty-actions .empty-icon-btn.btn-primary { box-shadow: 0 0 30px var(--accent-glow); }
+/* --- Неоновый маяк ожидания --- */
+.empty.is-staged > * { animation: eb-rise .55s var(--ease) backwards; }
+.empty.is-staged > *:nth-child(1) { animation-delay: .02s; }
+.empty.is-staged > *:nth-child(2) { animation-delay: .12s; }
+.empty.is-staged > *:nth-child(3) { animation-delay: .2s; }
+.empty.is-staged > *:nth-child(4) { animation-delay: .28s; }
+.empty.is-staged > .empty-art { animation: eb-pop .6s var(--ease) backwards; }
+.empty.is-staged .empty-title { font-size: var(--fs-xl); }
+.empty.is-staged .empty-actions .btn-primary { box-shadow: 0 0 34px var(--accent-glow); }
+.view-scroll > .empty.is-staged { min-height: 100%; }
+.empty-art.is-beacon { position: relative; display: block; background: none; border: 0; box-shadow: none; overflow: visible; }
+.eb-tile { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-xl);
+background: var(--surface-1); border: 1px solid var(--border-strong); color: inherit; box-shadow: var(--glow-accent);
+animation: eb-float 4.6s var(--ease) infinite alternate; will-change: transform; }
+.eb-aura { position: absolute; inset: -48%; border-radius: 50%; pointer-events: none;
+background: radial-gradient(closest-side, color-mix(in srgb, currentColor 34%, transparent), transparent 72%);
+animation: eb-breathe 4.2s ease-in-out infinite alternate; will-change: transform, opacity; }
+.eb-ring { position: absolute; inset: 0; border-radius: var(--radius-xl); border: 1px solid currentColor; opacity: 0; transform: scale(1);
+animation: eb-ring 3.4s var(--ease) infinite; will-change: transform, opacity; pointer-events: none; }
+.eb-r2 { animation-delay: 1.13s; }
+.eb-r3 { animation-delay: 2.26s; }
+.eb-spark { position: absolute; width: 6px; height: 6px; border-radius: 2px; background: currentColor; opacity: 0;
+animation: eb-spark 2.8s ease-in-out infinite; pointer-events: none; }
+.eb-s1 { top: -14px; right: -10px; }
+.eb-s2 { bottom: -8px; left: -16px; animation-delay: .9s; }
+.eb-s3 { top: 32%; left: -22px; width: 4px; height: 4px; animation-delay: 1.7s; }
+@keyframes eb-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes eb-pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+@keyframes eb-float { from { transform: translateY(-3px); } to { transform: translateY(3px); } }
+@keyframes eb-breathe { from { transform: scale(.9); opacity: .35; } to { transform: scale(1.12); opacity: .6; } }
+@keyframes eb-ring { 0% { opacity: .45; transform: scale(1); } 70% { opacity: 0; transform: scale(1.9); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes eb-spark { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: .9; transform: scale(1); } }
+[data-perf="low"] .eb-aura, [data-perf="low"] .eb-spark { display: none; }
+[data-perf="low"] .eb-tile { animation: none; }
+[data-perf="low"] .eb-ring { animation-duration: 4.6s; }
+@media (prefers-reduced-motion: reduce) {
+.eb-tile, .eb-aura, .eb-spark { animation: none; }
+.eb-ring { animation: none; opacity: .16; transform: scale(1.35); }
+.eb-r2 { opacity: .09; transform: scale(1.62); }
+.eb-r3 { display: none; }
+.empty.is-staged > * { animation: none; }
+}

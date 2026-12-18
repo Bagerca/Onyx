@@ -7,9 +7,18 @@ img{max-width:100%} больше не может обрезать слой с о
 НАВИГАЦИЯ: корень заканчивается НАД таб-баром
 (bottom: var(--pv-bottom)), поэтому библиотеки/коллекции/настройки
 не перекрываются и остаются кликабельными.
-НОВОЕ: имена авторов в .pv-artist — кликабельные кнопки
-(.credit-link): акцентный цвет, подчёркивание при наведении,
-press-feedback и focus-ring. Год в чипах больше не выводится.
+ФИКС «ЧЁРТОЧКА ПОД АВТОРОМ»:
+у имён авторов было подчёркивание с text-decoration-color:transparent.
+Прозрачная линия невидима сама по себе, но text-shadow рисует тень
+И от глифов, И от декора — под каждым именем проявлялась тёмная
+размытая полоска. Подчёркивание убрано полностью (none): линия
+больше не существует, значит и тени от неё нет. Кликабельность
+читается цветом (акцент против серых разделителей) и press-отдачей.
+ЗАГОЛОВОК: одна строка; не влезает — бежит (бесшовный цикл на
+дубликате, пауза в начале, вход/выход через градиентные кромки).
+Движение ведёт player/title.js; reduced-motion и [data-perf="low"]
+оставляют статичный градиентный хвост.
+Разделители соавторов и «Ft.» — серые: зелёные только имена.
 ============================================================ */
 .pv-root {
 position: fixed;
@@ -27,6 +36,9 @@ color: var(--text-1);
 padding-top: var(--safe-t);
 outline: none;
 -webkit-tap-highlight-color: transparent;
+--pv-title-fade: clamp(28px, 9vw, 64px);
+--pv-meta-ink: color-mix(in srgb, var(--text-1) 78%, var(--text-2));
+--pv-meta-halo: 0 1px 2px var(--scrim);
 }
 .pv-root .hidden { display: none !important; }
 /* - Фон: запечённое стекло, только opacity на композиторе - */
@@ -74,11 +86,14 @@ will-change: transform;
 from { transform: translate3d(-4%, -2%, 0) scale(1); }
 to   { transform: translate3d(4%, 3%, 0) scale(1.12); }
 }
+/* Один плавный ramp: середина кадра остаётся чистой, низ гаснет
+под контролы. Промежуточных плотных остановок нет — полос-«плашек»
+под названием и автором не появляется. */
 .pv-bg-dim {
 position: absolute;
 inset: 0;
-background: linear-gradient(180deg, var(--bg) 0%, transparent 26%, transparent 60%, var(--bg) 100%);
-opacity: 0.72;
+background: linear-gradient(180deg, var(--bg) 0%, transparent 24%, transparent 50%, var(--bg) 100%);
+opacity: 0.76;
 }
 /* - Шапка: прозрачная, без декоративных «полосок» - */
 .pv-head {
@@ -99,6 +114,7 @@ letter-spacing: 0.14em;
 text-transform: uppercase;
 color: var(--text-2);
 white-space: nowrap;
+text-shadow: var(--pv-meta-halo);
 }
 .pv-head-spacer { visibility: hidden; }
 .pv-icon-btn {
@@ -220,20 +236,68 @@ animation: pv-eq 0.9s var(--ease) infinite alternate;
 .pv-cover .eq.is-paused i { animation-play-state: paused; transform: scaleY(0.25); }
 @keyframes pv-eq { from { transform: scaleY(0.2); } to { transform: scaleY(1); } }
 /* - Инфо - */
-.pv-info { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); text-align: center; }
+.pv-info {
+display: flex;
+flex-direction: column;
+align-items: center;
+gap: var(--space-1);
+text-align: center;
+width: 100%;
+min-width: 0;
+}
+/* Заголовок: одна строка. Структуру (.pv-title-track / .pv-title-text)
+строит player/title.js — он же решает, бежит строка или стоит. */
 .pv-title {
 font-family: var(--font-display);
 font-weight: 700;
 font-size: var(--fs-2xl);
 line-height: 1.22;
-display: -webkit-box;
--webkit-line-clamp: 2;
--webkit-box-orient: vertical;
+display: block;
+width: 100%;
+max-width: 100%;
+min-width: 0;
+white-space: nowrap;
 overflow: hidden;
-overflow-wrap: anywhere;
+text-overflow: clip;
+overflow-wrap: normal;
+word-break: keep-all;
+text-shadow: 0 1px 3px var(--scrim);
 }
-.pv-artist { color: var(--text-2); font-weight: 600; font-size: var(--fs-m); }
-/* Имена авторов — тач-цели: акцент, подчёркивание, press-feedback */
+.pv-title-track { display: inline-flex; align-items: baseline; }
+.pv-title-text { flex: none; }
+.pv-title-text + .pv-title-text { margin-left: var(--pv-title-gap, var(--space-8)); }
+/* Движение запрещено (reduced-motion / low-тир): статичный хвост */
+.pv-title.is-overflow {
+text-align: start;
+-webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+}
+/* Бегущая строка: вход справа, выход слева — обе кромки мягкие.
+Дубликат текста даёт бесшовный цикл: сдвиг ровно на ширину
+оригинала + зазор, и в момент перезапуска картинка идентична. */
+.pv-title.is-marquee {
+text-align: start;
+-webkit-mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+}
+.pv-title.is-marquee .pv-title-track {
+animation: pv-title-run var(--pv-title-dur, 14s) linear infinite;
+will-change: transform;
+}
+.pv-title.is-paused .pv-title-track { animation-play-state: paused; }
+@keyframes pv-title-run {
+0%, 16% { transform: translate3d(0, 0, 0); }
+100%    { transform: translate3d(calc(-1 * var(--pv-title-shift, 0px)), 0, 0); }
+}
+.pv-artist {
+color: var(--text-2);
+font-weight: 600;
+font-size: var(--fs-m);
+max-width: 100%;
+text-shadow: var(--pv-meta-halo);
+}
+/* Имена авторов — тач-цели. БЕЗ подчёркивания: прозрачный декор
+всё равно отбрасывал text-shadow и рисовал «чёрточку» под именем. */
 .pv-artist .credit-link {
 display: inline-block;
 padding: 2px 4px;
@@ -245,21 +309,29 @@ color: var(--accent);
 font: inherit;
 font-weight: 700;
 cursor: pointer;
-text-decoration: underline;
-text-decoration-color: transparent;
-text-decoration-thickness: 1.5px;
-text-underline-offset: 4px;
+text-decoration: none;
 -webkit-tap-highlight-color: transparent;
 touch-action: manipulation;
+text-shadow: var(--pv-meta-halo);
 transition:
 color var(--motion-fast) var(--ease),
-text-decoration-color var(--motion-fast) var(--ease),
 background-color var(--motion-fast) var(--ease),
 transform var(--motion-fast) var(--ease);
 }
-.pv-artist .credit-link:hover { text-decoration-color: var(--accent); background: var(--accent-soft); }
+/* Только настоящий курсор: на тач-экране :hover залипал после тапа. */
+@media (hover: hover) {
+.pv-artist .credit-link:hover { background: var(--accent-soft); }
+}
 .pv-artist .credit-link:active { transform: scale(0.95); background: var(--accent-soft); }
 .pv-artist .credit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Разделители — серые: зелёные только сами имена */
+.pv-artist .credit-sep,
+.pv-artist .credit-ft {
+color: var(--pv-meta-ink);
+font-weight: 700;
+text-decoration: none;
+text-shadow: var(--pv-meta-halo);
+}
 .pv-artist .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
 .pv-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
 .pv-tag {
@@ -299,8 +371,16 @@ text-align: center;
 [data-perf="low"] .pv-cover .eq { filter: none; }
 [data-perf="low"] .pv-cover .eq i { animation: none; transform: scaleY(0.55); }
 [data-perf="low"] .pv-cover { box-shadow: var(--shadow-1); }
+[data-perf="low"] .pv-title.is-marquee .pv-title-track { animation: none; }
+[data-perf="low"] .pv-title,
+[data-perf="low"] .pv-artist,
+[data-perf="low"] .pv-artist .credit-link,
+[data-perf="low"] .pv-artist .credit-sep,
+[data-perf="low"] .pv-artist .credit-ft,
+[data-perf="low"] .pv-head-title { text-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
 .pv-bg-aurora, .pv-cover .eq i { animation: none; }
+.pv-title.is-marquee .pv-title-track { animation: none; }
 .pv-root * { transition-duration: 1ms !important; }
 }
 /* - Планшет: обложка слева, контролы справа - */
