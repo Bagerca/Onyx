@@ -2,13 +2,16 @@
 ONYX · Точка входа — только сборка и запуск.
 УНИФИКАЦИЯ:
 · оболочка мини-плеера (разметка + свайп + подписки) вынесена в
-components/miniPlayer.js; здесь остался только вызов;
+  components/miniPlayer.js; здесь остался только вызов;
 · scanline считает состояние через progressBar.scanProgress и
-пишет значение через createProgressBar (одна деривация на всё
-приложение, без ручного сравнения процентов);
+  пишет значение через createProgressBar (одна деривация на всё
+  приложение, без ручного сравнения процентов);
 · notFound — через components/emptyState.js.
 НОВОЕ: маршрут /artists/:key — профиль исполнителя (производная
 коллекция), вкладка «Коллекции» подсвечивается и для него.
+НОВОЕ: системная кнопка Back Android — services/backButtonService
+(диалог → dropdown → история роутера → корень → двойной выход);
+инициализируется после старта роутера, в браузере no-op.
 Нижняя навигация: только иконки, без подсветки при удержании.
 Полосу мини-плеера единолично ведёт miniProgress (PlaybackClock).
 ============================================================ */
@@ -32,6 +35,7 @@ import collectionService from './services/collectionService.js';
 import mediaSession from './services/mediaSessionService.js';
 import equalizerService from './services/equalizerService.js';
 import { initNativeBridge } from './services/nativeBridge.js';
+import { initBackButton } from './services/backButtonService.js';
 import * as libraryView from './views/libraryView.js';
 import * as collectionsView from './views/collectionsView.js';
 import * as playerView from './views/playerView.js';
@@ -40,165 +44,186 @@ import * as editorView from './views/editorView.js';
 import * as trimmerView from './views/trimmerView.js';
 import * as healthView from './views/healthView.js';
 import * as equalizerView from './views/equalizerView.js';
+
 const NAV = [
-['library', '/library', 'music'],
-['collections', '/collections', 'grid'],
-['settings', '/settings', 'settings']
+  ['library', '/library', 'music'],
+  ['collections', '/collections', 'grid'],
+  ['settings', '/settings', 'settings']
 ];
+
 function buildShell() {
-const app = $('#app');
-const shell = document.createElement('div');
-shell.className = 'shell';
-shell.innerHTML = `
-<i class="scanline hidden" data-scanline aria-hidden="true"></i>
-<main class="outlet" id="outlet"></main>
-${miniPlayerHtml()}
-<nav class="bottom-nav" aria-label="${esc(t('app.name'))}">
-${NAV.map(([k, path, ic]) => {
-const label = esc(t('nav.' + k));
-return `<button type="button" class="nav-item" data-nav="${path}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
-}).join('')}
-</nav>`;
-app.appendChild(shell);
-return shell;
+  const app = $('#app');
+  const shell = document.createElement('div');
+  shell.className = 'shell';
+  shell.innerHTML = `
+    <i class="scanline hidden" data-scanline aria-hidden="true"></i>
+    <main class="outlet" id="outlet"></main>
+    ${miniPlayerHtml()}
+    <nav class="bottom-nav" aria-label="${esc(t('app.name'))}">
+      ${NAV.map(([k, path, ic]) => {
+        const label = esc(t('nav.' + k));
+        return `<button type="button" class="nav-item" data-nav="${path}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
+      }).join('')}
+    </nav>`;
+  app.appendChild(shell);
+  return shell;
 }
+
 function syncNav(path) {
-let base = path;
-if (path === '/player' || path === '/equalizer' || path.startsWith('/track') || path.startsWith('/editor') || path.startsWith('/trim')) base = null;
-else if (path.startsWith('/collections') || path.startsWith('/artists')) base = '/collections';
-else if (path.startsWith('/health')) base = '/settings';
-$$('.nav-item').forEach(b => {
-const on = base !== null && b.dataset.nav === base;
-b.classList.toggle('is-active', on);
-if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-});
+  let base = path;
+  if (path === '/player' || path === '/equalizer' || path.startsWith('/track') || path.startsWith('/editor') || path.startsWith('/trim')) base = null;
+  else if (path.startsWith('/collections') || path.startsWith('/artists')) base = '/collections';
+  else if (path.startsWith('/health')) base = '/settings';
+  $$('.nav-item').forEach(b => {
+    const on = base !== null && b.dataset.nav === base;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
 }
+
 function wireNav(shell) {
-const nav = $('.bottom-nav', shell);
-if (!nav) return;
-const swallow = e => { e.preventDefault(); };
-nav.addEventListener('contextmenu', swallow);
-nav.addEventListener('selectstart', swallow);
-nav.addEventListener('dragstart', swallow);
-$$('.nav-item', nav).forEach(b => {
-b.addEventListener('contextmenu', swallow);
-b.addEventListener('click', () => {
-const path = b.dataset.nav;
-if (path) router.navigate(path);
-});
-});
+  const nav = $('.bottom-nav', shell);
+  if (!nav) return;
+  const swallow = e => { e.preventDefault(); };
+  nav.addEventListener('contextmenu', swallow);
+  nav.addEventListener('selectstart', swallow);
+  nav.addEventListener('dragstart', swallow);
+  $$('.nav-item', nav).forEach(b => {
+    b.addEventListener('contextmenu', swallow);
+    b.addEventListener('click', () => {
+      const path = b.dataset.nav;
+      if (path) router.navigate(path);
+    });
+  });
 }
+
 function wireScanline(shell) {
-const line = $('[data-scanline]', shell);
-const bar = createProgressBar(line);
-let lastActive = null;
-const paint = () => {
-const sp = scanProgress(store.get().library.scan);
-if (sp.active !== lastActive) { line.classList.toggle('hidden', !sp.active); lastActive = sp.active; }
-bar.set(sp.ratio);
-};
-store.subscribe(['library'], paint, s => [s.library.scan.status, s.library.scan.done, s.library.scan.total]);
-paint();
+  const line = $('[data-scanline]', shell);
+  const bar = createProgressBar(line);
+  let lastActive = null;
+  const paint = () => {
+    const sp = scanProgress(store.get().library.scan);
+    if (sp.active !== lastActive) { line.classList.toggle('hidden', !sp.active); lastActive = sp.active; }
+    bar.set(sp.ratio);
+  };
+  store.subscribe(['library'], paint, s => [s.library.scan.status, s.library.scan.done, s.library.scan.total]);
+  paint();
 }
+
 function notFoundView(outlet) {
-const el = document.createElement('section');
-el.className = 'view';
-const box = document.createElement('div');
-el.appendChild(box);
-renderEmpty(box, {
-icon: 'alert',
-title: t('error.notFound'),
-text: t('error.notFoundText'),
-actions: [{ label: t('error.home'), kind: 'primary', onClick: () => router.navigate('/library') }],
-});
-outlet.appendChild(el);
-return () => {};
+  const el = document.createElement('section');
+  el.className = 'view';
+  const box = document.createElement('div');
+  el.appendChild(box);
+  renderEmpty(box, {
+    icon: 'alert',
+    title: t('error.notFound'),
+    text: t('error.notFoundText'),
+    actions: [{ label: t('error.home'), kind: 'primary', onClick: () => router.navigate('/library') }],
+  });
+  outlet.appendChild(el);
+  return () => {};
 }
+
 async function boot() {
-console.log(`[Onyx] boot v${APP_VERSION}, native=${isNative()}`);
-try {
-perf.init();
-const s = store.get().settings;
-applyTheme(s.theme, s.mode); applyDensity(s.density); setLocale(s.language);
-await db.init();
-try {
-const src = await db.kv.get('source');
-if (src && src.kind === 'demo') {
-await db.tracks.clear(); await db.demo.clear(); await db.kv.set('source', null);
-console.log('[Onyx] legacy demo-библиотека удалена');
+  console.log(`[Onyx] boot v${APP_VERSION}, native=${isNative()}`);
+  try {
+    perf.init();
+    const s = store.get().settings;
+    applyTheme(s.theme, s.mode); applyDensity(s.density); setLocale(s.language);
+    await db.init();
+    try {
+      const src = await db.kv.get('source');
+      if (src && src.kind === 'demo') {
+        await db.tracks.clear(); await db.demo.clear(); await db.kv.set('source', null);
+        console.log('[Onyx] legacy demo-библиотека удалена');
+      }
+    } catch (e) { console.warn('[Onyx] demo cleanup', e); }
+
+    const nativeDiag = await initNativeBridge();
+    if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
+      console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
+      toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
+    }
+    if (isNative()) {
+      mediaSession.ensurePermission()
+        .then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы'))
+        .catch(e => console.warn('[Onyx] notifications permission', e));
+    }
+
+    const tracks = await db.tracks.getAll();
+    const source = (await db.kv.get('source')) || null;
+    store.setTracks(tracks, source);
+    await collectionService.init();
+
+    const shell = buildShell();
+    wireScanline(shell);
+    createMiniPlayer(shell);
+    wireNav(shell);
+    window.addEventListener('onyx:route', e => syncNav(e.detail.path));
+
+    await fileService.init();
+    fileService.restoreWeb();
+    player.init();
+    spectrum.init();
+    equalizerService.init().catch(e => console.warn('[Onyx] equalizer init', e));
+
+    router.register('/library', libraryView.mount, t('library.title'));
+    router.register('/collections', collectionsView.mount, t('collections.title'));
+    router.register('/collections/:id', collectionsView.mount, t('collections.title'));
+    router.register('/artists/:key', collectionsView.mountArtist, t('collections.title'));
+    router.register('/player', playerView.mount, t('player.nowPlaying'));
+    router.register('/track/:id', playerView.mount, t('player.nowPlaying'));
+    router.register('/editor', editorView.mount, t('editor.title'));
+    router.register('/editor/:id', editorView.mount, t('editor.title'));
+    router.register('/trim', trimmerView.mount, t('trimmer.title'));
+    router.register('/trim/:id', trimmerView.mount, t('trimmer.title'));
+    router.register('/health', healthView.mount, t('health.title'));
+    router.register('/equalizer', equalizerView.mount, t('eq.title'));
+    router.register('/settings', settingsView.mount, t('settings.title'));
+    router.setNotFound(notFoundView);
+
+    if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/library');
+    router.start($('#outlet', shell));
+    syncNav(router.current());
+
+    /* Системная кнопка Back: роутер уже запущен, App зарегистрирован мостом. */
+    initBackButton().catch(e => console.warn('[Onyx] backButton init', e));
+
+    let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
+    store.subscribe(['settings'], () => {
+      const st = store.get().settings;
+      if (st.theme !== lastTheme || st.mode !== lastMode) { lastTheme = st.theme; lastMode = st.mode; applyTheme(st.theme, st.mode); }
+      if (st.density !== lastDensity) { lastDensity = st.density; applyDensity(st.density); }
+      if (st.language !== lastLang) { lastLang = st.language; if (setLocale(st.language)) router.reload(); }
+    });
+
+    let lastErrToast = 0;
+    const report = msg => {
+      console.error('[Onyx]', msg);
+      const now = Date.now();
+      if (now - lastErrToast > 5000) { lastErrToast = now; toast(String(msg).slice(0, 120), 'error'); }
+    };
+    window.addEventListener('error', e => report(e.message));
+    window.addEventListener('unhandledrejection', e => report(e.reason && e.reason.message || e.reason));
+    window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
+
+    requestAnimationFrame(() => {
+      const splash = $('#splash');
+      if (splash) { splash.classList.add('is-done'); setTimeout(() => splash.remove(), 500); }
+    });
+
+    window.__ONYX__ = { store, db, player, router, perf, version: APP_VERSION };
+  } catch (e) {
+    console.error('[Onyx] фатальная ошибка boot', e);
+    const app = $('#app');
+    app.innerHTML = '';
+    renderEmpty(app, {
+      icon: 'alert', tone: 'danger',
+      title: 'Onyx не смог запуститься',
+      text: String(e && e.message || e),
+    });
+  }
 }
-} catch (e) { console.warn('[Onyx] demo cleanup', e); }
-const nativeDiag = await initNativeBridge();
-if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
-console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
-toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
-}
-if (isNative()) {
-mediaSession.ensurePermission()
-.then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы'))
-.catch(e => console.warn('[Onyx] notifications permission', e));
-}
-const tracks = await db.tracks.getAll();
-const source = (await db.kv.get('source')) || null;
-store.setTracks(tracks, source);
-await collectionService.init();
-const shell = buildShell();
-wireScanline(shell);
-createMiniPlayer(shell);
-wireNav(shell);
-window.addEventListener('onyx:route', e => syncNav(e.detail.path));
-await fileService.init();
-fileService.restoreWeb();
-player.init();
-spectrum.init();
-equalizerService.init().catch(e => console.warn('[Onyx] equalizer init', e));
-router.register('/library', libraryView.mount, t('library.title'));
-router.register('/collections', collectionsView.mount, t('collections.title'));
-router.register('/collections/:id', collectionsView.mount, t('collections.title'));
-router.register('/artists/:key', collectionsView.mountArtist, t('collections.title'));
-router.register('/player', playerView.mount, t('player.nowPlaying'));
-router.register('/track/:id', playerView.mount, t('player.nowPlaying'));
-router.register('/editor', editorView.mount, t('editor.title'));
-router.register('/editor/:id', editorView.mount, t('editor.title'));
-router.register('/trim', trimmerView.mount, t('trimmer.title'));
-router.register('/trim/:id', trimmerView.mount, t('trimmer.title'));
-router.register('/health', healthView.mount, t('health.title'));
-router.register('/equalizer', equalizerView.mount, t('eq.title'));
-router.register('/settings', settingsView.mount, t('settings.title'));
-router.setNotFound(notFoundView);
-if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/library');
-router.start($('#outlet', shell));
-syncNav(router.current());
-let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
-store.subscribe(['settings'], () => {
-const st = store.get().settings;
-if (st.theme !== lastTheme || st.mode !== lastMode) { lastTheme = st.theme; lastMode = st.mode; applyTheme(st.theme, st.mode); }
-if (st.density !== lastDensity) { lastDensity = st.density; applyDensity(st.density); }
-if (st.language !== lastLang) { lastLang = st.language; if (setLocale(st.language)) router.reload(); }
-});
-let lastErrToast = 0;
-const report = msg => {
-console.error('[Onyx]', msg);
-const now = Date.now();
-if (now - lastErrToast > 5000) { lastErrToast = now; toast(String(msg).slice(0, 120), 'error'); }
-};
-window.addEventListener('error', e => report(e.message));
-window.addEventListener('unhandledrejection', e => report(e.reason && e.reason.message || e.reason));
-window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
-requestAnimationFrame(() => {
-const splash = $('#splash');
-if (splash) { splash.classList.add('is-done'); setTimeout(() => splash.remove(), 500); }
-});
-window.__ONYX__ = { store, db, player, router, perf, version: APP_VERSION };
-} catch (e) {
-console.error('[Onyx] фатальная ошибка boot', e);
-const app = $('#app');
-app.innerHTML = '';
-renderEmpty(app, {
-icon: 'alert', tone: 'danger',
-title: 'Onyx не смог запуститься',
-text: String(e && e.message || e),
-});
-}
-}
+
 boot();

@@ -11,3 +11,11 @@ node_modules/
 /assets/ffmpeg/
 *.log
 .DS_Store
+# Launcher-иконки генерируются scripts/make-icon.mjs (npm run native).
+# XML adaptive-слоя (mipmap-anydpi-v26) и векторы — исходники, коммитятся.
+/assets/logo.png
+/native-res/mipmap-mdpi/
+/native-res/mipmap-hdpi/
+/native-res/mipmap-xhdpi/
+/native-res/mipmap-xxhdpi/
+/native-res/mipmap-xxxhdpi/

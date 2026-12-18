@@ -32,6 +32,7 @@
   "imports": {
     "tslib": "./js/vendor/tslib.es6.mjs",
     "@capacitor/core": "./js/vendor/capacitor/core/index.js",
+    "@capacitor/app": "./js/vendor/capacitor/app/index.js",
     "@capacitor/synapse": "./js/vendor/capacitor/synapse/index.js",
     "@capacitor/filesystem": "./js/vendor/capacitor/filesystem/index.js",
     "@capacitor/share": "./js/vendor/capacitor/share/index.js",
@@ -43,11 +44,11 @@
 <body>
 <div class="ambient" aria-hidden="true"><div class="ambient-glow"></div><div class="ambient-grain"></div></div>
 <div id="app">
-<div id="splash" class="splash" aria-hidden="true">
-<div class="splash-mark"></div>
-<div class="splash-word">ONYX</div>
-<div class="loader-squares"><i></i><i></i><i></i></div>
-</div>
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-mark"></div>
+    <div class="splash-word">ONYX</div>
+    <div class="loader-squares"><i></i><i></i><i></i></div>
+  </div>
 </div>
 <noscript><p style="padding:24px;font-family:sans-serif">Для работы Onyx необходим JavaScript.</p></noscript>
 <script type="module" src="js/app.js"></script>

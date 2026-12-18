@@ -14,9 +14,11 @@ tagInput (мёртв), creditInput (мёртв). Теперь здесь:
 · клик вне — закрыть; скролл/resize — перепозиционировать;
 · onRender зовётся ТОЛЬКО при смене состава, не на каждый ↑/↓ —
   асинхронная докраска строк (обложки) не запускается по кругу.
+НОВОЕ: closeAllDropdowns() — аддитивный экспорт для системной
+кнопки Back (backButtonService): закрыть все открытые меню,
+true = хотя бы одно было открыто. Поведение инстансов не менялось.
 Разметку и классы рисует потребитель: CSS приложения не меняется.
 ============================================================ */
-
 const instances = new Set();
 const MENU_MIN = 132;
 const MENU_MAX = 244;
@@ -26,6 +28,17 @@ function closeOthers(me) {
   for (const d of instances) {
     if (d !== me) { try { d.close(); } catch (e) { console.warn('[Dropdown] close other', e && e.message); } }
   }
+}
+
+/** Закрыть все открытые меню (системный Back). true — было открытое. */
+export function closeAllDropdowns() {
+  let any = false;
+  for (const d of instances) {
+    try {
+      if (d.isOpen()) { any = true; d.close(); }
+    } catch (e) { console.warn('[Dropdown] closeAll', e && e.message); }
+  }
+  return any;
 }
 
 /**
@@ -219,4 +232,4 @@ export function createDropdown({
 }
 
 // TODO: Future Enhancement — виртуализация меню при >200 подсказок.
-export default { createDropdown };
+export default { createDropdown, closeAllDropdowns };

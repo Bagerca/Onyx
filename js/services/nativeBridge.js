@@ -2,15 +2,17 @@
 ONYX · Нативный мост. Гарантирует наличие JS-обёрток плагинов
 в window.Capacitor.Plugins без бандлера (через import map).
 В браузере no-op. Каждый плагин опционален — ядро не ломается.
-
 ВАЖНО: registerPlugin создаёт JS-прокси даже если нативного
 плагина нет в APK. Реальное наличие проверяем по PluginHeaders
 (его заполняет нативный мост) и возвращаем диагностику, чтобы
 app.js показал громкое предупреждение вместо тихой деградации.
+НОВОЕ: App (@capacitor/app) — системная кнопка Back и exitApp;
+регистрируется тем же механизмом SPECS, что Filesystem/Share.
 ============================================================ */
 import { isNative } from '../utils/helpers.js';
 
 const SPECS = [
+  ['App', '@capacitor/app', 'App'],
   ['Filesystem', '@capacitor/filesystem', 'Filesystem'],
   ['Share', '@capacitor/share', 'Share'],
   ['FilePicker', '@capawesome/capacitor-file-picker', 'FilePicker']
@@ -40,7 +42,6 @@ export async function initNativeBridge() {
   const diag = { presentLocal: [], missingLocal: [] };
   if (!isNative()) { console.log('[NativeBridge] web-режим, пропуск'); return diag; }
   window.Capacitor.Plugins = window.Capacitor.Plugins || {};
-
   for (const [name, spec, exportName] of SPECS) {
     if (window.Capacitor.Plugins[name]) continue;
     try {
@@ -51,9 +52,7 @@ export async function initNativeBridge() {
       console.warn('[NativeBridge] плагин недоступен:', name, e && e.message);
     }
   }
-
   for (const name of LOCAL_PLUGINS) await registerLocal(name);
-
   for (const name of LOCAL_PLUGINS) {
     if (nativePresent(name)) diag.presentLocal.push(name);
     else diag.missingLocal.push(name);

@@ -4,12 +4,15 @@ ONYX · Вендоринг библиотек в js/vendor и assets/ffmpeg.
 dist/index.js (готовый ESM-бандл). Копируем его, иначе
 import map битый и локальные Kotlin-плагины не регистрируются.
 @capacitor/synapse нужен импортом внутри Filesystem.
+НОВОЕ: @capacitor/app — системная кнопка Back (backButtonService);
+копируем dist/esm как остальные плагины, import map знает путь.
 После копий — проверка критичной цели: нет core → FAIL сборки.
 ============================================================ */
 import fs from 'fs';
 import path from 'path';
 
 const root = process.cwd();
+
 const copies = [
   ['node_modules/jsmediatags/dist/jsmediatags.min.js', 'js/vendor/jsmediatags.min.js'],
   ['node_modules/browser-id3-writer/dist/browser-id3-writer.js', 'js/vendor/browser-id3-writer.js'],
@@ -21,10 +24,12 @@ const copies = [
   ['node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm', 'assets/ffmpeg/ffmpeg-core.wasm'],
   ['node_modules/tslib/tslib.es6.mjs', 'js/vendor/tslib.es6.mjs'],
   ['node_modules/@capacitor/core/dist/index.js', 'js/vendor/capacitor/core/index.js'],
+  ['node_modules/@capacitor/app/dist/esm', 'js/vendor/capacitor/app'],
   ['node_modules/@capacitor/filesystem/dist/esm', 'js/vendor/capacitor/filesystem'],
   ['node_modules/@capacitor/share/dist/esm', 'js/vendor/capacitor/share'],
   ['node_modules/@capawesome/capacitor-file-picker/dist/esm', 'js/vendor/capacitor/file-picker']
 ];
+
 const multi = [
   {
     to: 'js/vendor/capacitor/synapse/index.js',
@@ -66,5 +71,8 @@ if (!fs.existsSync(path.join(root, 'js/vendor/capacitor/core/index.js'))) {
 }
 if (!fs.existsSync(path.join(root, 'js/vendor/capacitor/synapse/index.js'))) {
   console.warn('[vendor] ВНИМАНИЕ: synapse не скопирован — Filesystem в web/dev может не импортироваться.');
+}
+if (!fs.existsSync(path.join(root, 'js/vendor/capacitor/app/index.js'))) {
+  console.warn('[vendor] ВНИМАНИЕ: @capacitor/app не скопирован — системная кнопка Back в APK работать не будет. Выполните npm install.');
 }
 console.log('[vendor] проверка import map пройдена');

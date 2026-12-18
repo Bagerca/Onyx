@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ONYX · Adaptive-иконка лаунчера (API 26+). Перекрывает шаблон
+Capacitor при слиянии ресурсов (npm run native). Фон — тёмный,
+знак — в safe-zone 66/108, monochrome — для тематических иконок
+Android 13+. Слои: drawable/ic_onyx_launcher_bg / _fg. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_onyx_launcher_bg" />
+    <foreground android:drawable="@drawable/ic_onyx_launcher_fg" />
+    <monochrome android:drawable="@drawable/ic_onyx_launcher_fg" />
+</adaptive-icon>

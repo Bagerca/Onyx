@@ -28,6 +28,12 @@ import java.io.File
  * R.drawable.media3_notification_small_icon; одноимённый ресурс
  * приложения (native-res/drawable/) перекрывает библиотечный при
  * слиянии ресурсов — код для иконки не нужен и не зависит от версии Media3.
+ *
+ * НОВОЕ: onTaskRemoved — смахивание приложения из «Недавних» теперь
+ * ВСЕГДА останавливает воспроизведение (stopPlayback) и снимает
+ * уведомление; раньше играющий трек продолжал играть. Позиция для
+ * resume персистится на JS-стороне (components/player.js), поэтому
+ * следующий запуск продолжит с того же места (настройка resume).
  */
 class PlaybackService : MediaSessionService() {
 
@@ -261,8 +267,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        // Смахивание из «Недавних»: останавливаем воспроизведение,
+        // освобождаем эффекты и снимаем уведомление независимо от
+        // состояния плеера. Позиция для resume уже сохранена в JS
+        // (player.js persist) — следующий запуск продолжит с места.
+        Log.i(TAG, "Task removed — останавливаю воспроизведение и сервис")
+        stopPlayback()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

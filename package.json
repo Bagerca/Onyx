@@ -9,7 +9,7 @@
     "dev": "node dev-server.mjs",
     "vendor": "node scripts/vendor.mjs",
     "build:web": "node scripts/build-web.mjs",
-    "native": "node scripts/native-assets.mjs",
+    "native": "node scripts/make-icon.mjs && node scripts/native-assets.mjs",
     "icon": "node scripts/make-icon.mjs",
     "sync": "npm run vendor && npm run build:web && npx cap sync android",
     "android": "npm run sync && npx cap open android",
@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
     "@capacitor/core": "^7.0.0",
     "@capacitor/filesystem": "^7.0.0",
     "@capacitor/share": "^7.0.0",
