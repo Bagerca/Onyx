@@ -2,28 +2,30 @@
 /* ============================================================
 ONYX · Каркас экрана «Сейчас играет».
 ФИКС «ПЕРВЫЕ СЕКУНДЫ ВИСТЯТ ИКОНКИ»:
-листы player-screen / player-controls / player-sheet раньше
-подключались ЗДЕСЬ, в момент монтирования экрана. DOM вставлялся
-в body сразу, а CSS приезжал позже → кадр-другой экран рисовался
-без размеров кнопок и SVG: иконки раздувались до натуральных
-размеров, шапка/транспорт/обложка расползались, потом «щёлкало»
-в нормальный вид. Теперь листы грузятся вместе с документом
-(index.html, те же id) — экран появляется уже одетым.
-ensureStyles() остался страховкой: добирает лист ТОЛЬКО если его
-нет (dev/hot-reload), существующий не переподключает и href не
-переписывает — прежний '?v=6' заставлял WebView тянуть файл
-заново на каждом заходе и снова моргал.
-Инлайн-критикал вставляется ПЕРЕД первым листом плеера (не в
-конец head): иначе он перебивал бы канонические правила равной
-специфики — в частности десктопную сетку .pv-stage из @media.
-Критикал расширен размерами иконок/кнопок и геометрией обложки:
-даже если лист не доехал, гигантских SVG больше не будет.
-Цвета, типографика и градиенты — только в player-screen.css.
-ФОН: симметричный оверскан (50% + translate + scale).
-НАВИГАЦИЯ: --pv-bottom = реальная высота таб-бара.
-SEEK: thumb живёт в carrier-слое (translateX от --pv-p).
-УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js
-с pv-классами; обёртка действий берёт класс pv-empty-cta.
+листы плеера грузятся ВМЕСТЕ с документом (index.html, те же id),
+а не в момент монтирования экрана — иначе DOM вставлялся сразу,
+CSS приезжал позже, и кадр-другой иконки раздувались до
+натуральных размеров. ensureStyles() только добирает лист,
+которого нет (dev/hot-reload), существующий не переподключает.
+Инлайн-критикал вставляется ПЕРЕД первым листом плеера: иначе
+он перебивал бы канонические правила равной спецификой.
+
+РАЗДЕЛЕНИЕ СТИЛЕЙ: player-screen (оболочка) → player-cover
+(обложка + пульс) → player-info (заголовок/кредиты/чипы) →
+player-controls → player-sheet. Порядок в CSS_FILES совпадает
+с порядком <link> в index.html.
+
+КОНТУРНЫЙ ПУЛЬС v3: внутри .pv-cover-pulse живут обложка (z1),
+неоновый кант [data-pulse-rim] (z2), внешнее свечение
+[data-pulse-glow] (z3, прозрачный фон — арт не перекрывает) и
+canvas [data-pulse] (z4). Кант/свечение — РЕАЛЬНЫЕ узлы:
+coverPulse пишет им opacity напрямую, без инвалидации стиля
+всего поддерева через наследуемую custom-property.
+SAFE-ЗОНА: .pv-cover-wrap несёт padding под весь эффект и
+увеличенный max-width — скролл-контейнер больше не срезает
+свечение и обложку сверху. Геометрия продублирована в критикале,
+поэтому первый кадр уже правильный.
+УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js.
 ============================================================ */
 import router from '../../router.js';
 import { icon } from '../../utils/icons.js';
@@ -31,9 +33,12 @@ import { esc } from '../../utils/helpers.js';
 import { t } from '../../utils/strings.js';
 import { emptyState } from '../../components/emptyState.js';
 
-/* id → путь. Совпадают со статическими <link> в index.html. */
+/* id → путь. Совпадают со статическими <link> в index.html.
+Порядок = порядок каскада. */
 const CSS_FILES = [
 ['onyx-pv-screen-css', 'css/player-screen.css'],
+['onyx-pv-cover-css', 'css/player-cover.css'],
+['onyx-pv-info-css', 'css/player-info.css'],
 ['onyx-pv-controls-css', 'css/player-controls.css'],
 ['onyx-pv-sheet-css', 'css/player-sheet.css']
 ];
@@ -58,11 +63,16 @@ st.textContent = [
 '.pv-scroll::-webkit-scrollbar{width:0;height:0;display:none}',
 '.pv-head{display:flex;align-items:center;justify-content:space-between}',
 '.pv-stage{width:100%;max-width:460px;margin:0 auto;display:flex;flex-direction:column}',
-'.pv-cover-wrap{width:100%;max-width:var(--player-cover);align-self:center}',
-'.pv-cover{position:relative;width:100%;aspect-ratio:1;overflow:hidden}',
+/* safe-зона эффекта: значения совпадают с player-cover.css */
+'.pv-cover-wrap{--pv-pulse-outset:clamp(13px,3.8vw,18px);--pv-safe:calc(var(--pv-pulse-outset) + 15px);width:100%;max-width:calc(var(--player-cover) + var(--pv-safe) * 2);padding:var(--pv-safe);align-self:center}',
+'.pv-cover-pulse{position:relative;width:100%;isolation:isolate}',
+'.pv-cover{position:relative;z-index:1;width:100%;aspect-ratio:1;overflow:hidden}',
 '.pv-cover img{max-width:none!important;max-height:none!important;object-fit:cover}',
 '.pv-cover-ph{position:absolute;inset:0;display:grid;place-items:center}',
 '.pv-cover-ph svg{width:30%;height:30%}',
+'.pv-pulse-rim{position:absolute;inset:0;z-index:2;border-radius:var(--radius-xl);opacity:0;pointer-events:none}',
+'.pv-pulse-glow{position:absolute;inset:0;z-index:3;border-radius:var(--radius-xl);background:transparent;opacity:0;pointer-events:none}',
+'.pv-pulse{position:absolute;inset:calc(-1 * var(--pv-pulse-outset,15px));width:calc(100% + var(--pv-pulse-outset,15px) * 2);height:calc(100% + var(--pv-pulse-outset,15px) * 2);z-index:4;pointer-events:none}',
 '.pv-icon-btn{display:grid;place-items:center;width:var(--tap);height:var(--tap);flex:none}',
 '.pv-icon-btn svg{width:var(--icon);height:var(--icon)}',
 '.pv-transport{display:flex;align-items:center;justify-content:center}',
@@ -82,7 +92,7 @@ st.textContent = [
 '.pv-empty-art svg{width:clamp(48px,16vw,72px);height:clamp(48px,16vw,72px)}'
 ].join('');
 /* СТРОГО до листов плеера: иначе критикал перебивает канон
-   равной спецификой (десктопная сетка .pv-stage и др.). */
+равной спецификой (десктопная сетка .pv-stage и др.). */
 const first = document.getElementById(CSS_FILES[0][0]);
 if (first && first.parentNode === document.head) document.head.insertBefore(st, first);
 else document.head.appendChild(st);
@@ -91,7 +101,7 @@ for (const [id, href] of CSS_FILES) {
 const link = document.getElementById(id);
 if (link) {
 /* Лист уже в документе (index.html) — ничего не трогаем,
-   повторная запись href = повторный запрос и мигание. */
+повторная запись href = повторный запрос и мигание. */
 if (!sameHref(link, href)) link.setAttribute('href', href);
 continue;
 }
@@ -135,9 +145,13 @@ ${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
 <div class="pv-scroll" data-scroll>
 <div class="pv-stage">
 <div class="pv-cover-wrap" data-cover-wrap>
+<div class="pv-cover-pulse" data-cover-pulse>
 <div class="pv-cover" data-cover>
 <div class="pv-cover-ph" data-cover-ph>${icon('music')}</div>
-<span class="eq is-paused" data-eq aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+</div>
+<i class="pv-pulse-rim" data-pulse-rim aria-hidden="true"></i>
+<i class="pv-pulse-glow" data-pulse-glow aria-hidden="true"></i>
+<canvas class="pv-pulse" data-pulse aria-hidden="true"></canvas>
 </div>
 </div>
 <div class="pv-info">

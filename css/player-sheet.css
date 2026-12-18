@@ -4,6 +4,9 @@ ONYX · Player Sheet — шторка очереди (<dialog>, top-layer).
 --cover, --radius-m), обложка + credits + длительность + eq.
 Список виртуализирован (VirtualList), обложки ленивые.
 Скроллбар — в палитре приложения, не браузерный.
+ЖИВОЙ ИНДИКАТОР: локальное уменьшение .pv-qrow .eq убрано —
+оно сжимало габарит эффекта ниже размера колец и возвращало
+обрезку. Теперь точка берёт общий --pulse-dot, как в библиотеке.
 ============================================================ */
 dialog.pv-sheet {
 position: fixed;
@@ -79,7 +82,6 @@ transition: background-color var(--motion-fast) var(--ease);
 .pv-qrow.is-current { background: var(--accent-soft); }
 .pv-qrow.is-current .track-title { color: var(--accent); }
 .pv-qrow.is-current .credit-sep, .pv-qrow.is-current .credit-ft { text-shadow: 0 0 8px var(--accent-glow); }
-.pv-qrow .eq { height: 14px; width: 16px; }
 .pv-qrow-empty { padding: var(--space-4); text-align: center; color: var(--text-3); }
 .pv-sheet-foot { padding: var(--space-2) var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
 .pv-sheet-clear {

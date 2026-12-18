@@ -1,24 +1,31 @@
 /* ============================================================
-ONYX · Player Screen — корень, фон, шапка, обложка, инфо.
-Контролы вынесены в player-controls.css, шторка — в player-sheet.css.
+ONYX · Player Screen — ОБОЛОЧКА экрана «Сейчас играет».
+Разделён по ответственности (как player-controls / player-sheet):
+player-screen.css   корень, фон, шапка, скролл/сцена, empty, сетка
+player-cover.css    обложка, контурный пульс, safe-зона
+player-info.css     заголовок/бегущая строка, кредиты, чипы
+player-controls.css прогресс, транспорт, громкость, действия
+player-sheet.css    шторка очереди
+Каждый лист владеет своими селекторами ЦЕЛИКОМ (включая тиры,
+reduced-motion и планшет) — каскад между файлами не спорит.
 ФОН: симметричный оверскан трансформом (top/left 50% + scale),
 а не процентная ширина с отрицательным inset — глобальный
 img{max-width:100%} больше не может обрезать слой с одной стороны.
 НАВИГАЦИЯ: корень заканчивается НАД таб-баром
 (bottom: var(--pv-bottom)), поэтому библиотеки/коллекции/настройки
 не перекрываются и остаются кликабельными.
-ФИКС «ЧЁРТОЧКА ПОД АВТОРОМ»:
-у имён авторов было подчёркивание с text-decoration-color:transparent.
-Прозрачная линия невидима сама по себе, но text-shadow рисует тень
-И от глифов, И от декора — под каждым именем проявлялась тёмная
-размытая полоска. Подчёркивание убрано полностью (none): линия
-больше не существует, значит и тени от неё нет. Кликабельность
-читается цветом (акцент против серых разделителей) и press-отдачей.
-ЗАГОЛОВОК: одна строка; не влезает — бежит (бесшовный цикл на
-дубликате, пауза в начале, вход/выход через градиентные кромки).
-Движение ведёт player/title.js; reduced-motion и [data-perf="low"]
-оставляют статичный градиентный хвост.
-Разделители соавторов и «Ft.» — серые: зелёные только имена.
+СЦЕНА: обложка несёт собственную safe-зону под эффект (см.
+player-cover.css), поэтому скролл-контейнер ничего не срезает.
+НОВОЕ (ПК ≥1024px): экран делится на ДВЕ РАВНЫЕ половины.
+Левая половина — обложка по центру (размер и размещение владеет
+player-cover.css, ≈1.5× мобильного канона), правая — колонка
+управления читаемой ширины, тоже по центру своей половины.
+Между половинами — тонкая градиентная разделительная линия.
+Вертикальное центрирование сделано auto-маржинами во flex-скролле:
+при нехватке высоты маржины схлопываются и контент скроллится,
+а не обрезается (в отличие от align-content:center). Мобайл и
+планшет (760–1023) не тронуты. Правая колонка входит ступенчато
+(только opacity/transform, гасится тиром и reduced-motion).
 ============================================================ */
 .pv-root {
 position: fixed;
@@ -177,178 +184,6 @@ padding: var(--space-2) var(--space-4) var(--space-4);
 min-width: 0;
 }
 .pv-stage > * { min-width: 0; }
-/* - Обложка - */
-.pv-cover-wrap {
-width: 100%;
-max-width: var(--player-cover);
-align-self: center;
-transition: transform var(--motion-med) var(--ease);
-will-change: transform;
-}
-.pv-cover {
-position: relative;
-width: 100%;
-aspect-ratio: 1;
-border-radius: var(--radius-xl);
-overflow: hidden;
-background: var(--surface-2);
-border: 1px solid var(--border-strong);
-box-shadow: var(--shadow-2);
-}
-.pv-cover img {
-position: absolute;
-inset: 0;
-width: 100%;
-height: 100%;
-max-width: none !important;
-max-height: none !important;
-object-fit: cover;
-object-position: center;
-}
-.pv-cover-ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
-.pv-cover-ph svg { width: 30%; height: 30%; }
-/* EQ-индикатор: 5 полос, как в библиотеке; живёт сам (портал вне #outlet) */
-.pv-cover .eq {
-position: absolute;
-right: 12px;
-bottom: 12px;
-z-index: 1;
-display: flex;
-align-items: flex-end;
-gap: 2px;
-width: 26px;
-height: 20px;
-filter: drop-shadow(0 0 6px var(--accent-glow));
-}
-.pv-cover .eq i {
-flex: 1;
-height: 100%;
-border-radius: 2px;
-background: var(--accent);
-transform-origin: bottom;
-animation: pv-eq 0.9s var(--ease) infinite alternate;
-}
-.pv-cover .eq i:nth-child(1) { animation-duration: 0.72s; }
-.pv-cover .eq i:nth-child(2) { animation-duration: 0.94s; animation-delay: 0.12s; }
-.pv-cover .eq i:nth-child(3) { animation-duration: 0.66s; animation-delay: 0.24s; }
-.pv-cover .eq i:nth-child(4) { animation-duration: 1.05s; animation-delay: 0.08s; }
-.pv-cover .eq i:nth-child(5) { animation-duration: 0.8s;  animation-delay: 0.3s; }
-.pv-cover .eq.is-paused i { animation-play-state: paused; transform: scaleY(0.25); }
-@keyframes pv-eq { from { transform: scaleY(0.2); } to { transform: scaleY(1); } }
-/* - Инфо - */
-.pv-info {
-display: flex;
-flex-direction: column;
-align-items: center;
-gap: var(--space-1);
-text-align: center;
-width: 100%;
-min-width: 0;
-}
-/* Заголовок: одна строка. Структуру (.pv-title-track / .pv-title-text)
-строит player/title.js — он же решает, бежит строка или стоит. */
-.pv-title {
-font-family: var(--font-display);
-font-weight: 700;
-font-size: var(--fs-2xl);
-line-height: 1.22;
-display: block;
-width: 100%;
-max-width: 100%;
-min-width: 0;
-white-space: nowrap;
-overflow: hidden;
-text-overflow: clip;
-overflow-wrap: normal;
-word-break: keep-all;
-text-shadow: 0 1px 3px var(--scrim);
-}
-.pv-title-track { display: inline-flex; align-items: baseline; }
-.pv-title-text { flex: none; }
-.pv-title-text + .pv-title-text { margin-left: var(--pv-title-gap, var(--space-8)); }
-/* Движение запрещено (reduced-motion / low-тир): статичный хвост */
-.pv-title.is-overflow {
-text-align: start;
--webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
-}
-/* Бегущая строка: вход справа, выход слева — обе кромки мягкие.
-Дубликат текста даёт бесшовный цикл: сдвиг ровно на ширину
-оригинала + зазор, и в момент перезапуска картинка идентична. */
-.pv-title.is-marquee {
-text-align: start;
--webkit-mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
-mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
-}
-.pv-title.is-marquee .pv-title-track {
-animation: pv-title-run var(--pv-title-dur, 14s) linear infinite;
-will-change: transform;
-}
-.pv-title.is-paused .pv-title-track { animation-play-state: paused; }
-@keyframes pv-title-run {
-0%, 16% { transform: translate3d(0, 0, 0); }
-100%    { transform: translate3d(calc(-1 * var(--pv-title-shift, 0px)), 0, 0); }
-}
-.pv-artist {
-color: var(--text-2);
-font-weight: 600;
-font-size: var(--fs-m);
-max-width: 100%;
-text-shadow: var(--pv-meta-halo);
-}
-/* Имена авторов — тач-цели. БЕЗ подчёркивания: прозрачный декор
-всё равно отбрасывал text-shadow и рисовал «чёрточку» под именем. */
-.pv-artist .credit-link {
-display: inline-block;
-padding: 2px 4px;
-margin: -2px 0;
-border: 0;
-border-radius: var(--radius-s);
-background: transparent;
-color: var(--accent);
-font: inherit;
-font-weight: 700;
-cursor: pointer;
-text-decoration: none;
--webkit-tap-highlight-color: transparent;
-touch-action: manipulation;
-text-shadow: var(--pv-meta-halo);
-transition:
-color var(--motion-fast) var(--ease),
-background-color var(--motion-fast) var(--ease),
-transform var(--motion-fast) var(--ease);
-}
-/* Только настоящий курсор: на тач-экране :hover залипал после тапа. */
-@media (hover: hover) {
-.pv-artist .credit-link:hover { background: var(--accent-soft); }
-}
-.pv-artist .credit-link:active { transform: scale(0.95); background: var(--accent-soft); }
-.pv-artist .credit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* Разделители — серые: зелёные только сами имена */
-.pv-artist .credit-sep,
-.pv-artist .credit-ft {
-color: var(--pv-meta-ink);
-font-weight: 700;
-text-decoration: none;
-text-shadow: var(--pv-meta-halo);
-}
-.pv-artist .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
-.pv-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
-.pv-tag {
-padding: 4px 10px;
-border-radius: var(--radius-m);
-background: var(--surface-2);
-border: 1px solid var(--border);
-color: var(--text-2);
-font-size: var(--fs-s);
-font-weight: 600;
-letter-spacing: 0.04em;
-text-transform: uppercase;
-max-width: 100%;
-overflow: hidden;
-text-overflow: ellipsis;
-white-space: nowrap;
-}
 /* - Пустое состояние - */
 .pv-root--empty .pv-scroll { display: flex; }
 .pv-empty {
@@ -365,25 +200,15 @@ text-align: center;
 .pv-empty-art svg { width: clamp(48px, 16vw, 72px); height: clamp(48px, 16vw, 72px); }
 .pv-empty-text { color: var(--text-2); font-size: var(--fs-m); max-width: 32ch; }
 .pv-empty-cta { max-width: 260px; width: 100%; }
-/* - Тиры производительности - */
+/* - Тиры производительности (оболочка) - */
 [data-perf="mid"] .pv-bg-aurora { animation-duration: 24s; }
 [data-perf="low"] .pv-bg-aurora { animation: none; opacity: 0.18; }
-[data-perf="low"] .pv-cover .eq { filter: none; }
-[data-perf="low"] .pv-cover .eq i { animation: none; transform: scaleY(0.55); }
-[data-perf="low"] .pv-cover { box-shadow: var(--shadow-1); }
-[data-perf="low"] .pv-title.is-marquee .pv-title-track { animation: none; }
-[data-perf="low"] .pv-title,
-[data-perf="low"] .pv-artist,
-[data-perf="low"] .pv-artist .credit-link,
-[data-perf="low"] .pv-artist .credit-sep,
-[data-perf="low"] .pv-artist .credit-ft,
 [data-perf="low"] .pv-head-title { text-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
-.pv-bg-aurora, .pv-cover .eq i { animation: none; }
-.pv-title.is-marquee .pv-title-track { animation: none; }
+.pv-bg-aurora { animation: none; }
 .pv-root * { transition-duration: 1ms !important; }
 }
-/* - Планшет: обложка слева, контролы справа - */
+/* - Планшет: сетка сцены (обложку ставит player-cover.css) - */
 @media (min-width: 760px) {
 .pv-stage {
 max-width: 860px;
@@ -393,8 +218,75 @@ gap: var(--space-4) var(--space-8);
 align-items: center;
 align-content: safe center;
 }
-.pv-cover-wrap { grid-row: 1 / span 5; max-width: none; }
 .pv-stage > :not(.pv-cover-wrap) { grid-column: 2; }
-.pv-info { align-items: flex-start; text-align: left; }
-.pv-tags { justify-content: flex-start; }
+}
+/* - ПК (≥1024px): две равные половины экрана.
+Левая — обложка по центру, правая — колонка управления.
+Токены половин живут здесь; геометрию обложки владеет
+player-cover.css, типографику — player-info.css, контролы —
+player-controls.css (каждый лист со своими селекторами). - */
+@media (min-width: 1024px) {
+.pv-root {
+--pv-pane-w: min(560px, 100%);
+--pv-pane-gap: clamp(32px, 4vw, 72px);
+--pv-stage-max: 1760px;
+--pv-title-size: clamp(28px, 2.4vw, 42px);
+--play-btn: clamp(64px, 4.6vw, 84px);
+--ctrl-btn: clamp(48px, 3.2vw, 60px);
+}
+:root[data-density="compact"] .pv-root {
+--pv-pane-w: min(520px, 100%);
+--pv-title-size: clamp(24px, 2vw, 34px);
+--play-btn: 64px;
+--ctrl-btn: 48px;
+}
+:root[data-density="comfortable"] .pv-root {
+--pv-pane-w: min(600px, 100%);
+--pv-title-size: clamp(30px, 2.6vw, 46px);
+--play-btn: clamp(72px, 5vw, 92px);
+--ctrl-btn: clamp(52px, 3.6vw, 64px);
+}
+.pv-scroll { display: flex; flex-direction: column; }
+.pv-stage {
+position: relative;
+flex: 0 0 auto;
+margin: auto;
+width: 100%;
+max-width: var(--pv-stage-max);
+grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+column-gap: var(--pv-pane-gap);
+row-gap: var(--space-5);
+padding: var(--space-4) var(--space-8) var(--space-6);
+}
+/* Тонкая разделительная линия между половинами */
+.pv-stage::before {
+content: '';
+position: absolute;
+top: 6%;
+bottom: 6%;
+left: 50%;
+width: 1px;
+pointer-events: none;
+background: linear-gradient(180deg, transparent, var(--border-strong) 28%, var(--border-strong) 72%, transparent);
+opacity: .55;
+}
+.pv-stage > :not(.pv-cover-wrap) {
+width: 100%;
+max-width: var(--pv-pane-w);
+justify-self: center;
+animation: pv-pane-in .5s var(--ease) backwards;
+}
+.pv-stage > :nth-child(2) { animation-delay: .05s; }
+.pv-stage > :nth-child(3) { animation-delay: .12s; }
+.pv-stage > :nth-child(4) { animation-delay: .19s; }
+.pv-stage > :nth-child(5) { animation-delay: .26s; }
+.pv-stage > :nth-child(6) { animation-delay: .33s; }
+}
+@keyframes pv-pane-in {
+from { opacity: 0; transform: translateY(14px); }
+to { opacity: 1; transform: none; }
+}
+[data-perf="low"] .pv-stage > :not(.pv-cover-wrap) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+.pv-stage > :not(.pv-cover-wrap) { animation: none; }
 }

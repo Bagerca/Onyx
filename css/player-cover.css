@@ -1,0 +1,146 @@
+
+/* ============================================================
+ONYX · Player Cover — обложка и контурный пульс.
+Выделено из player-screen.css: файл отвечал сразу за оболочку,
+обложку и инфо. Здесь ТОЛЬКО обложка и её эффекты, включая
+собственные тиры, reduced-motion и планшетную правку — так
+каскад не спорит с оболочкой (лист грузится после неё).
+SAFE-ЗОНА (фикс среза сверху): эффект живёт ЗА пределами бокса
+обложки — canvas уходит на --pv-pulse-outset, свечение имеет
+внешнюю тень, пружина масштаба добавляет рост кромки, lift
+поднимает вверх. Раньше под это не резервировалось места, и
+.pv-scroll (overflow-y:auto) резал всё по своей padding-box
+прямо под шапкой. Теперь .pv-cover-wrap несёт padding =
+--pv-safe, а max-width увеличен ровно на две safe-зоны —
+обложка не уменьшается, эффект целиком внутри раскладки.
+ПОРЯДОК СЛОЁВ внутри .pv-cover-pulse:
+z1 .pv-cover       арт со своей тёмной тенью
+z2 .pv-pulse-rim   неоновый кант по кромке (inset-тень)
+z3 .pv-pulse-glow  внешнее свечение; фон ПРОЗРАЧЕН, тень
+рисуется только снаружи и не кроет арт,
+но лежит НАД тёмной тенью обложки —
+раньше свет лежал под ней и гасился ею
+z4 canvas.pv-pulse дуги, кометный хвост, бегущие волны, головы
+will-change включается только классом .is-live (пока идёт
+анимация) — в покое композиторные слои не держим.
+Наклон живёт на ВНЕШНЕМ wrap (player/cover.js), пульс — на
+внутреннем .pv-cover-pulse: transform'ы композируются.
+НОВОЕ (ПК ≥1024px): обложка ≈1.5× мобильного канона и стоит
+ПО ЦЕНТРУ ЛЕВОЙ ПОЛОВИНЫ экрана (justify/align-self:center в
+первой колонке сцены). Размер течёт от ширины половины и высоты
+вьюпорта, потолок держит «полтора раза»; плотность уважается.
+============================================================ */
+/* - Обложка + безопасная зона эффекта - */
+.pv-cover-wrap {
+--pv-pulse-w: clamp(2px, 0.7vw, 3px);
+--pv-pulse-outset: clamp(13px, 3.8vw, 18px);
+/* запас на рост кромки от scale (≤5.8%) + lift (≤3px) + рост outset */
+--pv-safe: calc(var(--pv-pulse-outset) + 15px);
+width: 100%;
+max-width: calc(var(--player-cover) + var(--pv-safe) * 2);
+padding: var(--pv-safe);
+align-self: center;
+transition: transform var(--motion-med) var(--ease);
+will-change: transform;
+}
+/* Внутренняя обёртка пульса: scale + lift + покачивание пишет
+coverPulse/motion.js. isolation держит локальный стек даже
+когда will-change снят. */
+.pv-cover-pulse {
+position: relative;
+width: 100%;
+isolation: isolate;
+}
+.pv-cover-pulse.is-live { will-change: transform; }
+.pv-cover-pulse.is-live .pv-pulse-glow,
+.pv-cover-pulse.is-live .pv-pulse-rim { will-change: opacity; }
+/* Неоновый кант по кромке: вспыхивает на удар. Только opacity. */
+.pv-pulse-rim {
+position: absolute;
+inset: 0;
+z-index: 2;
+border-radius: var(--radius-xl);
+box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 18px var(--accent-glow);
+opacity: 0;
+pointer-events: none;
+}
+/* Внешнее свечение. Фон прозрачен → внешняя тень рисуется только
+за пределами бокса и НЕ перекрывает artwork. Дальний радиус
+умеренный: широкий ореол рисует canvas, а DOM-слой добавляет
+мягкую ауру и не выходит за safe-зону. */
+.pv-pulse-glow {
+position: absolute;
+inset: 0;
+z-index: 3;
+border-radius: var(--radius-xl);
+background: transparent;
+box-shadow:
+0 0 0 1px var(--accent-soft),
+0 0 12px 1px var(--accent-glow);
+opacity: 0;
+pointer-events: none;
+}
+/* Canvas-оверлей СОСЕД обложки: у .pv-cover overflow:hidden,
+здесь ореол не обрезается. Явные width/height обязательны —
+canvas — replaced-элемент, inset один ширину не задаёт. */
+.pv-pulse {
+position: absolute;
+inset: calc(-1 * var(--pv-pulse-outset));
+width: calc(100% + var(--pv-pulse-outset) * 2);
+height: calc(100% + var(--pv-pulse-outset) * 2);
+z-index: 4;
+pointer-events: none;
+}
+.pv-cover {
+position: relative;
+z-index: 1;
+width: 100%;
+aspect-ratio: 1;
+border-radius: var(--radius-xl);
+overflow: hidden;
+background: var(--surface-2);
+border: 1px solid var(--border-strong);
+box-shadow: var(--shadow-2);
+}
+.pv-cover img {
+position: absolute;
+inset: 0;
+width: 100%;
+height: 100%;
+max-width: none !important;
+max-height: none !important;
+object-fit: cover;
+object-position: center;
+}
+.pv-cover-ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
+.pv-cover-ph svg { width: 30%; height: 30%; }
+/* - Тиры производительности - */
+[data-perf="low"] .pv-cover-wrap { will-change: auto; }
+[data-perf="low"] .pv-cover-pulse { will-change: auto; }
+[data-perf="low"] .pv-pulse-glow,
+[data-perf="low"] .pv-pulse-rim { display: none; }
+[data-perf="low"] .pv-cover { box-shadow: var(--shadow-1); }
+@media (prefers-reduced-motion: reduce) {
+.pv-pulse-glow, .pv-pulse-rim { display: none; }
+.pv-cover-wrap { transition: none; }
+}
+/* - Планшет: обложка слева, контролы справа - */
+@media (min-width: 760px) {
+.pv-cover-wrap { grid-row: 1 / span 5; max-width: none; }
+}
+/* - ПК (≥1024px): обложка ≈1.5× и по центру левой половины.
+max-width снова ограничен safe-зоной (планшетное none здесь
+переопределяется), justify/align-self:center ставят её в центр
+первой колонки сцены. Размер уважает плотность. - */
+@media (min-width: 1024px) {
+.pv-root { --player-cover: clamp(320px, min(38vw, 64dvh), 560px); }
+:root[data-density="compact"] .pv-root { --player-cover: clamp(300px, min(34vw, 58dvh), 500px); }
+:root[data-density="comfortable"] .pv-root { --player-cover: clamp(340px, min(40vw, 68dvh), 600px); }
+.pv-cover-wrap {
+grid-column: 1;
+grid-row: 1 / span 5;
+justify-self: center;
+align-self: center;
+max-width: calc(var(--player-cover) + var(--pv-safe) * 2);
+}
+}

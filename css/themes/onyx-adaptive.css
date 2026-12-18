@@ -1,0 +1,41 @@
+/* ============================================================
+ONYX · Слой 2 — СКИН «Onyx Adaptive». Только присвоения токенам.
+Поверхности/тексты/семантика — как у Onyx Green (единый каркас).
+Акцент здесь НЕЙТРАЛЬНЫЙ: это цвет «всего приложения кроме
+плеера/альбома/артиста». Персональный акцент трека/обложки
+приходит поверх инлайн-переменными на скоупе экрана
+(utils/accentPalette.js → applyAccentVars): --accent,
+--accent-neon, --on-accent, --accent-soft, --accent-glow.
+--glow-accent ссылается на --accent-glow через var() —
+обновляется сам, отдельно его переопределять не нужно.
+Dark: светлый графит #D6D6DC (контраст к фону ≈ 13.9:1, AAA).
+Light: тёмный графит #3F3F46 (контраст к белому ≈ 9.7:1, AAA).
+============================================================ */
+[data-theme="onyx-adaptive"][data-mode="dark"] {
+--bg: #0A0A0B; --surface-1: #131316; --surface-2: #1A1A1F; --surface-3: #232329;
+--border: rgba(255,255,255,0.08); --border-strong: rgba(255,255,255,0.16);
+--text-1: #F4F4F5; --text-2: #9B9BA3; --text-3: #63636B;
+--accent: #D6D6DC; --accent-neon: #E9E9EF; --on-accent: #0A0A0B;
+--accent-soft: rgba(214,214,220,0.12); --accent-glow: rgba(214,214,220,0.30);
+--danger: #FF4D5E; --danger-soft: rgba(255,77,94,0.14);
+--warning: #FFB020; --warning-soft: rgba(255,176,32,0.14);
+--info: #4DA3FF; --info-soft: rgba(77,163,255,0.14);
+--success: #2EE59D; --success-soft: rgba(46,229,157,0.14);
+--scrim: rgba(5,5,6,0.72); --shadow-1: 0 4px 16px rgba(0,0,0,0.4);
+--shadow-2: 0 12px 40px rgba(0,0,0,0.55); --glow-accent: 0 0 24px var(--accent-glow);
+--track-fill: var(--surface-3); color-scheme: dark;
+}
+[data-theme="onyx-adaptive"][data-mode="light"] {
+--bg: #F2F2EF; --surface-1: #FAFAF8; --surface-2: #FFFFFF; --surface-3: #E7E7E2;
+--border: rgba(16,16,18,0.10); --border-strong: rgba(16,16,18,0.20);
+--text-1: #101012; --text-2: #55555E; --text-3: #8A8A93;
+--accent: #3F3F46; --accent-neon: #52525B; --on-accent: #FFFFFF;
+--accent-soft: rgba(63,63,70,0.10); --accent-glow: rgba(63,63,70,0.22);
+--danger: #D62839; --danger-soft: rgba(214,40,57,0.10);
+--warning: #B26A00; --warning-soft: rgba(178,106,0,0.12);
+--info: #1D6FD1; --info-soft: rgba(29,111,209,0.10);
+--success: #178A5B; --success-soft: rgba(23,138,91,0.12);
+--scrim: rgba(20,20,22,0.45); --shadow-1: 0 4px 16px rgba(20,20,22,0.10);
+--shadow-2: 0 12px 40px rgba(20,20,22,0.18); --glow-accent: 0 0 20px var(--accent-glow);
+--track-fill: var(--surface-3); color-scheme: light;
+}

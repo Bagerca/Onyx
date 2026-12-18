@@ -1,0 +1,154 @@
+/* ============================================================
+ONYX · Player Info — заголовок, авторство, чипы.
+Выделено из player-screen.css (файл смешивал оболочку, обложку
+и инфо). Здесь только текстовый блок под обложкой, его тиры,
+reduced-motion и планшетное выравнивание.
+ЗАГОЛОВОК: одна строка; не влезает — бежит (бесшовный цикл на
+дубликате, пауза в начале, вход/выход через градиентные кромки).
+Движение ведёт player/title.js; reduced-motion и [data-perf="low"]
+оставляют статичный градиентный хвост.
+ФИКС «ЧЁРТОЧКА ПОД АВТОРОМ»: подчёркивание убрано полностью —
+прозрачный декор всё равно отбрасывал text-shadow.
+Разделители соавторов и «Ft.» — серые: зелёные только имена.
+Токены --pv-title-fade / --pv-meta-ink / --pv-meta-halo приходят
+с .pv-root (player-screen.css) по наследованию.
+НОВОЕ (ПК ≥1024px): типографика правой половины крупнее —
+заголовок от --pv-title-size (токен сцены), авторство и чипы
+подняты на ступень, чтобы колонка управления читалась с
+дистанции монитора. Бегущая строка продолжает работать:
+title.js меряет фактическую ширину после догрузки шрифтов.
+============================================================ */
+.pv-info {
+display: flex;
+flex-direction: column;
+align-items: center;
+gap: var(--space-1);
+text-align: center;
+width: 100%;
+min-width: 0;
+}
+/* Заголовок: одну строку и структуру (.pv-title-track / .pv-title-text)
+строит player/title.js — он же решает, бежит строка или стоит. */
+.pv-title {
+font-family: var(--font-display);
+font-weight: 700;
+font-size: var(--fs-2xl);
+line-height: 1.22;
+display: block;
+width: 100%;
+max-width: 100%;
+min-width: 0;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: clip;
+overflow-wrap: normal;
+word-break: keep-all;
+text-shadow: 0 1px 3px var(--scrim);
+}
+.pv-title-track { display: inline-flex; align-items: baseline; }
+.pv-title-text { flex: none; }
+.pv-title-text + .pv-title-text { margin-left: var(--pv-title-gap, var(--space-8)); }
+/* Движение запрещено (reduced-motion / low-тир): статичный хвост */
+.pv-title.is-overflow {
+text-align: start;
+-webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+}
+/* Бегущая строка: вход справа, выход слева — обе кромки мягкие.
+Дубликат текста даёт бесшовный цикл: сдвиг ровно на ширину
+оригинала + зазор, и в момент перезапуска картинка идентична. */
+.pv-title.is-marquee {
+text-align: start;
+-webkit-mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+mask-image: linear-gradient(90deg, transparent 0, #000 calc(var(--pv-title-fade) * 0.2), #000 calc(100% - var(--pv-title-fade)), transparent 100%);
+}
+.pv-title.is-marquee .pv-title-track {
+animation: pv-title-run var(--pv-title-dur, 14s) linear infinite;
+will-change: transform;
+}
+.pv-title.is-paused .pv-title-track { animation-play-state: paused; }
+@keyframes pv-title-run {
+0%, 16% { transform: translate3d(0, 0, 0); }
+100%    { transform: translate3d(calc(-1 * var(--pv-title-shift, 0px)), 0, 0); }
+}
+.pv-artist {
+color: var(--text-2);
+font-weight: 600;
+font-size: var(--fs-m);
+max-width: 100%;
+text-shadow: var(--pv-meta-halo);
+}
+/* Имена авторов — тач-цели, БЕЗ подчёркивания. */
+.pv-artist .credit-link {
+display: inline-block;
+padding: 2px 4px;
+margin: -2px 0;
+border: 0;
+border-radius: var(--radius-s);
+background: transparent;
+color: var(--accent);
+font: inherit;
+font-weight: 700;
+cursor: pointer;
+text-decoration: none;
+-webkit-tap-highlight-color: transparent;
+touch-action: manipulation;
+text-shadow: var(--pv-meta-halo);
+transition:
+color var(--motion-fast) var(--ease),
+background-color var(--motion-fast) var(--ease),
+transform var(--motion-fast) var(--ease);
+}
+/* Только настоящий курсор: на тач-экране :hover залипал после тапа. */
+@media (hover: hover) {
+.pv-artist .credit-link:hover { background: var(--accent-soft); }
+}
+.pv-artist .credit-link:active { transform: scale(0.95); background: var(--accent-soft); }
+.pv-artist .credit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Разделители — серые: зелёные только сами имена */
+.pv-artist .credit-sep,
+.pv-artist .credit-ft {
+color: var(--pv-meta-ink);
+font-weight: 700;
+text-decoration: none;
+text-shadow: var(--pv-meta-halo);
+}
+.pv-artist .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
+.pv-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
+.pv-tag {
+padding: 4px 10px;
+border-radius: var(--radius-m);
+background: var(--surface-2);
+border: 1px solid var(--border);
+color: var(--text-2);
+font-size: var(--fs-s);
+font-weight: 600;
+letter-spacing: 0.04em;
+text-transform: uppercase;
+max-width: 100%;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+/* - Тиры производительности - */
+[data-perf="low"] .pv-title.is-marquee .pv-title-track { animation: none; }
+[data-perf="low"] .pv-title,
+[data-perf="low"] .pv-artist,
+[data-perf="low"] .pv-artist .credit-link,
+[data-perf="low"] .pv-artist .credit-sep,
+[data-perf="low"] .pv-artist .credit-ft { text-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+.pv-title.is-marquee .pv-title-track { animation: none; }
+}
+/* - Планшет: инфо слева по левому краю правой колонки - */
+@media (min-width: 760px) {
+.pv-info { align-items: flex-start; text-align: left; }
+.pv-tags { justify-content: flex-start; }
+}
+/* - ПК (≥1024px): крупная типографика правой половины - */
+@media (min-width: 1024px) {
+.pv-title { font-size: var(--pv-title-size, var(--fs-2xl)); }
+.pv-artist { font-size: var(--fs-l); }
+.pv-tags { margin-top: var(--space-3); gap: var(--space-3); }
+.pv-tag { font-size: var(--fs-s); padding: 6px 14px; }
+}

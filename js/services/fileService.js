@@ -22,6 +22,14 @@ write/getFile/arrayBuffer бросают InvalidStateError/NotFoundError.
 · rename: запись нового имени с одним stale-повтором;
 · если все попытки исчерпаны — код overwriteUnsupported, и
   saveFlow честно сохраняет копию (работа не теряется).
+НОВОЕ (фикс «рескан не чинит треки»): трек считается годным к
+пропуску только если файл НЕ изменился И теги уже прочитаны
+(tagsOk). Раньше «size+mtime совпали» означало «теги хорошие»,
+поэтому трек, чьё чтение тегов было прервано/отменено (рескан
+во время очереди) или упало, навсегда оставался с именем файла
+вместо названия и «Неизвестный исполнитель» — рескан его пропускал.
+Теперь такие треки попадают в fresh и очередь чтения добирает их;
+полный сброс библиотеки больше не нужен.
 Прочее сохранено: SAF-first, частичное чтение head, rename с
 переносом id в Store/IndexedDB/коллекциях, реестр картинок-аватаров.
 ============================================================ */
@@ -292,19 +300,29 @@ if (entries.length >= CAP) toast(t('toast.scanCap'), 'warning');
 store.setScan({ status: 'scanning', total: entries.length, done: 0, error: null });
 const old = new Map(store.get().library.tracks.map(tr => [tr.id, tr]));
 const tracks = [], fresh = [];
+let requeued = 0;
 for (const e of entries) {
 const file = e.file, size = file ? file.size : e.size, mtime = file ? file.lastModified : e.mtime;
 const id = hashId(kind + ':' + e.path), prev = old.get(id);
 const unchanged = prev && prev.size === size && prev.mtime === mtime;
+/* Теги могли быть не дочитаны (очередь прервана/упала) — такой
+трек нужно ДОЧИТАТЬ, даже если файл не менялся. */
+const needsTags = !prev || !prev.tagsOk;
 const track = unchanged ? { ...prev, uri: e.uri || prev.uri } : {
 id, path: e.path, name: file ? file.name : e.name, ext: extOf(e.name || e.path), size, mtime, source: kind,
-title: baseName(file ? file.name : e.name), artist: '', album: '', year: '', genre: '', duration: 0, coverKey: null, addedAt: Date.now(), uri: e.uri || null
+title: baseName(file ? file.name : e.name), artist: '', album: '', year: '', genre: '', duration: 0, coverKey: null, addedAt: Date.now(), uri: e.uri || null,
+tagsOk: false
 };
-tracks.push(track); if (!unchanged) fresh.push(track);
+tracks.push(track);
+if (!unchanged || needsTags) {
+fresh.push(track);
+if (unchanged && needsTags) requeued++;
+}
 }
 store.setTracks(tracks, { kind, name });
 await db.tracks.clear(); await db.tracks.putMany(tracks); await db.kv.set('source', { kind, name });
 store.setScan({ status: 'idle', done: entries.length });
+if (requeued) console.log('[FS] рескан добирает теги у неизменённых, но непрочитанных треков:', requeued);
 if (fresh.length) { const ts = await import('./tagService.js'); ts.startQueue(fresh); }
 return tracks.length;
 }
@@ -435,7 +453,7 @@ if (perm !== 'granted') throw unsupported('overwriteUnsupported');
 const name = fileNameOf(track.path);
 let done = false, lastErr = null;
 /* Три стратегии с ПЕРЕ-получением хэндла: устаревшее состояние
- lived на старом хэндле/снимке, свежий lookup его не наследует. */
+lived на старом хэндле/снимке, свежий lookup его не наследует. */
 for (let attempt = 0; attempt < 3 && !done; attempt++) {
 try {
 let fh;

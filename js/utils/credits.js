@@ -2,20 +2,32 @@
 ONYX · Авторство как теги, а не строка.
 Разбор legacy-строк ("A, B feat. C") в структуру, композиция
 обратно для отображения/записи.
-Рендер строки авторства: соавторы через зелёную запятую,
-фитующие — через зелёное «Ft.»
-УНИФИКАЦИЯ: индекс подсказок теперь живёт ТОЛЬКО здесь.
-· мёртвые buildIndexes/suggestArtists/suggestAlbums/collabsFor
-(никто не звал) удалены;
-· живая реализация из editorView (buildIndex/suggestFrom/collabs)
-перенесена сюда дословно: buildLibraryIndex / suggestFromIndex /
-collabsFromIndex. editorView подключится в партии C;
-· views/editor/suggestions.js удалён как третий дубль.
-НОВОЕ: creditsHtml(track, { link:true }) — имена авторов и
-фитующих рендерятся кнопками [data-artist] (ключ = нормализованное
-имя, тот же, что у collectionService.artists()). Потребитель
-делегированием открывает профиль исполнителя. Без link разметка
-байт-в-байт прежняя — остальные экраны не затронуты.
+Рендер строки авторства: соавторы через запятую, фитующие —
+через «Ft.» (цвет берётся из токенов темы).
+УНИФИКАЦИЯ: индекс подсказок живёт ТОЛЬКО здесь
+(buildLibraryIndex / suggestFromIndex / collabsFromIndex).
+ФИКС «СЪЕДЕННАЯ СКОБКА В ФИТАХ»: parseArtistString вырезал
+ВСЕ закрывающие скобки из хвоста — /.replace(/[\)\]]/g,' ')/.
+Из-за этого «A feat. 重音テト (Kasane Teto)» превращалось в
+«A feat. 重音テト (Kasane Teto» и в таком виде УЕЗЖАЛО В ФАЙЛ
+при сохранении редактора. Теперь снимается РОВНО ОДНА скобка
+и только если она закрывает обёртку маркера — «(feat. …)» /
+«[feat. …]» / «{feat. …}». Скобки внутри имени неприкосновенны.
+ФИКС «ЛОЖНЫЙ МАКЕР»: прежний /feat\.?|ft\.?|featuring/i искал
+подстроку без границ слова и резал «Taylor Swift» на «Taylor Swi»
++ пустой фит (ft внутри Swift), «Kraftwerk» и т.п. Маркер теперь
+обязан стоять в начале строки или после разделителя и иметь
+границу слова; «ft.Имя» без пробела по-прежнему распознаётся.
+Повторные маркеры в хвосте («A feat. B feat. C») собираются в
+общий список фитов, а не склеиваются в одно имя.
+САМО-ЛЕЧЕНИЕ: parseCredits отдаёт приоритет ЖИВОЙ строке artist
+над сохранённым массивом artists/featured — библиотеки, разобранные
+старым парсером, пересобирают имена корректно без миграции и без
+повторного чтения тегов. ВАЖНО: если трек уже БЫЛ сохранён со
+срезанной скобкой, символа нет в самом файле — такой тег нужно
+поправить в редакторе вручную, парсер его не восстановит.
+Прочие потребители (collectionService.artists, tagReader.creditsPatch,
+editorView, trackCard) не меняются — правило разбора одно здесь.
 ============================================================ */
 import { esc } from './helpers.js';
 import { t } from './strings.js';
@@ -30,26 +42,48 @@ seen.add(key); out.push(name);
 }
 return out;
 }
-/* Имена через запятую / & / + / x — но не трогаем части имён */
+/* Имена через запятую / ; / & / + / x — но «+» перед цифрой это
+часть ника («Aiobahn +81», «+81»), а не разделитель соавторов. */
 export function splitNames(str) {
-return dedupeNames(String(str || '').split(/\s*(?:,|;|&|\+|\bx\b)\s*/i));
+return dedupeNames(String(str || '').split(/\s*(?:,|;|&|\+(?!\d)|\bx\b)\s*/i));
 }
 /* Альбомы через " / " или ";" — "AC/DC" без пробелов не режем */
 export function splitAlbums(str) {
 return dedupeNames(String(str || '').split(/\s+\/\s+|;/));
 }
+/* Маркер фитов: начало строки ИЛИ разделитель перед ним, граница
+слова после, необязательная точка и пробелы. Группа 1 — разделитель
+(по нему понимаем, есть ли скобка-обёртка, которую надо закрыть). */
+const FEAT_RE = /(^|[\s(\[{,;|])(?:featuring|feat|ft)\b\.?\s*/i;
+const WRAP_CLOSE = { '(': ')', '[': ']', '{': '}' };
 export function parseArtistString(str) {
 const s = String(str || '').trim();
 if (!s) return { artists: [], featured: [] };
-const m = s.match(/(?:feat\.?|ft\.?|featuring)\s*/i);
+const m = FEAT_RE.exec(s);
 if (!m) return { artists: splitNames(s), featured: [] };
-const before = s.slice(0, m.index).replace(/[\(\[\s,]+$/g, '');
-const after = s.slice(m.index + m[0].length).replace(/[\)\]]/g, ' ').trim();
-return { artists: splitNames(before), featured: splitNames(after) };
+const delim = m[1] || '';
+const head = s.slice(0, m.index);
+let tail = s.slice(m.index + m[0].length).trim();
+/* Снимаем ТОЛЬКО закрывающую скобку-обёртку «(feat. …)».
+Скобки внутри имени («重音テト (Kasane Teto)») не трогаем. */
+const close = WRAP_CLOSE[delim];
+if (close && tail.endsWith(close)) tail = tail.slice(0, -1).trim();
+/* Повторные маркеры в хвосте — тоже фиты (хвост строго короче). */
+const rest = tail ? parseArtistString(tail) : { artists: [], featured: [] };
+return {
+artists: splitNames(head),
+featured: dedupeNames([...rest.artists, ...rest.featured]),
+};
 }
 export function parseCredits(track) {
-const artists = Array.isArray(track?.artists) && track.artists.length ? track.artists.slice() : parseArtistString(track?.artist).artists;
-const featured = Array.isArray(track?.featured) && track.featured.length ? track.featured.slice() : parseArtistString(track?.artist).featured;
+/* Живая строка artist — источник правды: сохранённый массив мог
+быть разрезан старым парсером (скобка/плюс/ложный маркер). */
+const raw = String(track?.artist || '').trim();
+const parsed = raw ? parseArtistString(raw) : null;
+const storedArtists = Array.isArray(track?.artists) && track.artists.length ? track.artists.slice() : [];
+const storedFeatured = Array.isArray(track?.featured) && track.featured.length ? track.featured.slice() : [];
+const artists = (parsed && parsed.artists.length) ? parsed.artists : storedArtists;
+const featured = (parsed && parsed.featured.length) ? parsed.featured : storedFeatured;
 const albums = Array.isArray(track?.albums) && track.albums.length ? track.albums.slice() : splitAlbums(track?.album);
 return { artists: dedupeNames(artists), featured: dedupeNames(featured), albums: dedupeNames(albums) };
 }
@@ -98,9 +132,8 @@ return `<span class="credits">${html}</span>`;
 }
 /* ============================================================
 Индекс подсказок редактора — ЕДИНСТВЕННАЯ реализация.
-Дословный перенос живой логики editorView: те же структуры
-(Map key→{name,count}, cooc Map key→Map), тот же порядок
-сортировки (count desc, затем localeCompare ru) и контракт
+Структуры: Map key→{name,count}, cooc Map key→Map; порядок
+сортировки count desc, затем localeCompare ru; контракт
 подсказки {name, count, isNew}.
 ============================================================ */
 /** Индекс библиотеки: авторы, альбомы, кто с кем уже записан. */

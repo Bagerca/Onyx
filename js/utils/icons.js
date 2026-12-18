@@ -3,6 +3,9 @@ ONYX · Единый источник SVG. currentColor → наследуют �
 Язык форм: скругленные квадраты, без кругов.
 НОВОЕ: locate — прицел для кнопки «найти играющий трек»
 (скруглённый квадрат + центральный квадрат + 4 риски).
+НОВОЕ (адаптивная тема): eyedropper — пипетка (выбор цвета
+с обложки), palette — палитра (пустой свотч цвета трека).
+Точки палитры — скруглённые квадраты, язык форм соблюдён.
 ============================================================ */
 const S = (inner, filled = false) =>
 `<svg viewBox="0 0 24 24" ${filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'} aria-hidden="true">${inner}</svg>`;
@@ -49,7 +52,9 @@ edit: S('<path d="M4 20h4L20 8l-4-4L4 16v4z"/><path d="M13 7l4 4"/>'),
 scissors: S('<rect x="3" y="4" width="5" height="5" rx="2"/><rect x="3" y="15" width="5" height="5" rx="2"/><path d="M8 7l12 10"/><path d="M8 17L20 7"/>'),
 wave: S('<path d="M3 12h2"/><path d="M7 8v8"/><path d="M11 5v14"/><path d="M15 9v6"/><path d="M19 7v10"/><path d="M22 12h-1"/>'),
 tag: S('<path d="M3 5a2 2 0 0 1 2-2h6l10 10-8 8L3 11V5z"/><rect x="7" y="7" width="3" height="3" rx="1"/>'),
-copy: S('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>')
+copy: S('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>'),
+eyedropper: S('<path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/>'),
+palette: S('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2 0-1.1.9-2 2-2h2.2A3.8 3.8 0 0 0 21 10.7C20.5 6.4 16.6 3 12 3z"/><rect x="6.5" y="10" width="2.6" height="2.6" rx="0.9"/><rect x="10.7" y="6.5" width="2.6" height="2.6" rx="0.9"/><rect x="14.9" y="10" width="2.6" height="2.6" rx="0.9"/>')
 };
 export function icon(name, cls = '') {
 const svg = icons[name] || icons.info;

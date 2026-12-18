@@ -1,12 +1,29 @@
 /* ============================================================
-ONYX · Компоненты / 3 · Списки и спектр.
+ONYX · Компоненты / 3 · Списки и индикатор играющего трека.
 Виртуальный список (.vlist*), канон строки трека (.track-row*,
 .track-cover/.track-meta/.track-dur/.track-more), авторство
-(.credits*), индикатор спектра (.eq*) — слои на композиторе.
-ФИКС «найти играющий трек»: подсветка больше НЕ масштабирует
-строку и НЕ светится наружу — .vlist режет overflow-x:hidden,
-отсюда были боковые срезы. Кольцо и свечение живут строго
-внутри строки (inset box-shadow), анимируется только opacity.
+(.credits*), индикатор (.eq*) — слои на композиторе.
+
+ИНДИКАТОР: пульсирующая точка. Габарит контейнера = --pulse-dot
+и это ПОЛНЫЙ размер эффекта: ядро, ореол и кольца целиком
+внутри квадрата. Ничего не выходит за контейнер → скролл-
+контейнер (.vlist режет обе оси) не срезает волны на кромках.
+
+КАЧЕСТВО: каждый слой свёрстан в своём МАКСИМАЛЬНОМ размере,
+драйвер анимирует scale только ВНИЗ (0.26…1.0). Апскейла
+растеризованной текстуры нет — на пике слой ровно 1:1 и остаётся
+резким. Кольцо — мягкая радиальная полоса-градиент, а не border:
+при уменьшении держит форму и не истончается в нитку.
+  .pd-core — ядро: размер дышит от бас-огибающей;
+  .pd-halo — ореол: радиус от общего уровня, яркость от баса/удара;
+  .pd-wave — кольца: расходятся на удар, сила = сила удара.
+will-change включает драйвер классом .is-live и снимает в покое.
+Покой (пауза / mute / громкость 0): маленькая тусклая точка.
+low-тир и prefers-reduced-motion: статичная точка без колец.
+
+ФИКС «найти играющий трек»: подсветка НЕ масштабирует строку и
+НЕ светится наружу — кольцо и свечение живут строго внутри
+строки (inset box-shadow), анимируется только opacity.
 ============================================================ */
 .vlist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; border-radius: var(--radius-l); }
 .view > .vlist { padding-bottom: var(--mini-inset, 0px); }
@@ -38,27 +55,73 @@ flex: none; overflow: hidden; display: flex; align-items: center; justify-conten
 .credit-album { color: var(--text-3); }
 .credit-dot { color: var(--text-3); margin: 0 0.35em; }
 .track-row.is-current .credit-sep, .track-row.is-current .credit-ft { text-shadow: 0 0 8px var(--accent-glow); }
-/* --- Спектр: слои на композиторе, градиент не перерисовывается --- */
-.eq { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 16px; width: 20px; flex: none;
---bass: 0; transform: scale(calc(1 + var(--bass) * 0.07)); transition: transform 90ms linear; will-change: transform; }
-.eq::before { content: ''; position: absolute; inset: -55% -45%; pointer-events: none; border-radius: 50%;
-background: radial-gradient(closest-side, var(--accent-glow), transparent 72%);
-opacity: calc(var(--bass) * 0.95); transition: opacity 90ms linear; will-change: opacity; }
-.eq i { position: relative; flex: 1 1 0; min-width: 2px; height: 100%; border-radius: 2px; background: var(--track-fill); overflow: hidden; }
-.eq i::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 100%;
-transform-origin: bottom; transform: scaleY(var(--v, 0.16)); transition: transform 80ms linear, opacity var(--motion-fast);
-background: linear-gradient(180deg, var(--accent) 0%, var(--accent-neon) 100%); box-shadow: 0 0 8px var(--accent-glow); will-change: transform; }
-[data-perf="low"] .eq::before { display: none; }
-[data-perf="low"] .eq i::before { box-shadow: none; }
-.eq:not([data-live]) i::before { animation: eq-idle 1.05s ease-in-out infinite alternate; }
-.eq:not([data-live]) i:nth-child(2)::before { animation-delay: 0.18s; }
-.eq:not([data-live]) i:nth-child(3)::before { animation-delay: 0.36s; }
-.eq:not([data-live]) i:nth-child(4)::before { animation-delay: 0.12s; }
-.eq:not([data-live]) i:nth-child(5)::before { animation-delay: 0.28s; }
-@keyframes eq-idle { from { transform: scaleY(0.2); } to { transform: scaleY(0.92); } }
-.eq.is-paused { transform: none; }
-.eq.is-paused::before { opacity: 0; }
-.eq.is-paused i::before { animation: none; transform: scaleY(0.13); opacity: 0.4; box-shadow: none; }
+
+/* --- Пульсирующая точка: только transform/opacity на композиторе --- */
+.eq {
+position: relative;
+display: grid;
+place-items: center;
+width: var(--pulse-dot);
+height: var(--pulse-dot);
+flex: none;
+overflow: visible;
+/* Слоя свёрстаны в максимальном размере; драйвер уменьшает их. */
+--pd-core: calc(var(--pulse-dot) * 0.40);
+--pd-halo: calc(var(--pulse-dot) * 0.94);
+}
+.eq > i { position: absolute; border-radius: 50%; pointer-events: none; }
+/* Ядро: градиент и тень СТАТИЧНЫ, бас меняет только scale (≤1). */
+.eq .pd-core {
+width: var(--pd-core);
+height: var(--pd-core);
+background: radial-gradient(circle at 50% 36%,
+var(--accent-neon) 0%,
+var(--accent) 56%,
+color-mix(in srgb, var(--accent) 82%, transparent) 100%);
+box-shadow: 0 0 7px var(--accent-glow);
+transform: scale(0.40);
+}
+/* Ореол: мягкий радиальный спад, анимируются scale (≤1) и opacity. */
+.eq .pd-halo {
+width: var(--pd-halo);
+height: var(--pd-halo);
+background: radial-gradient(closest-side,
+var(--accent-glow) 0%,
+color-mix(in srgb, var(--accent-glow) 55%, transparent) 46%,
+transparent 74%);
+opacity: 0;
+transform: scale(0.6);
+}
+/* Кольцо: полоса-градиент вместо border — держит форму при уменьшении
+и не превращается в мыло при масштабировании. Максимум = габарит. */
+.eq .pd-wave {
+width: var(--pulse-dot);
+height: var(--pulse-dot);
+background: radial-gradient(closest-side,
+transparent 50%,
+color-mix(in srgb, var(--accent) 40%, transparent) 62%,
+var(--accent-neon) 73%,
+color-mix(in srgb, var(--accent) 46%, transparent) 83%,
+transparent 97%);
+opacity: 0;
+transform: scale(0.26);
+}
+/* Покой: пауза, mute или нулевая громкость. */
+.eq.is-paused .pd-core,
+.eq[data-playing="0"] .pd-core { box-shadow: none; opacity: 0.5; }
+.eq.is-paused .pd-halo,
+.eq[data-playing="0"] .pd-halo,
+.eq.is-paused .pd-wave,
+.eq[data-playing="0"] .pd-wave { opacity: 0 !important; }
+/* Экономный тир: без свечения и без колец — только размер ядра. */
+[data-perf="low"] .eq .pd-core { box-shadow: none; }
+[data-perf="low"] .eq .pd-halo,
+[data-perf="low"] .eq .pd-wave { display: none; }
+@media (prefers-reduced-motion: reduce) {
+.eq .pd-wave { display: none; }
+.eq .pd-halo { display: none; }
+}
+
 /* --- «Найти играющий трек»: подсветка найденной строки ---
 Геометрия строки НЕ меняется: без scale её не режет
 overflow-x:hidden у .vlist, боковых срезов нет.

@@ -1,21 +1,35 @@
+css/collections.css
 /* ============================================================
 ONYX · Коллекции — альбомы + профили исполнителей.
-ФОН: тот же симметричный оверскан, что у плеера (player-screen.css)
-— глобальный img{max-width:100%} больше не обрезает слой справа.
-Blur запечён в картинку (utils/backdrop.js → resolveBackdrop),
-per-frame фильтров нет. Аура — --col-art-glow от доминанты обложки.
-ГЕРОЙ v2: композиция «арт → титул → кредиты → чипы → действия».
-Мобайл — центральная колонка, десктоп — арт слева.
+ФОН: симметричный оверскан, blur запечён в картинку
+(utils/backdrop.js → resolveBackdrop), per-frame фильтров нет.
+Аура — --col-art-glow от доминанты обложки.
+ГЕРОЙ: композиция «арт → титул → кредиты → чипы → действия».
+Мобайл — центральная колонка, десктоп — арт слева (CSS grid).
 АЛЬБОМ: арт-стопка (вторая «пластина» позади) + цветное отражение.
-ИСПОЛНИТЕЛЬ: БЕЗ задней пластины (.is-artist::before = none) —
-аватар читается сам по себе; остаётся только мягкое отражение.
-АВАТАР ИСПОЛНИТЕЛЯ: квадрат со скруглением (как альбом), пустой
-аватар — пунктирная тач-цель с бейджем copy: тап копирует имя
-файла, который приложение будет читать из папки музыки.
-ГОДЫ: на странице альбома больше не выводятся (чипы = треки +
-длительность); на профиле исполнителя их и не было.
+ИСПОЛНИТЕЛЬ: БЕЗ задней пластины (.is-artist::before = none).
+АВАТАР ИСПОЛНИТЕЛЯ: квадрат со скруглением, пустой аватар —
+пунктирная тач-цель с бейджем copy.
+ГОДЫ: на странице альбома не выводятся; на профиле их и не было.
 HOVER КАРТОЧКИ: без подъёма и без акцентной рамки.
-СТРОКИ: .col-row наследует вид библиотечной строки.
+СТРОКИ: .col-row — ОДИН вид для альбома и профиля исполнителя.
+Слева всегда ручка порядка + номер: список треков профиля теперь
+тоже переставляется (collectionService.reorderArtist), поэтому
+ручка настоящая на обоих экранах. Вариант .is-static удалён —
+он резервировал место под отсутствующую ручку и делал ряды
+разными. Ширина слота номера = --pulse-dot (общий токен с .eq):
+номер ↔ живая точка не сдвигают строку и не режут эффект.
+На узких экранах ручка скрыта у ОБОИХ экранов одинаково; порядок
+меняется пунктами «Выше»/«Ниже» в меню строки.
+ФИКС «ОБРЕЗАННАЯ ТЕНЬ У ИМЕНИ»: .col-hero-title и .col-hero-artist
+клипуют собственный контент (line-clamp / ellipsis → overflow:hidden).
+text-shadow с большим blur резался по границам этого бокса — за
+буквами виднелась жёстко срезанная тёмная/неоновая полоса. Теперь
+ореол рисует filter: drop-shadow(): он применяется к уже
+отклипованному содержимому и НЕ обрезается собственным overflow —
+мягкий halo повторяет форму букв и уходит за бокс без срезов.
+На экономном тире фильтр снимается и возвращается плотная
+text-shadow, которая целиком помещается в межстрочный интервал.
 ============================================================ */
 .col-modes { margin-bottom: var(--space-3); flex: none; }
 .col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
@@ -93,12 +107,15 @@ border-radius: var(--radius-s); background: var(--surface-2); border: 1px solid 
 display: flex; align-items: center; justify-content: center; color: var(--accent); pointer-events: none; }
 .col-cover-copy svg { width: var(--icon-s); height: var(--icon-s); }
 .col-hero-info { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); min-width: 0; width: 100%; }
+/* Имя: line-clamp клипует контент, поэтому ореол — drop-shadow (не режется). */
 .col-hero-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 6.4vw, 34px); line-height: 1.15; letter-spacing: 0.01em;
 display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
-text-shadow: 0 2px 24px var(--scrim); }
+filter: drop-shadow(0 2px 12px var(--scrim)); }
+[data-perf="low"] .col-hero-title { filter: none; text-shadow: 0 1px 2px var(--scrim); }
 .col-hero-artist { color: var(--accent); font-weight: 700; font-size: var(--fs-m); max-width: 100%;
-white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 12px var(--accent-glow); }
-[data-perf="low"] .col-hero-artist { text-shadow: none; }
+white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+filter: drop-shadow(0 0 10px var(--accent-glow)); }
+[data-perf="low"] .col-hero-artist { filter: none; }
 /* Пилюля с именем файла аватара: видна только пока аватара нет */
 .col-avatar-file { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap-s); max-width: 100%;
 padding: 0 var(--space-3); border-radius: var(--radius-s); border: 1px dashed var(--border-strong);
@@ -122,13 +139,17 @@ border-radius: var(--radius-s); padding: 4px 9px; font-variant-numeric: tabular-
 [data-perf="low"] .col-hero-actions .btn.is-playing { box-shadow: var(--glow-accent); }
 .col-list { position: relative; z-index: 1; }
 .col-detail .empty { position: relative; z-index: 1; }
-/* Строка альбома = строка библиотеки: свои только ручка и номер */
-.col-row .col-handle { color: var(--text-3); display: flex; align-items: center; flex: none; cursor: grab; }
+/* --- Строка альбома И профиля: ручка порядка + номер --- */
+.col-row .col-handle { color: var(--text-3); display: flex; align-items: center; flex: none; cursor: grab;
+transition: color var(--motion-fast) var(--ease); }
 .col-row .col-handle svg { width: var(--icon-s); height: var(--icon-s); }
-.col-num { width: 22px; flex: none; display: flex; align-items: center; justify-content: center; text-align: center;
+.col-row:hover .col-handle { color: var(--text-2); }
+.col-row.is-dragging .col-handle { cursor: grabbing; color: var(--accent); }
+/* Слот номера совпадает по ширине с габаритом живого индикатора:
+номер ↔ точка не сдвигают строку, эффект не режется слотом. */
+.col-num { width: var(--pulse-dot); flex: none; display: flex; align-items: center; justify-content: center; text-align: center;
 font-size: var(--fs-s); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .col-row.is-current .col-num { color: var(--accent); }
-.col-num .eq { height: 14px; width: 16px; }
 .col-row.is-dragging { opacity: 0.4; }
 .col-row.is-dragover { background: var(--accent-soft); box-shadow: inset 0 2px 0 var(--accent); }
 /* --- Форма и пикер --- */
@@ -163,9 +184,11 @@ align-items: center; column-gap: var(--space-6); row-gap: var(--space-3); }
 .col-hero-actions .col-side { width: var(--tap); padding: 0; }
 }
 @media (max-width: 400px) {
+/* Ручка скрыта одинаково у альбома и профиля; порядок — через меню строки. */
 .col-row .col-handle { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
 .col-backdrop-aurora { animation: none; }
 .col-hero-cover.is-empty { transition: none; }
+.col-row .col-handle { transition: none; }
 }
