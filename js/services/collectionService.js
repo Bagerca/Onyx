@@ -10,16 +10,19 @@ ONYX · Коллекции = альбомы (CRUD + IndexedDB) + ПРОФИЛИ
 мемоизация по ссылке library.tracks — правка тегов мгновенно
 меняет состав, ноль миграций и дублей.
 replaceTrackId — перенос ссылок при переименовании файла.
-
-НОВОЕ: РУЧНОЙ ПОРЯДОК ТРЕКОВ ПРОФИЛЯ. Состав профиля по-прежнему
-производный (теги решают, какие треки внутри), но их ПОСЛЕДОВАТЕЛЬНОСТЬ
-теперь такая же управляемая, как у альбома: ручка порядка слева
-работает по-настоящему, а не бутафорски.
-· порядок — это только список id в db.kv (artistOrder:<key>),
-  сам профиль не персистится и не «замерзает»;
-· новые треки артиста дописываются в конец, удалённые из
-  библиотеки отфильтровываются — список никогда не рвётся;
-· пустой порядок = сортировка по названию (поведение по умолчанию).
+РУЧНОЙ ПОРЯДОК ТРЕКОВ ПРОФИЛЯ: последовательность id в db.kv
+(artistOrder:<key>), сам профиль остаётся производным.
+НОВОЕ: ОБЪЕДИНЁННЫЕ ПРОФИЛИ (artistMergeService). После построения
+per-key индекса ключи одной группы сворачиваются в комбинированную:
+· key/id = первичный ключ группы, merged:true, keys/names/members;
+· trackIds — union с дедупликацией (трек с обоими именами считается
+  ОДИН раз), count/duration/main/feat пересчитываются по union;
+· byKey резолвит ЛЮБОЙ ключ участника → объединённая группа, поэтому
+  старые deep-links и кликабельные имена плеера ведут на канонический
+  профиль без изменений роутера;
+· событие 'onyx:artists-changed' сбрасывает мемоизацию индекса.
+Порядок треков объединённого профиля живёт под первичным ключом;
+треки остальных участников дописываются по названию (artistTracks).
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
@@ -27,6 +30,7 @@ import { uid, collator, downscaleImage } from '../utils/helpers.js';
 import { parseCredits } from '../utils/credits.js';
 import { resolveBackdrop } from '../utils/backdrop.js';
 import tagService from './tagService.js';
+import mergeService from './artistMergeService.js';
 
 const urlCache = new Map();   // coverKey → objectURL (обложки карточек/героя)
 
@@ -41,6 +45,8 @@ function pushUrl(key, url) {
 }
 
 export async function init() {
+  try { await mergeService.load(); }
+  catch (e) { console.warn('[Collections] группы объединения не загружены:', e && e.message); }
   const list = await db.collections.getAll();
   list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   store.setCollections(list);
@@ -49,6 +55,7 @@ export async function init() {
 
 export function list() { return store.get().collections; }
 export function get(id) { return store.findCollection(id); }
+
 async function persist(col) { store.upsertCollection(col); await db.collections.put(col); }
 
 export async function create({ name, description = '', trackIds = [], coverKey = null }) {
@@ -244,15 +251,25 @@ export async function importByTag(field, min = 1) {
 }
 
 /* ============================================================
-ПРОФИЛИ ИСПОЛНИТЕЛЕЙ — производный индекс.
-Ключ = нормализованное имя (lowercase). Трек попадает к артисту,
-если он автор ИЛИ фитующий (один раз на трек).
+   ПРОФИЛИ ИСПОЛНИТЕЛЕЙ — производный индекс.
+   Ключ = нормализованное имя (lowercase). Трек попадает к артисту,
+   если он автор ИЛИ фитующий (один раз на трек).
+   ОБЪЕДИНЕНИЕ: ключи групп artistMergeService сворачиваются в
+   комбинированный профиль (см. шапку модуля).
 ============================================================ */
 let artistCache = { ref: null, list: [], byKey: new Map() };
 
 function normKey(key) {
   return String(key || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
+
+/* Конфигурация объединения изменилась — индекс обязан пересобраться. */
+try {
+  window.addEventListener('onyx:artists-changed', () => {
+    artistCache = { ref: null, list: [], byKey: new Map() };
+    console.log('[Collections] индекс исполнителей сброшен (объединение профилей)');
+  });
+} catch (_) { /* noop */ }
 
 export function artists() {
   const tracks = store.get().library.tracks;
@@ -284,12 +301,80 @@ export function artists() {
       if (!g.coverTrack || (!g.coverTrack.coverKey && tr.coverKey)) g.coverTrack = tr;
     }
   }
+  /* --- сворачивание объединённых профилей --- */
+  const merges = mergeService.groups();
+  for (const mg of merges) {
+    const primary = mg.keys[0];
+    const members = mg.keys.map(k => map.get(k)).filter(Boolean);
+    if (!members.length) continue;   // под этими именами сейчас нет треков
+    const keySet = new Set(mg.keys);
+    const seen = new Set();
+    const trackIds = [];
+    let duration = 0, mainCount = 0, featCount = 0;
+    const albumSet = new Set();
+    let coverTrack = null;
+    for (const m of members) {
+      for (const id of m.trackIds) {
+        if (seen.has(id)) continue;   // трек с обоими именами — ОДИН раз
+        seen.add(id);
+        const tr = store.findTrack(id);
+        if (!tr) continue;
+        trackIds.push(id);
+        duration += tr.duration || 0;
+        let c = null;
+        try { c = parseCredits(tr); } catch (_) { c = null; }
+        const mains = c ? new Set(c.artists.map(n => n.toLowerCase())) : null;
+        const isMain = mains ? mg.keys.some(k => mains.has(k)) : false;
+        if (isMain) mainCount++; else featCount++;
+        if (c) for (const al of c.albums) albumSet.add(al.toLowerCase());
+        if (!coverTrack || (!coverTrack.coverKey && tr.coverKey)) coverTrack = tr;
+      }
+    }
+    if (!trackIds.length) continue;
+    const primaryMember = members.find(m => m.key === primary) || null;
+    /* Имя группы в приоритете; fallback-ключ (lowercase) заменяем
+       настоящим именем участника, если оно есть. */
+    const name = (mg.name && mg.name !== primary)
+      ? mg.name
+      : (primaryMember ? primaryMember.name : mg.name) || primary;
+    const names = [name, ...members.map(m => m.name).filter(n => normKey(n) !== normKey(name))];
+    const combined = {
+      id: 'artist:' + primary,
+      key: primary,
+      name,
+      merged: true,
+      mergeId: mg.id,
+      keys: mg.keys.slice(),
+      names,
+      memberCount: mg.keys.length,
+      members: members.map(m => ({ key: m.key, name: m.name, count: m.count })),
+      trackIds,
+      count: trackIds.length,
+      duration,
+      mainCount,
+      featCount,
+      albumCount: albumSet.size,
+      coverTrack,
+      description: '',
+    };
+    mg.keys.forEach(k => map.delete(k));
+    map.set(primary, combined);
+    void keySet;
+  }
   const list = [...map.values()].map(g => {
+    if (g.merged) return g;
     const { albumSet, ...rest } = g;
     return { ...rest, albumCount: albumSet.size, description: '' };
   });
-  artistCache = { ref: tracks, list, byKey: new Map(list.map(g => [g.key, g])) };
-  console.log('[Collections] индекс исполнителей:', list.length);
+  /* byKey: канонический ключ + ВСЕ ключи участников объединённых групп. */
+  const byKey = new Map();
+  for (const g of list) {
+    byKey.set(g.key, g);
+    if (g.merged) for (const k of g.keys) byKey.set(k, g);
+  }
+  artistCache = { ref: tracks, list, byKey };
+  console.log('[Collections] индекс исполнителей:', list.length,
+    merges.length ? '(объединённых групп: ' + merges.length + ')' : '');
   return list;
 }
 
@@ -299,10 +384,10 @@ export function artistByKey(key) {
 }
 
 /* ============================================================
-РУЧНОЙ ПОРЯДОК ТРЕКОВ ПРОФИЛЯ.
-Хранится ТОЛЬКО последовательность id (db.kv), сам профиль
-остаётся производным. Ручка порядка в строках профиля работает
-тем же кодом, что и у альбома.
+   РУЧНОЙ ПОРЯДОК ТРЕКОВ ПРОФИЛЯ.
+   Хранится ТОЛЬКО последовательность id (db.kv), сам профиль
+   остаётся производным. Ручка порядка в строках профиля работает
+   тем же кодом, что и у альбома.
 ============================================================ */
 const ORDER_PREFIX = 'artistOrder:';
 const orderCache = new Map();   // normKey → ids[] | null

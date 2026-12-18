@@ -10,9 +10,19 @@ segmented над сеткой. Альбомы — персистентные к�
 нет файла — плейсхолдер user, копирование имени доступно в профиле.
 Поиск/сортировка/обложки/пустые состояния — общие компоненты.
 Импорт по тегам: merge-результат {created, updated, added}.
-Пустые списки — purely graphical: только маяк, без заголовков,
-инструкций и больших кнопок (создание/импорт живут иконками в шапке).
-Поиск по-прежнему показывает своё пояснение «ничего не найдено».
+Пустые списки — purely graphical: только маяк, без заголовков.
+НОВОЕ: ОБЪЕДИНЁННЫЕ ПРОФИЛИ.
+· карточка объединённого профиля — ДВОЙНАЯ обложка (.is-duo):
+  передний аватар (.col-card-front) + задний аватар второго имени
+  (.col-card-back); нет второго арта — пустая пластина, как у
+  альбома. Бейдж «N» с aria/title «N профилей»;
+· передний аватар перебирает имена участников; нет ни одного —
+  обложка трека группы; задний — второй найденный аватар;
+· поиск и подсказки находят по ЛЮБОМУ имени участника
+  (ARTIST_RULES + names в фильтре);
+· меню карточки: «Объединить с…» / «Объединить ещё…» (mergeDialog);
+· событие 'onyx:artists-changed' сбрасывает кэш задних обложек и
+  перерисовывает сетку (отписка в cleanup).
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
@@ -27,45 +37,81 @@ import { openCollectionForm } from '../../components/collectionPicker.js';
 import { createSearchBar } from '../../components/searchBar.js';
 import { createPool } from '../../utils/pool.js';
 import { COLLECTION_CMP, ARTIST_CMP, makeSort, collectionSortOptions, artistSortOptions } from '../../utils/sorters.js';
-import { COLLECTION_RULES, rankSearch, matchesQuery } from '../../utils/search.js';
+import { COLLECTION_RULES, ARTIST_RULES, rankSearch, matchesQuery } from '../../utils/search.js';
 import { icon } from '../../utils/icons.js';
 import { $, esc, debounce, fmtTime } from '../../utils/helpers.js';
 import { t, plural } from '../../utils/strings.js';
 import { artistLabel, playCollectionTracks } from './shared.js';
+import { openMergeDialog } from './mergeDialog.js';
+
+/* Имена группы для перебора аватаров (первичное — первым). */
+const namesOf = g => (g.merged && Array.isArray(g.names) && g.names.length) ? g.names : [g.name];
 
 export function mountList(outlet) {
   const ui = () => store.get().ui;
   const mode = () => (ui().colMode === 'artists' ? 'artists' : 'albums');
-  const ddCovers = new Map();
+  const ddCovers = new Map();   // id → передняя обложка/аватар
+  const ddBacks = new Map();    // id объединённой группы → задний аватар
   let alive = true, paintToken = 0;
+
   const view = document.createElement('section');
   view.className = 'view';
   view.innerHTML = `
-    <div class="lib-top" data-libtop>
-      <button class="icon-btn" data-sort title="${esc(t('sort.title'))}">${icon('settings')}</button>
-      <button class="icon-btn" data-import title="${esc(t('collections.import'))}">${icon('download')}</button>
-      <button class="icon-btn" data-create title="${esc(t('collections.create'))}">${icon('plus')}</button>
-    </div>
-    <div class="segmented col-modes" data-modes role="group" aria-label="${esc(t('collections.title'))}">
-      <button type="button" data-mode="albums">${icon('disc')}<span class="seg-label">${esc(t('collections.mode.albums'))}</span></button>
-      <button type="button" data-mode="artists">${icon('user')}<span class="seg-label">${esc(t('collections.mode.artists'))}</span></button>
-    </div>
-    <button class="chip filter-chip hidden" data-filterchip>${icon('search')}<span data-filterlabel></span>${icon('close')}</button>
-    <div class="view-scroll"><div class="col-grid" data-grid></div><div class="empty hidden" data-empty></div></div>`;
+<div class="lib-top" data-libtop>
+<button class="icon-btn" data-sort title="${esc(t('sort.title'))}">${icon('settings')}</button>
+<button class="icon-btn" data-import title="${esc(t('collections.import'))}">${icon('download')}</button>
+<button class="icon-btn" data-create title="${esc(t('collections.create'))}">${icon('plus')}</button>
+</div>
+<div class="segmented col-modes" data-modes role="group" aria-label="${esc(t('collections.title'))}">
+<button type="button" data-mode="albums">${icon('disc')}<span class="seg-label">${esc(t('collections.mode.albums'))}</span></button>
+<button type="button" data-mode="artists">${icon('user')}<span class="seg-label">${esc(t('collections.mode.artists'))}</span></button>
+</div>
+<button class="chip filter-chip hidden" data-filterchip>${icon('search')}<span data-filterlabel></span>${icon('close')}</button>
+<div class="view-scroll"><div class="col-grid" data-grid></div><div class="empty hidden" data-empty></div></div>`;
   outlet.appendChild(view);
+
   const grid = $('[data-grid]', view), emptyEl = $('[data-empty]', view);
   const importBtn = $('[data-import]', view), createBtn = $('[data-create]', view);
   const loader = createPool(perf.caps().coversConcurrency);
 
-  /* Обложка карточки: альбом → обложка коллекции, артист → аватар из папки. */
-  const coverOf = it => (mode() === 'albums' ? collectionService.coverUrl(it) : artistAvatarService.avatarUrl(it));
+  /* Обложка карточки: альбом → обложка коллекции; артист → первый
+     найденный аватар участников, у объединённой группы без аватаров —
+     обложка трека. Задняя обложка — второй найденный аватар. */
+  async function artistFrontUrl(g) {
+    for (const name of namesOf(g)) {
+      try {
+        const url = await artistAvatarService.avatarUrl(name);
+        if (url) return url;
+      } catch (e) { console.warn('[Collections] аватар:', name, e && e.message); }
+    }
+    if (g.merged) {
+      try { return await collectionService.coverUrl(g); }
+      catch (e) { console.warn('[Collections] обложка группы:', g.name, e && e.message); }
+    }
+    return null;
+  }
+  async function artistBackUrl(g) {
+    if (!g.merged) return null;
+    let skippedFirst = false;
+    for (const name of namesOf(g)) {
+      try {
+        const url = await artistAvatarService.avatarUrl(name);
+        if (url) {
+          if (!skippedFirst) { skippedFirst = true; continue; }
+          return url;
+        }
+      } catch (e) { console.warn('[Collections] задний аватар:', name, e && e.message); }
+    }
+    return null;
+  }
+  const coverOf = it => (mode() === 'albums' ? collectionService.coverUrl(it) : artistFrontUrl(it));
 
   const sb = createSearchBar({
     placeholder: t('collections.search'),
     value: ui().colSearch,
     suggest: q => rankSearch(
       mode() === 'albums' ? collectionService.list() : collectionService.artists(),
-      q, COLLECTION_RULES, { limit: 5 }
+      q, mode() === 'albums' ? COLLECTION_RULES : ARTIST_RULES, { limit: 5 }
     ),
     renderRow: (it, active) => {
       if (mode() === 'albums') {
@@ -100,6 +146,7 @@ export function mountList(outlet) {
   });
   $('[data-libtop]', view).prepend(sb.el);
   $('[data-filterchip]', view).addEventListener('click', () => sb.clear());
+
   $('[data-modes]', view).addEventListener('click', e => {
     const b = e.target.closest('[data-mode]');
     if (!b || b.dataset.mode === mode()) return;
@@ -114,7 +161,7 @@ export function mountList(outlet) {
       return cols.slice().sort(makeSort(COLLECTION_CMP, ui().colSort, ui().colSortDir, 'created'));
     }
     let gs = collectionService.artists();
-    if (q.trim()) gs = gs.filter(g => matchesQuery(q, g.name, g.description || ''));
+    if (q.trim()) gs = gs.filter(g => matchesQuery(q, g.name, (g.names || []).join(' '), g.description || ''));
     return gs.slice().sort(makeSort(ARTIST_CMP, ui().artistSort, ui().artistSortDir, 'tracks'));
   }
 
@@ -124,26 +171,39 @@ export function mountList(outlet) {
     if (mode() === 'albums') {
       const { count, duration } = collectionService.totals(it);
       return `
-      <article class="col-card" data-cid="${esc(it.id)}" role="button" tabindex="0">
-        <div class="col-card-cover" data-ccover="${esc(it.id)}">${coverInner}</div>
-        <div class="col-card-body">
-          <div class="col-card-name">${esc(it.name)}</div>
-          <div class="col-card-artist">${esc(artistLabel(collectionService.tracksOf(it)))}</div>
-          <div class="col-card-meta">${count} ${plural('tracks', count)} · ${fmtTime(duration)}</div>
-        </div>
-        <button class="icon-btn col-card-more" data-cmore="${esc(it.id)}" aria-label="menu">${icon('more')}</button>
-      </article>`;
+<article class="col-card" data-cid="${esc(it.id)}" role="button" tabindex="0">
+<div class="col-card-cover" data-ccover="${esc(it.id)}">${coverInner}</div>
+<div class="col-card-body">
+<div class="col-card-name">${esc(it.name)}</div>
+<div class="col-card-artist">${esc(artistLabel(collectionService.tracksOf(it)))}</div>
+<div class="col-card-meta">${count} ${plural('tracks', count)} · ${fmtTime(duration)}</div>
+</div>
+<button class="icon-btn col-card-more" data-cmore="${esc(it.id)}" aria-label="menu">${icon('more')}</button>
+</article>`;
     }
+    /* Объединённый профиль: двойная обложка + бейдж числа профилей. */
+    const merged = !!it.merged;
+    const n = it.memberCount || (it.keys || []).length || 2;
+    const backUrl = ddBacks.get(it.id);
+    const duoLabel = `${n} ${plural('profiles', n)}`;
+    const coverBlock = merged
+      ? `
+<div class="col-card-cover is-duo" data-ccover="${esc(it.id)}">
+<span class="col-card-back" data-cback="${esc(it.id)}" aria-hidden="true">${backUrl ? `<img src="${backUrl}" alt="" loading="lazy">` : ''}</span>
+<span class="col-card-front" data-cfront="${esc(it.id)}">${coverInner}</span>
+<span class="col-duo-badge" title="${esc(duoLabel)}" aria-label="${esc(duoLabel)}">${icon('user')}<span>${n}</span></span>
+</div>`
+      : `<div class="col-card-cover" data-ccover="${esc(it.id)}">${coverInner}</div>`;
     return `
-    <article class="col-card is-artist" data-akey="${esc(it.key)}" data-aid="${esc(it.id)}" role="button" tabindex="0">
-      <div class="col-card-cover" data-ccover="${esc(it.id)}">${coverInner}</div>
-      <div class="col-card-body">
-        <div class="col-card-name">${esc(it.name)}</div>
-        <div class="col-card-artist">${esc(t('artists.roles', { main: it.mainCount, feat: it.featCount }))}</div>
-        <div class="col-card-meta">${it.count} ${plural('tracks', it.count)} · ${fmtTime(it.duration)}</div>
-      </div>
-      <button class="icon-btn col-card-more" data-amore="${esc(it.key)}" aria-label="menu">${icon('more')}</button>
-    </article>`;
+<article class="col-card is-artist" data-akey="${esc(it.key)}" data-aid="${esc(it.id)}" role="button" tabindex="0">
+${coverBlock}
+<div class="col-card-body">
+<div class="col-card-name">${esc(it.name)}</div>
+<div class="col-card-artist">${esc(t('artists.roles', { main: it.mainCount, feat: it.featCount }))}</div>
+<div class="col-card-meta">${it.count} ${plural('tracks', it.count)} · ${fmtTime(it.duration)}</div>
+</div>
+<button class="icon-btn col-card-more" data-amore="${esc(it.key)}" aria-label="menu">${icon('more')}</button>
+</article>`;
   }
 
   let lastEmptySig = '';
@@ -183,18 +243,36 @@ export function mountList(outlet) {
           : { icon: 'disc', beacon: true });
       }
     } else if (!showEmpty) lastEmptySig = '';
+
     for (const it of items) {
-      if (ddCovers.has(it.id)) continue;
-      loader.push(
-        () => coverOf(it),
-        url => {
-          if (!alive || token !== paintToken) return;
-          ddCovers.set(it.id, url || null);
-          if (!url) return;
-          const el = grid.querySelector(`[data-ccover="${CSS.escape(it.id)}"]`);
-          if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
-        }
-      );
+      if (!ddCovers.has(it.id)) {
+        loader.push(
+          () => coverOf(it),
+          url => {
+            if (!alive || token !== paintToken) return;
+            ddCovers.set(it.id, url || null);
+            if (!url) return;
+            /* У двойной обложки красим ПЕРЕДНИЙ слот, не весь контейнер. */
+            const sel = (m === 'artists' && it.merged)
+              ? `[data-cfront="${CSS.escape(it.id)}"]`
+              : `[data-ccover="${CSS.escape(it.id)}"]`;
+            const el = grid.querySelector(sel);
+            if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+          }
+        );
+      }
+      if (m === 'artists' && it.merged && !ddBacks.has(it.id)) {
+        loader.push(
+          () => artistBackUrl(it),
+          url => {
+            if (!alive || token !== paintToken) return;
+            ddBacks.set(it.id, url || null);
+            if (!url) return;
+            const el = grid.querySelector(`[data-cback="${CSS.escape(it.id)}"]`);
+            if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+          }
+        );
+      }
     }
   }
   const paintDebounced = debounce(paint, 150);
@@ -203,11 +281,11 @@ export function mountList(outlet) {
     const body = document.createElement('div');
     body.className = 'form-grid';
     body.innerHTML = `
-      <label class="field"><span class="field-label">${esc(t('collections.importBy'))}</span>
-      <select class="select" data-field><option value="album">${esc(t('collections.group.album'))}</option><option value="artist">${esc(t('collections.group.artist'))}</option></select></label>
-      <label class="field"><span class="field-label">${esc(t('collections.importMin'))}</span>
-      <input class="input" data-min type="number" min="1" max="50" value="2"></label>
-      <p class="muted form-full form-hint">${esc(t('collections.importHint'))}</p>`;
+<label class="field"><span class="field-label">${esc(t('collections.importBy'))}</span>
+<select class="select" data-field><option value="album">${esc(t('collections.group.album'))}</option><option value="artist">${esc(t('collections.group.artist'))}</option></select></label>
+<label class="field"><span class="field-label">${esc(t('collections.importMin'))}</span>
+<input class="input" data-min type="number" min="1" max="50" value="2"></label>
+<p class="muted form-full form-hint">${esc(t('collections.importHint'))}</p>`;
     openModal({
       title: t('collections.import'), body,
       actions: [
@@ -267,6 +345,11 @@ export function mountList(outlet) {
         { icon: 'play', label: t('collections.play'), onClick: () => playCollectionTracks(g) },
         { icon: 'shuffle', label: t('collections.shuffle'), onClick: () => playCollectionTracks(g, { shuffle: true }) },
         { icon: 'chevronRight', label: t('collections.open'), onClick: () => router.navigate('/artists/' + encodeURIComponent(g.key)) },
+        {
+          icon: 'plus',
+          label: g.merged ? t('artists.mergeMore') : t('artists.mergeWith'),
+          onClick: () => openMergeDialog(g, { onMerged: () => paint() }),
+        },
       ]
     });
   }
@@ -309,9 +392,19 @@ export function mountList(outlet) {
   const un = store.subscribe(['collections', 'library', 'ui'], paintDebounced,
     s => [s.collections, s.library.tracks, s.ui.colSearch, s.ui.colSort, s.ui.colSortDir,
       s.ui.colMode, s.ui.artistSort, s.ui.artistSortDir]);
-  paint();
 
-  return () => { alive = false; un(); sb.destroy(); loader.clear(); };
+  /* Объединение/разъединение профилей: задние обложки могли поменяться. */
+  const onArtistsChanged = () => { ddBacks.clear(); paintDebounced(); };
+  window.addEventListener('onyx:artists-changed', onArtistsChanged);
+
+  paint();
+  return () => {
+    alive = false;
+    un();
+    sb.destroy();
+    loader.clear();
+    window.removeEventListener('onyx:artists-changed', onArtistsChanged);
+  };
 }
 
 export default { mountList };

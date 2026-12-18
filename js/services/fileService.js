@@ -1,41 +1,35 @@
 // js/services/fileService.js
 /* ============================================================
 ONYX · Файловый сервис.
-ФИКС ГОНКИ НА СТАРТЕ: restoreWeb() — идемпотентный Promise со
-шлюзом ready(): все асинхронные чтения ждут его, но boot не
-блокируется. scan() помечает доступ свежим (поколение restoreGen).
-ФИКС «InvalidStateError: …state cached in an interface object…»:
-File System Access кэширует состояние файла/каталога в хэндле.
-Если файл на диске изменился после того, как хэндл/снимок File
-был получен (наш же предыдущий overwrite/rename, внешняя правка,
-атомарная замена при createWritable), операции createWritable/
-write/getFile/arrayBuffer бросают InvalidStateError/NotFoundError.
-Раньше это валило сохранение ПОСЛЕ успешной записи тегов.
-Теперь:
-· isStaleState() распознаёт «устаревшее состояние» по имени/тексту;
-· readBytes: при устаревшем снимке File — один refreshWebFile()
-  (свежий хэндл → getFile) и повтор чтения;
-· overwrite: до 3 попыток с ПЕРЕ-получением хэндла (обычный →
-  create:true → remove+create), после каждой успешной записи
-  снимок webFiles обновляется с диска (fh.getFile), чтобы следующий
-  read не увидел устаревшее состояние;
-· rename: запись нового имени с одним stale-повтором;
-· если все попытки исчерпаны — код overwriteUnsupported, и
-  saveFlow честно сохраняет копию (работа не теряется).
-НОВОЕ (фикс «рескан не чинит треки»): трек считается годным к
-пропуску только если файл НЕ изменился И теги уже прочитаны
-(tagsOk). Раньше «size+mtime совпали» означало «теги хорошие»,
-поэтому трек, чьё чтение тегов было прервано/отменено (рескан
-во время очереди) или упало, навсегда оставался с именем файла
-вместо названия и «Неизвестный исполнитель» — рескан его пропускал.
-Теперь такие треки попадают в fresh и очередь чтения добирает их;
-полный сброс библиотеки больше не нужен.
-Прочее сохранено: SAF-first, частичное чтение head, rename с
-переносом id в Store/IndexedDB/коллекциях, реестр картинок-аватаров.
+ФИКС «ФАЙЛ НЕ ВИДНО В ПАПКЕ» (главная причина):
+классификация «аудио/картинка» шла по сырому имени. Имя из загрузки
+с невидимым мусором (ZWSP U+200B, BOM, NBSP, хвостовой пробел/точка,
+полноширинные символы) давало расширение 'm4a​' → не аудио →
+файл МОЛЧА выбрасывался. Рескан не помогал, помогало только
+переименование. Теперь два независимых пути:
+1) helpers.isAudio нормализует имя (NFKC + вырезание невидимок);
+2) если имя не опознано — запись добирается по MIME (File.type в
+   web, колонка MIME в SAF, mimeType у FilePicker). Аудио без
+   внятного расширения больше не теряется; расширение берётся
+   из MIME и кладётся в трек как e.ext.
+Само имя и путь НЕ нормализуются — по ним открываются хэндлы.
+ОБХОД КАТАЛОГА ДВУХФАЗНЫЙ: во время итерации values() нельзя звать
+другие async-методы того же directory-handle — Chromium теряет
+записи без исключения. Сначала снимок каталога, потом getFile().
+getFile() при отказе повторяется через свежий dir.getFileHandle.
+НИЧЕГО НЕ ТЕРЯЕТСЯ МОЛЧА: scanReport() = {skipped, ignored,
+collisions, byMime}; пропущенные файлы дают тост, неопознанные
+видны в консоли (window.__ONYX_SCAN__.report()).
+Коллизии DJB2-хэша id разведены солёным id (иначе Store/IndexedDB
+затирали один из треков).
+Теги: трек пропускается сканом только если файл не изменился И
+теги уже прочитаны (tagsOk) — прерванное чтение добирается ресканом.
+Прочее сохранено 1:1: SAF-first, гонка restore/ready, частичное
+чтение head, три стратегии overwrite, rename с переносом id.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
-import { hashId, isAudio, isImage, imageMime, baseName, extOf, isNative, capPlugin } from '../utils/helpers.js';
+import { hashId, isAudio, isImage, imageMime, baseName, extOf, audioExtFromMime, isNative, capPlugin } from '../utils/helpers.js';
 import { bytesToB64, b64ToBytes, blobToBytes } from '../utils/bytes.js';
 import { mimeFor } from '../utils/loader.js';
 import { toast } from '../components/modal.js';
@@ -43,10 +37,19 @@ import { t } from '../utils/strings.js';
 const CAP = 5000;
 const IMAGE_CAP = 400;
 const RESTORE_TIMEOUT_MS = 25000;
+/* Сколько «неопознанных» записей пробуем добрать по MIME (getFile —
+только метаданные, тело не читается). */
+const UNKNOWN_PROBE_CAP = 800;
+const IGNORED_REPORT_CAP = 60;
 let webFiles = new Map(), dirHandle = null, safTree = null, needsRescan = false;
 let webImages = new Map(), safImages = [];
 let inited = false;
 let restoring = null, restoreDone = false, restoreGen = 0, waitLogged = false;
+/* Отчёт последнего обхода/скана. */
+let scanSkipped = [];
+let scanIgnored = [];
+let scanCollisions = [];
+let scanByMime = 0;
 export async function init() {
 try { dirHandle = (await db.kv.get('dirHandle')) || null; } catch (e) { console.warn('[FS] dirHandle', e); }
 try { safTree = (await db.kv.get('safTree')) || null; } catch (e) { console.warn('[FS] safTree', e); }
@@ -131,6 +134,10 @@ e.code = code;
 e.reason = code;
 return e;
 }
+function safeDecode(s) {
+try { return decodeURIComponent(s); }
+catch (_) { return String(s || ''); }
+}
 function pathParts(path) { return String(path || '').split('/').filter(Boolean); }
 function fileNameOf(path) { const p = pathParts(path); return p[p.length - 1] || ''; }
 async function parentOf(path) {
@@ -172,22 +179,93 @@ async function readSlice(file, head) {
 const slice = head ? file.slice(0, head) : file;
 return new Uint8Array(await slice.arrayBuffer());
 }
-/* Обход web-папки: аудио в результат, картинки в реестр аватаров. */
+/**
+* File из записи каталога. Отказ entry.getFile() повторяется через
+* СВЕЖИЙ хэндл каталога, и только затем файл считается пропущенным.
+* skipped=null → тихий режим (картинки и MIME-пробы не критичны).
+*/
+async function fileOf(dir, entry, path, skipped) {
+try {
+return await entry.getFile();
+} catch (e) {
+try {
+const fh = await dir.getFileHandle(entry.name);
+return await fh.getFile();
+} catch (e2) {
+const err = e2 || e;
+console.warn('[FS] файл пропущен:', path, err && (err.name || err.message));
+if (skipped) {
+skipped.push({
+path,
+reason: isStaleState(err) ? 'stale' : 'unreadable',
+detail: String((err && err.name ? err.name + ': ' : '') + (err && err.message || err)),
+});
+}
+return null;
+}
+}
+}
+/* Обход web-папки: снимок каталога → операции → добор по MIME. */
 async function walkHandle(handle) {
 const out = [];
+const skipped = [];
+const unknown = [];
 webImages = new Map();
 async function walk(dir, prefix) {
-for await (const entry of dir.values()) {
+/* Фаза 1: вычитываем итератор ДО КОНЦА, ничего больше не трогая. */
+const snapshot = [];
+try {
+for await (const entry of dir.values()) snapshot.push(entry);
+} catch (e) {
+console.warn('[FS] обход каталога прерван:', prefix || '(корень)', e && e.message);
+skipped.push({ path: prefix || '(каталог)', reason: 'iterate', detail: String(e && e.message || e) });
+}
+/* Фаза 2: только теперь getFile() и рекурсия. */
+for (const entry of snapshot) {
 if (out.length >= CAP) return;
 const path = prefix ? prefix + '/' + entry.name : entry.name;
-if (entry.kind === 'directory') await walk(entry, path);
-else if (isAudio(entry.name)) { try { out.push({ path, file: await entry.getFile() }); } catch (e) { console.warn('[FS] getFile', path, e); } }
-else if (isImage(entry.name) && webImages.size < IMAGE_CAP) {
-try { webImages.set(path, await entry.getFile()); } catch (e) { console.warn('[FS] image getFile', path, e); }
+if (entry.kind === 'directory') { await walk(entry, path); continue; }
+if (isAudio(entry.name)) {
+const file = await fileOf(dir, entry, path, skipped);
+if (file) out.push({ path, file });
+continue;
 }
+if (isImage(entry.name) && webImages.size < IMAGE_CAP) {
+const file = await fileOf(dir, entry, path, null);
+if (file) webImages.set(path, file);
+continue;
+}
+unknown.push({ dir, entry, path });
 }
 }
 await walk(handle, '');
+/* Добор по MIME: имя нечитаемо (невидимки/нет расширения), но
+содержимое — аудио. getFile читает только метаданные. */
+let byMime = 0;
+const ignored = [];
+for (const u of unknown.slice(0, UNKNOWN_PROBE_CAP)) {
+if (out.length >= CAP) break;
+const file = await fileOf(u.dir, u.entry, u.path, null);
+if (!file) continue;
+const ext = audioExtFromMime(file.type);
+if (ext) {
+out.push({ path: u.path, file, ext });
+byMime++;
+console.log('[FS] аудио опознано по MIME:', u.path, '→', file.type, ext);
+continue;
+}
+if (isImage(file.type) && webImages.size < IMAGE_CAP) { webImages.set(u.path, file); continue; }
+if (ignored.length < IGNORED_REPORT_CAP) ignored.push({ path: u.path, type: file.type || '' });
+}
+if (unknown.length > UNKNOWN_PROBE_CAP) {
+console.warn('[FS] неопознанных записей больше лимита MIME-пробы:', unknown.length);
+}
+scanSkipped = skipped;
+scanIgnored = ignored;
+scanByMime = byMime;
+if (skipped.length) console.warn('[FS] пропущено при обходе:', skipped.length, skipped);
+if (ignored.length) console.log('[FS] не аудио (первые ' + ignored.length + '):', ignored);
+if (byMime) console.log('[FS] добрано по MIME:', byMime);
 return out;
 }
 function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
@@ -196,26 +274,52 @@ async function walkSaf(treeUri) {
 const SS = capPlugin('ScopedStorage');
 if (!SS || typeof SS.listFiles !== 'function') { const e = new Error('safMissing'); e.code = 'nativeMissing'; throw e; }
 const out = [];
+const skipped = [];
+const ignored = [];
 safImages = [];
+let byMime = 0;
 const t0 = performance.now();
 async function walk(uri, prefix) {
 let res;
-try { res = await SS.listFiles({ uri }); } catch (e) { console.warn('[FS] SAF listFiles', uri, e && e.message); return; }
+try { res = await SS.listFiles({ uri }); }
+catch (e) {
+console.warn('[FS] SAF listFiles', uri, e && e.message);
+skipped.push({ path: prefix || '(каталог)', reason: 'list', detail: String(e && e.message || e) });
+return;
+}
 const dirs = [];
 for (const f of normFiles(res)) {
 if (out.length >= CAP) return;
-const name = f.name || decodeURIComponent(String(f.uri).split('/').pop() || '');
+const name = f.name || safeDecode(String(f.uri).split('/').pop() || '');
 const path = prefix ? prefix + '/' + name : name;
-if (isDir(f)) dirs.push({ uri: f.uri, path });
-else if (isAudio(name)) out.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, native: true });
-else if (isImage(name) && safImages.length < IMAGE_CAP) {
-safImages.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, source: 'native' });
+const mime = f.mime || f.mimeType || '';
+if (isDir(f)) { dirs.push({ uri: f.uri, path }); continue; }
+/* MIME-путь бесплатный: колонка уже пришла курсором. */
+const mimeExt = audioExtFromMime(mime);
+if (isAudio(name) || mimeExt) {
+const e = { path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, native: true };
+if (!isAudio(name) && mimeExt) {
+e.ext = mimeExt;
+byMime++;
+console.log('[FS] SAF аудио опознано по MIME:', path, '→', mime, mimeExt);
 }
+out.push(e);
+continue;
+}
+if ((isImage(name) || /^image\//i.test(mime)) && safImages.length < IMAGE_CAP) {
+safImages.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, source: 'native' });
+continue;
+}
+if (ignored.length < IGNORED_REPORT_CAP) ignored.push({ path, type: mime });
 }
 for (const d of dirs) { if (out.length >= CAP) break; await walk(d.uri, d.path); }
 }
 await walk(treeUri, '');
-console.log(`[FS] SAF-обход: ${out.length} аудио, ${safImages.length} картинок за ${Math.round(performance.now() - t0)} мс`);
+scanSkipped = skipped;
+scanIgnored = ignored;
+scanByMime = byMime;
+if (skipped.length) console.warn('[FS] SAF пропущено при обходе:', skipped.length, skipped);
+console.log(`[FS] SAF-обход: ${out.length} аудио (по MIME ${byMime}), ${safImages.length} картинок за ${Math.round(performance.now() - t0)} мс`);
 return out;
 }
 function inputPick() {
@@ -225,15 +329,28 @@ input.type = 'file'; input.multiple = true; input.setAttribute('webkitdirectory'
 document.body.appendChild(input);
 input.addEventListener('change', () => {
 const all = Array.from(input.files || []);
-const files = all.filter(f => isAudio(f.name));
+const files = [];
+let byMime = 0;
 webImages = new Map();
 for (const f of all) {
-if (isImage(f.name) && webImages.size < IMAGE_CAP) webImages.set(f.webkitRelativePath || f.name, f);
+const mimeExt = audioExtFromMime(f.type);
+if (isAudio(f.name)) { files.push({ path: f.webkitRelativePath || f.name, file: f }); continue; }
+if (mimeExt) {
+files.push({ path: f.webkitRelativePath || f.name, file: f, ext: mimeExt });
+byMime++;
+console.log('[FS] input аудио опознано по MIME:', f.name, '→', f.type, mimeExt);
+continue;
+}
+if ((isImage(f.name) || /^image\//i.test(f.type || '')) && webImages.size < IMAGE_CAP) {
+webImages.set(f.webkitRelativePath || f.name, f);
+}
 }
 const first = input.files && input.files[0];
 const name = first && first.webkitRelativePath ? first.webkitRelativePath.split('/')[0] : 'Music';
-const entries = files.map(f => ({ path: f.webkitRelativePath || f.name, file: f }));
-input.remove(); resolve({ entries, name, kind: 'web' });
+scanSkipped = [];
+scanIgnored = [];
+scanByMime = byMime;
+input.remove(); resolve({ entries: files, name, kind: 'web' });
 }, { once: true });
 input.addEventListener('cancel', () => { input.remove(); resolve(null); }, { once: true });
 input.click();
@@ -243,16 +360,25 @@ async function nativePickFiles() {
 const FilePicker = capPlugin('FilePicker');
 if (!FilePicker) { const e = new Error('nativeMissing'); e.code = 'nativeMissing'; throw e; }
 const res = await FilePicker.pickFiles({ types: ['audio/*'], multiple: true, readData: false });
-const entries = (res.files || []).filter(f => isAudio(f.name)).map(f => ({
+const entries = [];
+let byMime = 0;
+for (const f of (res.files || [])) {
+const mimeExt = audioExtFromMime(f.mimeType || f.mime);
+if (!isAudio(f.name) && !mimeExt) continue;
+const e = {
 path: f.path || f.uri || f.name, name: f.name, size: f.size || 0,
 mtime: f.modifiedAt || f.mtime || 0, uri: f.path || f.uri, native: true
-}));
+};
+if (!isAudio(f.name) && mimeExt) { e.ext = mimeExt; byMime++; }
+entries.push(e);
+}
+scanByMime = byMime;
 const SS = capPlugin('ScopedStorage');
 if (SS && typeof SS.persistPermissions === 'function' && entries.length) {
 try { await SS.persistPermissions({ uris: entries.map(e => e.uri) }); }
 catch (e) { console.warn('[FS] persistPermissions', e && e.message); }
 }
-console.log(`[FS] FilePicker: выбрано ${entries.length}`);
+console.log(`[FS] FilePicker: выбрано ${entries.length} (по MIME ${byMime})`);
 return { entries, name: 'Выбранные файлы', kind: 'native' };
 }
 async function nativePickFolder() {
@@ -300,18 +426,34 @@ if (entries.length >= CAP) toast(t('toast.scanCap'), 'warning');
 store.setScan({ status: 'scanning', total: entries.length, done: 0, error: null });
 const old = new Map(store.get().library.tracks.map(tr => [tr.id, tr]));
 const tracks = [], fresh = [];
+/* Коллизии DJB2: разные пути не имеют права схлопнуться в один id. */
+const claimed = new Map();
+scanCollisions = [];
+const idFor = path => {
+const base = hashId(kind + ':' + path);
+const owner = claimed.get(base);
+if (owner === undefined || owner === path) { claimed.set(base, path); return base; }
+let id = hashId(kind + ':' + path + ':alt');
+let n = 2;
+while (claimed.has(id) && claimed.get(id) !== path) { id = hashId(kind + ':' + path + ':alt' + n); n++; }
+claimed.set(id, path);
+scanCollisions.push({ path, base, id });
+console.warn('[FS] коллизия id трека, выдан солёный:', path, base, '→', id);
+return id;
+};
 let requeued = 0;
 for (const e of entries) {
 const file = e.file, size = file ? file.size : e.size, mtime = file ? file.lastModified : e.mtime;
-const id = hashId(kind + ':' + e.path), prev = old.get(id);
+const id = idFor(e.path), prev = old.get(id);
 const unchanged = prev && prev.size === size && prev.mtime === mtime;
-/* Теги могли быть не дочитаны (очередь прервана/упала) — такой
-трек нужно ДОЧИТАТЬ, даже если файл не менялся. */
+/* Теги могли быть не дочитаны (очередь прервана/упала) — добираем. */
 const needsTags = !prev || !prev.tagsOk;
-const track = unchanged ? { ...prev, uri: e.uri || prev.uri } : {
-id, path: e.path, name: file ? file.name : e.name, ext: extOf(e.name || e.path), size, mtime, source: kind,
-title: baseName(file ? file.name : e.name), artist: '', album: '', year: '', genre: '', duration: 0, coverKey: null, addedAt: Date.now(), uri: e.uri || null,
-tagsOk: false
+/* ext: MIME-путь важнее имени (имя может быть нечитаемым). */
+const ext = e.ext || extOf(e.name || (file && file.name) || e.path);
+const track = unchanged ? { ...prev, uri: e.uri || prev.uri, ext: prev.ext || ext } : {
+id, path: e.path, name: file ? file.name : e.name, ext, size, mtime, source: kind,
+title: baseName(file ? file.name : e.name), artist: '', album: '', year: '', genre: '', duration: 0,
+coverKey: null, addedAt: Date.now(), uri: e.uri || null, tagsOk: false
 };
 tracks.push(track);
 if (!unchanged || needsTags) {
@@ -322,9 +464,24 @@ if (unchanged && needsTags) requeued++;
 store.setTracks(tracks, { kind, name });
 await db.tracks.clear(); await db.tracks.putMany(tracks); await db.kv.set('source', { kind, name });
 store.setScan({ status: 'idle', done: entries.length });
-if (requeued) console.log('[FS] рескан добирает теги у неизменённых, но непрочитанных треков:', requeued);
+if (requeued) console.log('[FS] рескан добирает теги у непрочитанных треков:', requeued);
+if (scanSkipped.length) {
+console.warn('[FS] ВНИМАНИЕ: при обходе пропущено файлов:', scanSkipped.length, scanSkipped);
+toast(t('toast.scanSkipped', { n: scanSkipped.length }), 'warning', 7000);
+}
 if (fresh.length) { const ts = await import('./tagService.js'); ts.startQueue(fresh); }
 return tracks.length;
+}
+/** Чем пожертвовал последний обход/скан (диагностика «файла нет»). */
+export function scanReport() {
+return {
+skipped: scanSkipped.slice(),
+ignored: scanIgnored.slice(),
+collisions: scanCollisions.slice(),
+byMime: scanByMime,
+audio: webFiles.size,
+images: webImages.size,
+};
 }
 export async function pickAndScan() {
 try {
@@ -453,7 +610,7 @@ if (perm !== 'granted') throw unsupported('overwriteUnsupported');
 const name = fileNameOf(track.path);
 let done = false, lastErr = null;
 /* Три стратегии с ПЕРЕ-получением хэндла: устаревшее состояние
-lived на старом хэндле/снимке, свежий lookup его не наследует. */
+живёт на старом хэндле/снимке, свежий lookup его не наследует. */
 for (let attempt = 0; attempt < 3 && !done; attempt++) {
 try {
 let fh;
@@ -609,8 +766,10 @@ const bytes = await readBytes(entry);
 if (!bytes || !bytes.length) return null;
 return new Blob([bytes], { type: imageMime(entry.name) });
 }
+/* Диагностика «почему файла нет в библиотеке» — из консоли. */
+try { window.__ONYX_SCAN__ = { report: scanReport }; } catch (_) { /* noop */ }
 export default {
-init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan,
+init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan, scanReport,
 getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan,
 imageEntries, refreshImageIndex, imageBlob
 };

@@ -4,6 +4,8 @@ ONYX · Единый поиск: скоринг-лестница (первое �
 лучший счёт) + простой includes-фильтр. Раньше скоринг дублировал
 libraryView.findMatches и collectionsView.findCols, а includes-
 фильтр — ещё и healthView. Правила вынесены в реестры.
+НОВОЕ: ARTIST_RULES — профили исполнителей ищутся и по именам
+участников объединённой группы (names), не только по отображаемому.
 ============================================================ */
 import { collator } from './helpers.js';
 
@@ -20,6 +22,14 @@ export const COLLECTION_RULES = [
   { get: c => c.name, mode: 'startsWith' },
   { get: c => c.name, mode: 'includes' },
   { get: c => c.description, mode: 'includes' },
+];
+
+/* Профили: отображаемое имя → алиасы объединённой группы → описание. */
+export const ARTIST_RULES = [
+  { get: a => a.name, mode: 'startsWith' },
+  { get: a => a.name, mode: 'includes' },
+  { get: a => (a.names || []).join(' '), mode: 'includes' },
+  { get: a => a.description, mode: 'includes' },
 ];
 
 /**
@@ -51,4 +61,4 @@ export function matchesQuery(q, ...parts) {
   return parts.join(' ').toLowerCase().includes(needle);
 }
 
-export default { TRACK_RULES, COLLECTION_RULES, rankSearch, matchesQuery };
+export default { TRACK_RULES, COLLECTION_RULES, ARTIST_RULES, rankSearch, matchesQuery };
