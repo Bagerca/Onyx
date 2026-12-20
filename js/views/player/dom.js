@@ -9,12 +9,10 @@ CSS приезжал позже, и кадр-другой иконки разд�
 которого нет (dev/hot-reload), существующий не переподключает.
 Инлайн-критикал вставляется ПЕРЕД первым листом плеера: иначе
 он перебивал бы канонические правила равной спецификой.
-
 РАЗДЕЛЕНИЕ СТИЛЕЙ: player-screen (оболочка) → player-cover
 (обложка + пульс) → player-info (заголовок/кредиты/чипы) →
 player-controls → player-sheet. Порядок в CSS_FILES совпадает
 с порядком <link> в index.html.
-
 КОНТУРНЫЙ ПУЛЬС v3: внутри .pv-cover-pulse живут обложка (z1),
 неоновый кант [data-pulse-rim] (z2), внешнее свечение
 [data-pulse-glow] (z3, прозрачный фон — арт не перекрывает) и
@@ -26,6 +24,18 @@ SAFE-ЗОНА: .pv-cover-wrap несёт padding под весь эффект и
 свечение и обложку сверху. Геометрия продублирована в критикале,
 поэтому первый кадр уже правильный.
 УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js.
+
+ПИЛЮЛЬНЫЕ ПОЛЗУНКИ + КЛИП СВЕЧЕНИЯ.
+Разметка дорожки разделена на три слоя-соседа:
+· .pv-seek-track  — пилюля с overflow:hidden, внутри fill (scaleX);
+· .pv-seek-soft   — клип по краям дорожки, внутри carrier
+  (translateX) с хвостом, сходом, ореолом и круглым колпачком;
+· .pv-seek-thumb-carrier — бусина ВНЕ клипа (она обязана
+  выступать за дорожку, как у любого слайдера).
+Раньше хвост лежал в одном carrier'е с бусиной и на малой
+позиции вылезал за левый край полосы — теперь его режет клип.
+Громкость получила тот же колпачок (.pv-vol-cap): конец
+заполнения круглый на любой позиции и на всех устройствах.
 ============================================================ */
 import router from '../../router.js';
 import { icon } from '../../utils/icons.js';
@@ -82,8 +92,19 @@ st.textContent = [
 '.pv-tbtn--main{width:var(--ctrl-btn);height:var(--ctrl-btn)}',
 '.pv-tbtn--play{width:var(--play-btn);height:var(--play-btn)}',
 '.pv-progress{display:flex;flex-direction:column}',
-'.pv-seek-wrap{position:relative;height:var(--tap-s);display:flex;align-items:center}',
+/* дорожка-пилюля + клип мягкого слоя: геометрия первого кадра */
+'.pv-seek-wrap{--pv-track-h:4px;position:relative;height:var(--tap-s)}',
+'.pv-seek-track,.pv-vol-track{position:absolute;left:0;right:0;top:50%;height:var(--pv-track-h);transform:translateY(-50%);border-radius:999px;overflow:hidden}',
+'.pv-seek-fill,.pv-vol-fill{position:absolute;inset:0;transform-origin:left center}',
+'.pv-seek-fill{transform:scaleX(var(--pv-p,0))}',
+'.pv-vol-fill{transform:scaleX(var(--pv-v,.5))}',
+'.pv-seek-soft,.pv-vol-soft{position:absolute;left:0;right:0;top:50%;height:calc(var(--pv-track-h) * 6);transform:translateY(-50%);overflow:hidden;pointer-events:none}',
+'.pv-seek-soft-carrier{position:absolute;inset:0;transform:translateX(calc(var(--pv-p,0) * 100%))}',
+'.pv-vol-soft-carrier{position:absolute;inset:0;transform:translateX(calc(var(--pv-v,.5) * 100%))}',
+'.pv-seek-thumb-carrier{position:absolute;left:0;right:0;top:50%;height:0;pointer-events:none;transform:translateX(calc(var(--pv-p,0) * 100%))}',
+'.pv-seek-halo,.pv-seek-trail,.pv-seek-spill,.pv-seek-cap,.pv-vol-cap{position:absolute;top:50%;pointer-events:none}',
 '.pv-volume{display:flex;align-items:center}',
+'.pv-vol-wrap{--pv-track-h:4px;position:relative;height:var(--tap-s);min-width:0}',
 '.pv-actions{display:grid;grid-template-columns:1fr 1fr}',
 '.pv-chip{display:flex;align-items:center;justify-content:center;min-height:var(--tap)}',
 '.pv-chip svg{width:var(--icon-s);height:var(--icon-s)}',
@@ -161,10 +182,16 @@ ${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
 </div>
 <div class="pv-progress" data-progress>
 <div class="pv-seek-wrap" data-seek-wrap>
-<div class="pv-seek-track" aria-hidden="true">
-<div class="pv-seek-fill"></div>
-<div class="pv-seek-thumb-carrier"><i class="pv-seek-thumb"></i></div>
+<div class="pv-seek-track" aria-hidden="true"><div class="pv-seek-fill"></div></div>
+<div class="pv-seek-soft" aria-hidden="true">
+<i class="pv-seek-soft-carrier">
+<i class="pv-seek-trail"></i>
+<i class="pv-seek-spill"></i>
+<i class="pv-seek-halo"></i>
+<i class="pv-seek-cap"></i>
+</i>
 </div>
+<div class="pv-seek-thumb-carrier" aria-hidden="true"><i class="pv-seek-thumb"></i></div>
 <input class="pv-seek" data-seek type="range" min="0" max="1000" step="1" value="0" aria-label="Перемотка">
 <div class="pv-bubble" data-bubble hidden>0:00</div>
 </div>
@@ -184,6 +211,7 @@ ${icon('repeat')}<b class="pv-repeat-one" data-repeat-one hidden>1</b>
 <button class="pv-icon-btn pv-vol-btn" data-mute type="button" aria-label="${esc(t('player.mute'))}">${icon('volume')}</button>
 <div class="pv-vol-wrap" data-vol-wrap>
 <div class="pv-vol-track" aria-hidden="true"><div class="pv-vol-fill"></div></div>
+<div class="pv-vol-soft" aria-hidden="true"><i class="pv-vol-soft-carrier"><i class="pv-vol-cap"></i></i></div>
 <input class="pv-vol" data-vol type="range" min="0" max="100" step="1" value="50"
 aria-label="${esc(t('player.volume'))}">
 </div>

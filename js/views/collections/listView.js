@@ -11,18 +11,26 @@ segmented над сеткой. Альбомы — персистентные к�
 Поиск/сортировка/обложки/пустые состояния — общие компоненты.
 Импорт по тегам: merge-результат {created, updated, added}.
 Пустые списки — purely graphical: только маяк, без заголовков.
-НОВОЕ: ОБЪЕДИНЁННЫЕ ПРОФИЛИ.
+ОБЪЕДИНЁННЫЕ ПРОФИЛИ.
 · карточка объединённого профиля — ДВОЙНАЯ обложка (.is-duo):
-  передний аватар (.col-card-front) + задний аватар второго имени
-  (.col-card-back); нет второго арта — пустая пластина, как у
-  альбома. Бейдж «N» с aria/title «N профилей»;
+передний аватар (.col-card-front) + задний аватар второго имени
+(.col-card-back); нет второго арта — пустая пластина, как у
+альбома. Бейдж «N» с aria/title «N профилей»;
 · передний аватар перебирает имена участников; нет ни одного —
-  обложка трека группы; задний — второй найденный аватар;
+обложка трека группы; задний — второй найденный аватар;
 · поиск и подсказки находят по ЛЮБОМУ имени участника
-  (ARTIST_RULES + names в фильтре);
+(ARTIST_RULES + names в фильтре);
 · меню карточки: «Объединить с…» / «Объединить ещё…» (mergeDialog);
 · событие 'onyx:artists-changed' сбрасывает кэш задних обложек и
-  перерисовывает сетку (отписка в cleanup).
+перерисовывает сетку (отписка в cleanup).
+
+ИЗМЕНЕНО (сортировка):
+· «Вперемешку» добавлено в ОБА набора пунктов — альбомы и
+исполнители. Сиды независимы (ui.colSortSeed / ui.artistSortSeed):
+перетасовка альбомов не трогает порядок исполнителей;
+· сид меняется только по тапу пользователя и передаётся в makeSort
+пятым аргументом; оба сида добавлены в селектор подписки;
+· при новой перестановке скролл сетки сбрасывается в начало.
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
@@ -36,7 +44,8 @@ import { openSortSheet } from '../../components/sortSheet.js';
 import { openCollectionForm } from '../../components/collectionPicker.js';
 import { createSearchBar } from '../../components/searchBar.js';
 import { createPool } from '../../utils/pool.js';
-import { COLLECTION_CMP, ARTIST_CMP, makeSort, collectionSortOptions, artistSortOptions } from '../../utils/sorters.js';
+import { COLLECTION_CMP, ARTIST_CMP, makeSort, collectionSortOptions, artistSortOptions, SHUFFLE_KEY } from '../../utils/sorters.js';
+import { newShuffleSeed } from '../../utils/shuffle.js';
 import { COLLECTION_RULES, ARTIST_RULES, rankSearch, matchesQuery } from '../../utils/search.js';
 import { icon } from '../../utils/icons.js';
 import { $, esc, debounce, fmtTime } from '../../utils/helpers.js';
@@ -71,8 +80,17 @@ export function mountList(outlet) {
   outlet.appendChild(view);
 
   const grid = $('[data-grid]', view), emptyEl = $('[data-empty]', view);
+  const scrollEl = $('.view-scroll', view);
   const importBtn = $('[data-import]', view), createBtn = $('[data-create]', view);
   const loader = createPool(perf.caps().coversConcurrency);
+
+  /* Новая перестановка — в начало: восстановленный offset показывал бы
+     случайную середину нового порядка. */
+  function resetScroll() {
+    if (!scrollEl) return;
+    try { scrollEl.scrollTop = 0; }
+    catch (e) { console.warn('[Collections] scrollTop', e && e.message); }
+  }
 
   /* Обложка карточки: альбом → обложка коллекции; артист → первый
      найденный аватар участников, у объединённой группы без аватаров —
@@ -90,6 +108,7 @@ export function mountList(outlet) {
     }
     return null;
   }
+
   async function artistBackUrl(g) {
     if (!g.merged) return null;
     let skippedFirst = false;
@@ -104,6 +123,7 @@ export function mountList(outlet) {
     }
     return null;
   }
+
   const coverOf = it => (mode() === 'albums' ? collectionService.coverUrl(it) : artistFrontUrl(it));
 
   const sb = createSearchBar({
@@ -158,11 +178,11 @@ export function mountList(outlet) {
     if (mode() === 'albums') {
       let cols = collectionService.list();
       if (q.trim()) cols = cols.filter(c => matchesQuery(q, c.name, c.description || ''));
-      return cols.slice().sort(makeSort(COLLECTION_CMP, ui().colSort, ui().colSortDir, 'created'));
+      return cols.slice().sort(makeSort(COLLECTION_CMP, ui().colSort, ui().colSortDir, 'created', ui().colSortSeed));
     }
     let gs = collectionService.artists();
     if (q.trim()) gs = gs.filter(g => matchesQuery(q, g.name, (g.names || []).join(' '), g.description || ''));
-    return gs.slice().sort(makeSort(ARTIST_CMP, ui().artistSort, ui().artistSortDir, 'tracks'));
+    return gs.slice().sort(makeSort(ARTIST_CMP, ui().artistSort, ui().artistSortDir, 'tracks', ui().artistSortSeed));
   }
 
   function cardHtml(it) {
@@ -219,12 +239,14 @@ ${coverBlock}
     });
     importBtn.classList.toggle('hidden', m !== 'albums');
     createBtn.classList.toggle('hidden', m !== 'albums');
+
     const items = compute();
     const q = ui().colSearch;
     const chip = $('[data-filterchip]', view);
     chip.classList.toggle('hidden', !q);
     if (q) $('[data-filterlabel]', view).textContent = t('search.filter', { q });
     sb.setValue(q);
+
     grid.innerHTML = items.map(cardHtml).join('');
     const showEmpty = items.length === 0;
     grid.classList.toggle('hidden', showEmpty);
@@ -356,16 +378,37 @@ ${coverBlock}
 
   createBtn.addEventListener('click', () => openCollectionForm({ onSaved: paint }));
   importBtn.addEventListener('click', openImport);
+
   $('[data-sort]', view).addEventListener('click', () => {
     if (mode() === 'albums') {
       openSortSheet({
         title: t('sort.title'), options: collectionSortOptions(), value: ui().colSort, dir: ui().colSortDir,
-        onChange: ({ key, dir }) => store.setUi({ colSort: key, colSortDir: dir })
+        onChange: ({ key, dir }) => {
+          const patch = { colSort: key, colSortDir: dir };
+          if (key === SHUFFLE_KEY) {
+            patch.colSortSeed = newShuffleSeed();
+            resetScroll();
+            console.log('[Collections] альбомы вперемешку, сид:', patch.colSortSeed);
+          } else {
+            console.log('[Collections] сортировка альбомов:', key, dir);
+          }
+          store.setUi(patch);
+        }
       });
     } else {
       openSortSheet({
         title: t('sort.title'), options: artistSortOptions(), value: ui().artistSort, dir: ui().artistSortDir,
-        onChange: ({ key, dir }) => store.setUi({ artistSort: key, artistSortDir: dir })
+        onChange: ({ key, dir }) => {
+          const patch = { artistSort: key, artistSortDir: dir };
+          if (key === SHUFFLE_KEY) {
+            patch.artistSortSeed = newShuffleSeed();
+            resetScroll();
+            console.log('[Collections] исполнители вперемешку, сид:', patch.artistSortSeed);
+          } else {
+            console.log('[Collections] сортировка исполнителей:', key, dir);
+          }
+          store.setUi(patch);
+        }
       });
     }
   });
@@ -390,14 +433,15 @@ ${coverBlock}
   });
 
   const un = store.subscribe(['collections', 'library', 'ui'], paintDebounced,
-    s => [s.collections, s.library.tracks, s.ui.colSearch, s.ui.colSort, s.ui.colSortDir,
-      s.ui.colMode, s.ui.artistSort, s.ui.artistSortDir]);
+    s => [s.collections, s.library.tracks, s.ui.colSearch, s.ui.colSort, s.ui.colSortDir, s.ui.colSortSeed,
+      s.ui.colMode, s.ui.artistSort, s.ui.artistSortDir, s.ui.artistSortSeed]);
 
   /* Объединение/разъединение профилей: задние обложки могли поменяться. */
   const onArtistsChanged = () => { ddBacks.clear(); paintDebounced(); };
   window.addEventListener('onyx:artists-changed', onArtistsChanged);
 
   paint();
+
   return () => {
     alive = false;
     un();

@@ -9,6 +9,21 @@ mtime, но локальная переменная final оставалась �
 commitCover строил ключ от устаревшего mtime → ключ не совпадал
 с тем, что потом построит рескан → обложка переизвлекалась.
 Теперь final всегда перечитывается из Store перед коммитом.
+
+ФИКС «ПОСЛЕ СОХРАНЕНИЯ ТРЕК НЕ ЗВУЧИТ ДО ПЕРЕЗАГРУЗКИ»:
+файл под плеером изменился (overwrite), а иногда сменился и
+id/URI (rename), но плеер об этом не узнавал:
+· native — Media3 продолжал держать СТАРЫЙ подготовленный
+  MediaItem; после rename его URI мёртв, play() лишь ставил
+  playWhenReady и асинхронно падал (исключение не бросается,
+  поэтому fallback в playPause не срабатывал);
+· web — <audio> держал blob-URL прежней версии файла.
+Теперь, как и в trimmer/saveFlow: снимаем blob-URL старого и
+нового id, перечитываем текущий трек (reloadCurrent сбрасывает
+сигнатуру нативной очереди, клампит позицию и сохраняет
+play/pause), а если трек лишь в очереди — force updateQueue.
+Копия (mode=copy / savedCopyFallback) оригинал не трогает,
+поэтому воспроизведение не перезапускается.
 Антикоррупция и per-track lock сохранены.
 ============================================================ */
 import store from '../../store.js';
@@ -17,6 +32,7 @@ import fileService from '../../services/fileService.js';
 import audioService from '../../services/audioService.js';
 import tagWriter from '../../services/tags/tagWriter.js';
 import cache from '../../services/tags/coverCache.js';
+import player from '../../components/player.js';
 import { downscaleImage } from '../../utils/helpers.js';
 import { withLock } from '../../utils/locks.js';
 import { audit } from '../../utils/audit.js';
@@ -66,6 +82,7 @@ function normalizeOptions(payload, hooks) {
 function stage(opt, name) {
   try { opt.onStage(name); } catch (e) { console.warn('[Save] onStage', e && e.message); }
 }
+
 function progress(opt, p) {
   try { opt.onProgress(p); } catch (e) { console.warn('[Save] onProgress', e && e.message); }
 }
@@ -151,7 +168,6 @@ export function save(payload, hooks = {}) {
       e.detail = res && res.detail;
       throw e;
     }
-
     if (!isBytes(res.bytes)) {
       console.error('[Save] результат не является байтами — запись на диск отменена', res.bytes);
       audit('save.reject', { id: track.id, reason: 'writeEmpty' });
@@ -221,6 +237,31 @@ export function save(payload, hooks = {}) {
       store.upsertTracks([patch]);
       const full = store.findTrack(final.id);
       if (full) await db.tracks.putMany([full]);
+    }
+
+    /* --- Плеер: источник под ним изменился (или сменился id/URI) ---
+       Без этого Media3 играет старый подготовленный MediaItem, а
+       <audio> держит мёртвый blob: play не даёт звука до перезагрузки.
+       Копия оригинал не трогает — воспроизведение не перезапускаем. */
+    const originalTouched = mode === 'overwrite' && warning !== 'savedCopyFallback';
+    if (originalTouched) {
+      try {
+        const p = store.get().player;
+        const touched = final.id !== track.id ? [track.id, final.id] : [track.id];
+        const isCurrent = touched.includes(p.currentId);
+        const inQueue = (p.queue || []).some(id => touched.includes(id));
+        player.invalidateTrackUrl(track.id);
+        if (final.id !== track.id) player.invalidateTrackUrl(final.id);
+        if (isCurrent) {
+          console.log('[Save] перечитываю источник играющего трека:', final.name);
+          player.reloadCurrent().catch(e => console.warn('[Save] reloadCurrent:', e && e.message));
+        } else if (inQueue && typeof player.syncQueue === 'function') {
+          console.log('[Save] трек в очереди — обновляю нативную очередь:', final.name);
+          player.syncQueue();
+        }
+      } catch (e) {
+        console.warn('[Save] синхронизация плеера:', e && e.message);
+      }
     }
 
     audit('save.ok', { id: final.id, renamed, warning });

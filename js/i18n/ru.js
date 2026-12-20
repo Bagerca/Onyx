@@ -20,6 +20,12 @@ trackColor.fileWarn (запись в папку отказала → данны�
 НОВОЕ: адаптивная тема — theme.adaptive, settings.trackColors*,
 editor.color* и picker.*: карточка цвета трека, массовый подбор
 и пипетка больше не показывают сырые ключи i18n.
+НОВОЕ: sort.shuffle / sort.shuffle.again — сортировка «Вперемешку»
+в библиотеке и коллекциях (альбомы + исполнители). У случайного
+порядка нет направления asc/desc, поэтому бейдж активного пункта
+показывает «Ещё раз» — повторный тап просит новую перестановку.
+Ключи library.sort.album / library.sort.added оставлены в словаре:
+пунктов в UI больше нет, но строки не мешают и могут вернуться.
 ============================================================ */
 export default {
 'app.name': 'Onyx',
@@ -34,6 +40,7 @@ export default {
 'common.ok': 'Понятно', 'common.play': 'Играть', 'common.pause': 'Пауза', 'common.next': 'Следующий',
 'common.prev': 'Предыдущий', 'common.retry': 'Повторить', 'common.loading': 'Загрузка…', 'common.clear': 'Очистить',
 'sort.title': 'Сортировка',
+'sort.shuffle': 'Вперемешку', 'sort.shuffle.again': 'Ещё раз',
 'sort.text.asc': 'А → Я', 'sort.text.desc': 'Я → А',
 'sort.dur.asc': 'Короткие сначала', 'sort.dur.desc': 'Длинные сначала',
 'sort.date.asc': 'Старые сначала', 'sort.date.desc': 'Новые сначала',

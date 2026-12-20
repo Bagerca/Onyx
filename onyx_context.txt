@@ -1,6 +1,6 @@
 ============================================================
 ONYX · КОНТЕКСТ ПРОЕКТА
-Собран: 2026-12-19 01:41 · файлов: 203 · ~1134 КБ
+Собран: 2026-12-20 16:21 · файлов: 206 · ~1120 КБ
 Корень: D:\DOWNLOAD\project\Onyx
 Исключены: node_modules, vendor, бинарники, lock-файлы · зеркала www/ и android/assets исключены (копии корня)
 ============================================================
@@ -52,7 +52,7 @@ ONYX · КОНТЕКСТ ПРОЕКТА
   js/components/miniPlayer.js (11.6 КБ)
   js/components/miniProgress.js (5.9 КБ)
   js/components/modal.js (4.4 КБ)
-  js/components/player.js (17.9 КБ)
+  js/components/player.js (19.3 КБ)
   js/components/player/html5Engine.js (3.5 КБ)
   js/components/player/metadata.js (1.6 КБ)
   js/components/player/nativeEngine.js (4.2 КБ)
@@ -68,10 +68,11 @@ ONYX · КОНТЕКСТ ПРОЕКТА
   js/components/virtualList.js (5.9 КБ)
   js/components/waveform.js (4.5 КБ)
   js/config.js (0.5 КБ)
-  js/i18n/ru.js (29.0 КБ)
+  js/i18n/ru.js (32.1 КБ)
   js/router.js (7.0 КБ)
-  js/services/artistAvatarService.js (6.4 КБ)
+  js/services/artistAvatarService.js (8.9 КБ)
   js/services/artistMergeService.js (15.1 КБ)
+  js/services/audio/analysisCache.js (7.9 КБ)
   js/services/audio/coverJpeg.js (3.4 КБ)
   js/services/audio/decodeProbe.js (5.4 КБ)
   js/services/audio/ffmpegCore.js (14.9 КБ)
@@ -83,19 +84,21 @@ ONYX · КОНТЕКСТ ПРОЕКТА
   js/services/collectionService.js (20.0 КБ)
   js/services/equalizerService.js (7.5 КБ)
   js/services/file/access.js (5.6 КБ)
+  js/services/file/images.js (3.2 КБ)
   js/services/file/io.js (11.7 КБ)
   js/services/file/pick.js (6.6 КБ)
   js/services/file/safFs.js (4.4 КБ)
   js/services/file/scan.js (7.9 КБ)
   js/services/file/share.js (2.9 КБ)
+  js/services/file/sidecar.js (7.1 КБ)
   js/services/file/state.js (4.0 КБ)
   js/services/file/util.js (3.1 КБ)
   js/services/file/webFs.js (7.6 КБ)
-  js/services/fileService.js (40.1 КБ)
+  js/services/fileService.js (3.9 КБ)
   js/services/locateService.js (5.6 КБ)
   js/services/mediaSessionService.js (6.5 КБ)
   js/services/nativeBridge.js (3.2 КБ)
-  js/services/normalizationService.js (3.6 КБ)
+  js/services/normalizationService.js (3.8 КБ)
   js/services/pulseSignal.js (11.6 КБ)
   js/services/renameService.js (11.4 КБ)
   js/services/tags/coverCache.js (14.0 КБ)
@@ -105,7 +108,7 @@ ONYX · КОНТЕКСТ ПРОЕКТА
   js/services/tags/tagWriter.js (5.0 КБ)
   js/services/tagService.js (4.1 КБ)
   js/services/trackColorService.js (16.6 КБ)
-  js/services/visualizerService.js (8.8 КБ)
+  js/services/visualizerService.js (8.1 КБ)
   js/store.js (7.6 КБ)
   js/themes.js (3.2 КБ)
   js/utils/accentPalette.js (5.6 КБ)
@@ -5899,11 +5902,11 @@ export function sheetMenu({ title, items }) {
 /* ============================================================
 ONYX · Плеер — ФАСАД + ОРКЕСТРАЦИЯ.
 РАЗБИЕНИЕ ПО ОТВЕТСТВЕННОСТИ:
-  player/urlCache.js      ключи id:mtime:size, LRU, revoke, getUrl
-  player/html5Engine.js   единственный <audio>, события, pendingSeek
-  player/nativeEngine.js  OnyxPlayer/Media3, бинды событий
-  player/queueSync.js     payload/сигнатура/updateQueue (владелец сигнатуры)
-  player/metadata.js      обложка → mediaSession + native artwork
+player/urlCache.js      ключи id:mtime:size, LRU, revoke, getUrl
+player/html5Engine.js   единственный <audio>, события, pendingSeek
+player/nativeEngine.js  OnyxPlayer/Media3, бинды событий
+player/queueSync.js     payload/сигнатура/updateQueue (владелец сигнатуры)
+player/metadata.js      обложка → mediaSession + native artwork
 Здесь только политика и публичный контракт: выбор движка,
 playTrack/reloadCurrent, восстановление источника, громкость и
 спектр, транспорт/очередь, подписки Store, resume.
@@ -5916,15 +5919,23 @@ settings/playbackSection, equalizerView, views/player/adapter)
 метод просто не используется.
 Поведение перенесено 1:1:
 · ключ кэша = id:mtime:size, URL текущего трека не отзывается,
-  LRU(30) защищает currentId, stopAll чистит кэш и сигнатуру;
+LRU(30) защищает currentId, stopAll чистит кэш и сигнатуру;
 · одноразовое восстановление источника по ошибке загрузки —
-  страховка от изменений файла мимо приложения;
+страховка от изменений файла мимо приложения;
 · reloadCurrent сбрасывает сигнатуру нативной очереди (иначе
-  playTrack пошёл бы по seekToIndex и Media3 держал бы старый
-  подготовленный источник), клампит позицию, повторяет play/pause;
+playTrack пошёл бы по seekToIndex и Media3 держал бы старый
+подготовленный источник), клампит позицию, повторяет play/pause;
 · спектр включается только когда он нужен и экран видим.
 Мёртвый импорт perf не перенесён (не использовался; perf.js и так
 грузится через store/app). vizAsked/markVisualizerAsked сохранены.
+ФИКС ШТОРМА AbortError (быстрое переключение треков):
+· AbortError от play() — это гонка навигации (новый load/play прервал
+  этот вызов), а НЕ устаревший файл: без тоста, без recoverSource,
+  без записи playing:false — состоянием владеет более свежий вызов;
+· recoverSource не лечит id, который уже не currentId (stop() убил бы
+  свежий источник, а повторный play вернул бы устаревший трек);
+· MEDIA_ERR_ABORTED (code 1) на <audio> игнорируется как прерванная
+  загрузка, а не ошибка воспроизведения.
 ============================================================ */
 import store from '../store.js';
 import visualizer from '../services/visualizerService.js';
@@ -5938,367 +5949,348 @@ import { createHtml5Engine } from './player/html5Engine.js';
 import { createNativeEngine } from './player/nativeEngine.js';
 import { createQueueSync } from './player/queueSync.js';
 import { createMetadata } from './player/metadata.js';
-
 const P = () => store.get().player;
 const S = () => store.get().settings;
-
 const recovering = new Set();        // id → идёт одноразовое восстановление
 let lastIntent = { autoplay: false, position: 0 };
-
 /* ---------- сборка листьев (порядок инициализации важен) ---------- */
 const h5 = createHtml5Engine({
-  onEnded: () => onEnded(),
-  onError: src => onHtml5Error(src),
-  onReady: () => onHtml5Ready(),
+onEnded: () => onEnded(),
+onError: src => onHtml5Error(src),
+onReady: () => onHtml5Ready(),
 });
 let engine = h5.engine;
 const cache = createUrlCache({
-  getLiveSrc: () => h5.currentSrc(),
-  onClear: () => recovering.clear(),
+getLiveSrc: () => h5.currentSrc(),
+onClear: () => recovering.clear(),
 });
 const queue = createQueueSync({ getEngine: () => engine });
 const meta = createMetadata({ getEngine: () => engine });
-
 /* ---------- кэш blob-URL (публичные обёртки прежние) ---------- */
 /** Все версии трека вон из кэша (файл изменился / переименован). */
 export function invalidateTrackUrl(id) { return cache.invalidate(id); }
-
 export function clearUrlCache() { cache.clear(); }
-
 /**
- * Одноразовое восстановление: файл на диске изменился под нами.
- * Снимаем мёртвый источник, сбрасываем кэш и повторяем загрузку
- * с тем же намерением (autoplay/position). true = восстановление
- * запущено, наверх ошибку не отдаём.
- */
+* Одноразовое восстановление: файл на диске изменился под нами.
+* Снимаем мёртвый источник, сбрасываем кэш и повторяем загрузку
+* с тем же намерением (autoplay/position). true = восстановление
+* запущено, наверх ошибку не отдаём.
+*/
 function recoverSource(id, src, why) {
-  if (!id || !src || !src.startsWith('blob:')) return false;
-  if (recovering.has(id)) return false;
-  const tr = store.findTrack(id);
-  if (!tr) return false;
-  recovering.add(id);
-  console.warn('[Player] источник устарел (' + why + '), пересоздаю blob-URL:', tr.name);
-  const intent = { ...lastIntent };
-  const position = P().position || intent.position || 0;
-  try { h5.engine.stop(); } catch (_) { /* noop */ }
-  cache.invalidate(id);
-  setTimeout(() => {
-    playTrack(id, { autoplay: intent.autoplay, position })
-      .catch(e => console.error('[Player] восстановление не удалось:', e))
-      .finally(() => { setTimeout(() => recovering.delete(id), 4000); });
-  }, 60);
-  return true;
+if (!id || !src || !src.startsWith('blob:')) return false;
+/* AbortError — не устаревание файла, а гонка load()/play(): новый
+трек уже владеет плеером. Лечить тут нечего (фикс шторма из лога). */
+if (why === 'AbortError') return false;
+/* Более свежий вызов playTrack уже сменил currentId — stop() убил бы
+его источник, а повторный play вернул бы устаревший трек. */
+if (P().currentId !== id) return false;
+if (recovering.has(id)) return false;
+const tr = store.findTrack(id);
+if (!tr) return false;
+recovering.add(id);
+console.warn('[Player] источник устарел (' + why + '), пересоздаю blob-URL:', tr.name);
+const intent = { ...lastIntent };
+const position = P().position || intent.position || 0;
+try { h5.engine.stop(); } catch (_) { /* noop */ }
+cache.invalidate(id);
+setTimeout(() => {
+playTrack(id, { autoplay: intent.autoplay, position })
+.catch(e => console.error('[Player] восстановление не удалось:', e))
+.finally(() => { setTimeout(() => recovering.delete(id), 4000); });
+}, 60);
+return true;
 }
-
 /* ---------- политика событий HTML5 (хуки движка) ---------- */
 function onHtml5Error(src) {
-  if (recoverSource(P().currentId, src, 'error event')) return;
-  console.error('[Player] ошибка загрузки', src);
-  toast(t('player.loadError'), 'error');
-  store.setPlayer({ playing: false });
+/* MEDIA_ERR_ABORTED (code 1): загрузку прервал новый load() — это
+гонка переключения треков, а не битый файл. Не тостим и не лечим. */
+const mediaErr = h5.audio && h5.audio.error;
+if (mediaErr && mediaErr.code === 1) {
+console.log('[Player] загрузка прервана новой (MEDIA_ERR_ABORTED) — пропускаю');
+return;
 }
-
+if (recoverSource(P().currentId, src, 'error event')) return;
+console.error('[Player] ошибка загрузки', src);
+toast(t('player.loadError'), 'error');
+store.setPlayer({ playing: false });
+}
 function onHtml5Ready() {
-  const id = P().currentId;
-  if (id && recovering.has(id)) {
-    recovering.delete(id);
-    console.log('[Player] источник восстановлен:', id);
-  }
+const id = P().currentId;
+if (id && recovering.has(id)) {
+recovering.delete(id);
+console.log('[Player] источник восстановлен:', id);
 }
-
+}
 /* ---------- спектр / громкость / подготовка ---------- */
 /* Спектр: включаем только когда он нужен и экран видим */
 function syncVisualizer() {
-  if (!engine.queueMode) return;
-  const want = S().spectrum !== false && !document.hidden && !!P().currentId;
-  engine.setVisualizer(want);
-  if (engine.markVisualizerAsked) engine.markVisualizerAsked();
+if (!engine.queueMode) return;
+const want = S().spectrum !== false && !document.hidden && !!P().currentId;
+engine.setVisualizer(want);
+if (engine.markVisualizerAsked) engine.markVisualizerAsked();
 }
-
 function applyVolume() {
-  const p = P(), s = S();
-  const gain = s.normalize ? normalization.gainFor(p.currentId, s.normalizeTarget) : 1;
-  engine.volume(p.muted ? 0 : clamp(p.volume * gain, 0, 1));
+const p = P(), s = S();
+const gain = s.normalize ? normalization.gainFor(p.currentId, s.normalizeTarget) : 1;
+engine.volume(p.muted ? 0 : clamp(p.volume * gain, 0, 1));
 }
-
 /* Тяжёлая подготовка — только по включённым настройкам */
 function prepareTrack(track) {
-  const s = S();
-  if (s.normalize) normalization.warm(track).then(() => applyVolume()).catch(() => {});
-  if (s.spectrum !== false && !engine.queueMode) visualizer.setTrack(track).catch(() => {});
+const s = S();
+if (s.normalize) normalization.warm(track).then(() => applyVolume()).catch(() => {});
+if (s.spectrum !== false && !engine.queueMode) visualizer.setTrack(track).catch(() => {});
 }
-
 /* ---------- воспроизведение ---------- */
 export async function playTrack(id, { autoplay = true, position = 0 } = {}) {
-  const track = store.findTrack(id);
-  if (!track) { toast(t('player.loadError'), 'error'); return; }
-  lastIntent = { autoplay: !!autoplay, position: position || 0 };
-  try {
-    if (engine.queueMode) {
-      if (track.source !== 'native') console.warn('[Player] web-источник в APK может не играть нативно:', track.name);
-      const ids = P().queue.includes(id) ? P().queue : [id];
-      const sig = queue.sigOf(ids);
-      const index = Math.max(0, ids.indexOf(id));
-      store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
-      if (queue.isCurrent(sig)) {
-        // Очередь уже в нативе — только переход к индексу
-        await engine.seekToIndex(index, position);
-        if (autoplay) await engine.play();
-      } else {
-        await engine.setQueue(queue.payload(ids), index, position, autoplay);
-        queue.remember(sig);
-      }
-      syncVisualizer();
-    } else {
-      const url = await cache.urlFor(track);
-      h5.setPendingSeek(position);
-      store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
-      await engine.load(url);
-      applyVolume();
-      if (autoplay) await engine.play();
-      if (engine === h5.engine && S().spectrum !== false) {
-        visualizer.attachAudio(h5.audio).then(() => visualizer.resume()).catch(() => {});
-      }
-    }
-    applyVolume();
-    prepareTrack(track);
-    meta.publish(track);
-    mediaSession.setPosition(position, track.duration || 0, true);
-    console.log(`[Player] ▶ ${track.title} (${engine.name})`);
-  } catch (e) {
-    // Файл изменился под нами → тихо пересоздаём источник, без тоста.
-    if (recoverSource(id, h5.currentSrc(), (e && e.name) || 'playTrack')) return;
-    console.error('[Player] playTrack', e);
-    if (e && e.code === 'needRescan') toast(t('player.needRescan'), 'warning');
-    else toast(t('player.loadError'), 'error');
-    store.setPlayer({ playing: false });
-  }
+const track = store.findTrack(id);
+if (!track) { toast(t('player.loadError'), 'error'); return; }
+lastIntent = { autoplay: !!autoplay, position: position || 0 };
+try {
+if (engine.queueMode) {
+if (track.source !== 'native') console.warn('[Player] web-источник в APK может не играть нативно:', track.name);
+const ids = P().queue.includes(id) ? P().queue : [id];
+const sig = queue.sigOf(ids);
+const index = Math.max(0, ids.indexOf(id));
+store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
+if (queue.isCurrent(sig)) {
+// Очередь уже в нативе — только переход к индексу
+await engine.seekToIndex(index, position);
+if (autoplay) await engine.play();
+} else {
+await engine.setQueue(queue.payload(ids), index, position, autoplay);
+queue.remember(sig);
 }
-
+syncVisualizer();
+} else {
+const url = await cache.urlFor(track);
+h5.setPendingSeek(position);
+store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
+await engine.load(url);
+applyVolume();
+if (autoplay) await engine.play();
+if (engine === h5.engine && S().spectrum !== false) {
+visualizer.attachAudio(h5.audio).then(() => visualizer.resume()).catch(() => {});
+}
+}
+applyVolume();
+prepareTrack(track);
+meta.publish(track);
+mediaSession.setPosition(position, track.duration || 0, true);
+console.log(`[Player] ▶ ${track.title} (${engine.name})`);
+} catch (e) {
+/* AbortError: play() прерван более новым load()/play() (быстрый next).
+Состоянием владеет свежий вызов — без тоста, без recovery, без записи
+playing:false. Именно это лечит шторм AbortError + ложные тосты. */
+if (e && e.name === 'AbortError') {
+console.log('[Player] play() прерван более новой загрузкой (AbortError):', track.name);
+return;
+}
+// Файл изменился под нами → тихо пересоздаём источник, без тоста.
+if (recoverSource(id, h5.currentSrc(), (e && e.name) || 'playTrack')) return;
+console.error('[Player] playTrack', e);
+if (e && e.code === 'needRescan') toast(t('player.needRescan'), 'warning');
+else toast(t('player.loadError'), 'error');
+store.setPlayer({ playing: false });
+}
+}
 /**
- * Файл перезаписан под нами (обрезка/редактор): перечитать источник.
- * Сбрасывает сигнатуру нативной очереди, чтобы Media3 подготовил
- * документ заново, а не продолжал играть старый буфер. Позиция
- * клампится по новой длительности; play/pause сохраняется.
- */
+* Файл перезаписан под нами (обрезка/редактор): перечитать источник.
+* Сбрасывает сигнатуру нативной очереди, чтобы Media3 подготовил
+* документ заново, а не продолжал играть старый буфер. Позиция
+* клампится по новой длительности; play/pause сохраняется.
+*/
 export async function reloadCurrent({ autoplay = null, position = null } = {}) {
-  const p = P();
-  const id = p.currentId;
-  if (!id) return false;
-  const tr = store.findTrack(id);
-  if (!tr) return false;
-  const dur = tr.duration || p.duration || 0;
-  const raw = position != null ? position : (p.position || 0);
-  const pos = dur > 0 ? clamp(raw, 0, Math.max(0, dur - 0.25)) : Math.max(0, raw);
-  const play = autoplay != null ? !!autoplay : !!p.playing;
-  queue.reset();
-  cache.invalidate(id);
-  console.log('[Player] источник перечитывается после перезаписи:', tr.name, 'pos', pos.toFixed(2), 'play', play);
-  await playTrack(id, { autoplay: play, position: pos });
-  return true;
+const p = P();
+const id = p.currentId;
+if (!id) return false;
+const tr = store.findTrack(id);
+if (!tr) return false;
+const dur = tr.duration || p.duration || 0;
+const raw = position != null ? position : (p.position || 0);
+const pos = dur > 0 ? clamp(raw, 0, Math.max(0, dur - 0.25)) : Math.max(0, raw);
+const play = autoplay != null ? !!autoplay : !!p.playing;
+queue.reset();
+cache.invalidate(id);
+console.log('[Player] источник перечитывается после перезаписи:', tr.name, 'pos', pos.toFixed(2), 'play', play);
+await playTrack(id, { autoplay: play, position: pos });
+return true;
 }
-
 export async function playPause() {
-  if (!P().currentId) return;
-  try {
-    if (P().playing) await engine.pause();
-    else { visualizer.resume(); syncVisualizer(); await engine.play(); }
-  } catch (e) {
-    console.warn('[Player] playPause', e);
-    if (engine.queueMode && P().currentId) {
-      try { queue.reset(); await playTrack(P().currentId, { autoplay: true, position: P().position || 0 }); return; } catch (_) { /* noop */ }
-    }
-    store.setPlayer({ playing: false });
-  }
+if (!P().currentId) return;
+try {
+if (P().playing) await engine.pause();
+else { visualizer.resume(); syncVisualizer(); await engine.play(); }
+} catch (e) {
+console.warn('[Player] playPause', e);
+if (engine.queueMode && P().currentId) {
+try { queue.reset(); await playTrack(P().currentId, { autoplay: true, position: P().position || 0 }); return; } catch (_) { /* noop */ }
 }
-
+store.setPlayer({ playing: false });
+}
+}
 /* ---------- очередь ---------- */
 export function setQueue(ids, startId) {
-  store.setPlayer({ queue: ids.slice() });
-  if (startId) playTrack(startId);
-  else queue.sync();
+store.setPlayer({ queue: ids.slice() });
+if (startId) playTrack(startId);
+else queue.sync();
 }
-
 export function addToQueue(id) {
-  if (P().queue.includes(id)) return;
-  store.setPlayer({ queue: [...P().queue, id] });
-  queue.sync();
-  toast(t('toast.queueAdded'), 'success');
+if (P().queue.includes(id)) return;
+store.setPlayer({ queue: [...P().queue, id] });
+queue.sync();
+toast(t('toast.queueAdded'), 'success');
 }
-
 export function playNext(id) {
-  const q = P().queue.filter(x => x !== id);
-  q.splice(q.indexOf(P().currentId) + 1, 0, id);
-  store.setPlayer({ queue: q });
-  queue.sync();
-  toast(t('toast.queueNext'), 'success');
+const q = P().queue.filter(x => x !== id);
+q.splice(q.indexOf(P().currentId) + 1, 0, id);
+store.setPlayer({ queue: q });
+queue.sync();
+toast(t('toast.queueNext'), 'success');
 }
-
 export function clearQueue() {
-  store.setPlayer({ queue: P().currentId ? [P().currentId] : [] });
-  queue.sync(true);
+store.setPlayer({ queue: P().currentId ? [P().currentId] : [] });
+queue.sync(true);
 }
-
 /**
- * Принудительная синхронизация нативной очереди (force updateQueue).
- * Аддитивный контракт для services/renameService: после массового
- * переименования очередь в Store уже несёт новые id/URI — натив
- * должен заменить мёртвые ссылки без перезапуска текущего трека.
- * В html5-режиме и без текущего трека — no-op.
- */
+* Принудительная синхронизация нативной очереди (force updateQueue).
+* Аддитивный контракт для services/renameService: после массового
+* переименования очередь в Store уже несёт новые id/URI — натив
+* должен заменить мёртвые ссылки без перезапуска текущего трека.
+* В html5-режиме и без текущего трека — no-op.
+*/
 export function syncQueue() { queue.sync(true); }
-
 function nextIndex(auto) {
-  const { queue: q, currentId, shuffle, repeat } = P();
-  if (!q.length) return null;
-  if (shuffle && q.length > 1) { let i; do { i = Math.floor(Math.random() * q.length); } while (q[i] === currentId); return i; }
-  const i = q.indexOf(currentId);
-  if (i + 1 < q.length) return i + 1;
-  if (repeat === 'all' || !auto) return 0;
-  return null;
+const { queue: q, currentId, shuffle, repeat } = P();
+if (!q.length) return null;
+if (shuffle && q.length > 1) { let i; do { i = Math.floor(Math.random() * q.length); } while (q[i] === currentId); return i; }
+const i = q.indexOf(currentId);
+if (i + 1 < q.length) return i + 1;
+if (repeat === 'all' || !auto) return 0;
+return null;
 }
-
 export function next(auto = false) {
-  if (engine.queueMode) { engine.next().catch(() => {}); return; }
-  const i = nextIndex(auto);
-  if (i == null) { engine.pause(); store.setPlayer({ playing: false }); return; }
-  playTrack(P().queue[i]);
+if (engine.queueMode) { engine.next().catch(() => {}); return; }
+const i = nextIndex(auto);
+if (i == null) { engine.pause(); store.setPlayer({ playing: false }); return; }
+playTrack(P().queue[i]);
 }
-
 export function prev() {
-  const { queue: q, currentId, position } = P();
-  if (position > 3 || !q.length) { seek(0); return; }
-  if (engine.queueMode) { engine.prev().catch(() => {}); return; }
-  const i = q.indexOf(currentId);
-  playTrack(q[(i - 1 + q.length) % q.length]);
+const { queue: q, currentId, position } = P();
+if (position > 3 || !q.length) { seek(0); return; }
+if (engine.queueMode) { engine.prev().catch(() => {}); return; }
+const i = q.indexOf(currentId);
+playTrack(q[(i - 1 + q.length) % q.length]);
 }
-
 function onEnded() {
-  if (P().repeat === 'one') { seek(0); engine.play(); return; }
-  next(true);
+if (P().repeat === 'one') { seek(0); engine.play(); return; }
+next(true);
 }
-
 export function seek(sec) {
-  const d = P().duration || 0;
-  const v = clamp(sec, 0, d || sec);
-  try { engine.seek(v); } catch (_) { /* noop */ }
-  store.setPosition(v, d);
-  mediaSession.setPosition(v, d, true);
+const d = P().duration || 0;
+const v = clamp(sec, 0, d || sec);
+try { engine.seek(v); } catch (_) { /* noop */ }
+store.setPosition(v, d);
+mediaSession.setPosition(v, d, true);
 }
-
 export function setVolume(v) {
-  v = clamp(v, 0, 1);
-  store.setPlayer({ volume: v, muted: v === 0 ? P().muted : false });
-  store.setSettings({ volume: v });
-  applyVolume();
+v = clamp(v, 0, 1);
+store.setPlayer({ volume: v, muted: v === 0 ? P().muted : false });
+store.setSettings({ volume: v });
+applyVolume();
 }
-
 export function toggleMute() {
-  store.setPlayer({ muted: !P().muted });
-  applyVolume();
+store.setPlayer({ muted: !P().muted });
+applyVolume();
 }
-
 export function cycleRepeat() {
-  const order = ['off', 'all', 'one'];
-  const r = order[(order.indexOf(P().repeat) + 1) % 3];
-  store.setPlayer({ repeat: r });
-  if (engine.queueMode) engine.setRepeat(r);
-  toast(t('player.repeat.' + r), 'info', 1600);
+const order = ['off', 'all', 'one'];
+const r = order[(order.indexOf(P().repeat) + 1) % 3];
+store.setPlayer({ repeat: r });
+if (engine.queueMode) engine.setRepeat(r);
+toast(t('player.repeat.' + r), 'info', 1600);
 }
-
 export function toggleShuffle() {
-  const s = !P().shuffle;
-  store.setPlayer({ shuffle: s });
-  if (engine.queueMode) engine.setShuffle(s);
-  toast(t(s ? 'player.shuffle.on' : 'player.shuffle.off'), 'info', 1600);
+const s = !P().shuffle;
+store.setPlayer({ shuffle: s });
+if (engine.queueMode) engine.setShuffle(s);
+toast(t(s ? 'player.shuffle.on' : 'player.shuffle.off'), 'info', 1600);
 }
-
 export function setSpectrum(on) {
-  store.setSettings({ spectrum: !!on });
-  syncVisualizer();
-  console.log('[Player] спектр:', on ? 'вкл' : 'выкл');
+store.setSettings({ spectrum: !!on });
+syncVisualizer();
+console.log('[Player] спектр:', on ? 'вкл' : 'выкл');
 }
-
 export function stopAll() {
-  engine.stop();
-  queue.reset();
-  cache.clear();                      // ← без этого переживал и сброс, и рескан
-  store.setPlayer({ currentId: null, queue: [], playing: false, position: 0, duration: 0 });
-  visualizer.setTrack(null);
-  mediaSession.clear();
-  if (engine.queueMode) engine.setVisualizer(false);
+engine.stop();
+queue.reset();
+cache.clear();                      // ← без этого переживал и сброс, и рескан
+store.setPlayer({ currentId: null, queue: [], playing: false, position: 0, duration: 0 });
+visualizer.setTrack(null);
+mediaSession.clear();
+if (engine.queueMode) engine.setVisualizer(false);
 }
-
 const persist = debounce(() => {
-  const { queue: q, currentId, position, repeat, shuffle } = P();
-  store.persistResume({ queue: store.get().settings.keepQueue ? q : [], currentId, position, repeat, shuffle });
+const { queue: q, currentId, position, repeat, shuffle } = P();
+store.persistResume({ queue: store.get().settings.keepQueue ? q : [], currentId, position, repeat, shuffle });
 }, 1500);
-
 /* ---------- жизненный цикл ---------- */
 export function init() {
-  if (isNative()) {
-    const n = createNativeEngine({
-      onTrack: e => {
-        const tr = store.findTrack(e.id);
-        store.setPlayer({ currentId: e.id, position: e.position || 0, duration: e.duration || (tr && tr.duration) || 0 });
-        if (tr) { prepareTrack(tr); meta.publish(tr); }
-        console.log('[Player] ⏭ native track →', tr ? tr.title : e.id);
-      },
-      onPlayRequested: () => syncVisualizer(),
-    });
-    if (n) { engine = n; console.log('[Player] движок: OnyxPlayer (Media3, native)'); }
-    else console.warn('[Player] OnyxPlayer недоступен — HTML5 fallback');
-  }
-  h5.audio.volume = P().volume;
-  mediaSession.init({
-    toggle: () => playPause(), next: () => next(), prev: () => prev(),
-    seek: sec => seek(sec), stop: () => stopAll()
-  });
-  normalization.onGain(id => { if (id === P().currentId) applyVolume(); });
-
-  store.subscribe(['player'], s => {
-    persist();
-    mediaSession.setPlaying(s.player.playing);
-    mediaSession.setPosition(s.player.position, s.player.duration);
-  }, s => [s.player.currentId, s.player.playing, s.player.queue, s.player.repeat, s.player.shuffle]);
-
-  store.subscribePosition(p => { persist(); mediaSession.setPosition(p.position, p.duration); });
-
-  store.subscribe(['settings'], () => {
-    applyVolume();
-    syncVisualizer();
-    const tr = P().currentId && store.findTrack(P().currentId);
-    if (tr && S().normalize) normalization.warm(tr).then(() => applyVolume()).catch(() => {});
-  }, s => [s.settings.normalize, s.settings.normalizeTarget, s.settings.spectrum]);
-
-  /* Файл перезаписан/переименован редактором или триммером —
-     мёртвый blob-URL не должен дожить до следующего play. */
-  store.subscribe(['library'], () => {
-    const id = P().currentId;
-    if (!id) return;
-    const tr = store.findTrack(id);
-    if (!tr) { cache.invalidate(id); return; }
-    cache.dropStale(id, cache.keyOf(tr));
-  }, s => [s.library.tracks]);
-
-  document.addEventListener('visibilitychange', syncVisualizer);
-  window.addEventListener('onyx:perf', syncVisualizer);
-
-  const r = store.loadResume();
-  const s = S();
-  if (r && s.resume && r.currentId && store.findTrack(r.currentId)) {
-    store.setPlayer({ queue: (r.queue || []).filter(id => store.findTrack(id)), repeat: r.repeat || 'off', shuffle: !!r.shuffle });
-    playTrack(r.currentId, { autoplay: false, position: r.position || 0 });
-    console.log('[Player] resume восстановлен');
-  }
+if (isNative()) {
+const n = createNativeEngine({
+onTrack: e => {
+const tr = store.findTrack(e.id);
+store.setPlayer({ currentId: e.id, position: e.position || 0, duration: e.duration || (tr && tr.duration) || 0 });
+if (tr) { prepareTrack(tr); meta.publish(tr); }
+console.log('[Player] ⏭ native track →', tr ? tr.title : e.id);
+},
+onPlayRequested: () => syncVisualizer(),
+});
+if (n) { engine = n; console.log('[Player] движок: OnyxPlayer (Media3, native)'); }
+else console.warn('[Player] OnyxPlayer недоступен — HTML5 fallback');
 }
-
+h5.audio.volume = P().volume;
+mediaSession.init({
+toggle: () => playPause(), next: () => next(), prev: () => prev(),
+seek: sec => seek(sec), stop: () => stopAll()
+});
+normalization.onGain(id => { if (id === P().currentId) applyVolume(); });
+store.subscribe(['player'], s => {
+persist();
+mediaSession.setPlaying(s.player.playing);
+mediaSession.setPosition(s.player.position, s.player.duration);
+}, s => [s.player.currentId, s.player.playing, s.player.queue, s.player.repeat, s.player.shuffle]);
+store.subscribePosition(p => { persist(); mediaSession.setPosition(p.position, p.duration); });
+store.subscribe(['settings'], () => {
+applyVolume();
+syncVisualizer();
+const tr = P().currentId && store.findTrack(P().currentId);
+if (tr && S().normalize) normalization.warm(tr).then(() => applyVolume()).catch(() => {});
+}, s => [s.settings.normalize, s.settings.normalizeTarget, s.settings.spectrum]);
+/* Файл перезаписан/переименован редактором или триммером —
+мёртвый blob-URL не должен дожить до следующего play. */
+store.subscribe(['library'], () => {
+const id = P().currentId;
+if (!id) return;
+const tr = store.findTrack(id);
+if (!tr) { cache.invalidate(id); return; }
+cache.dropStale(id, cache.keyOf(tr));
+}, s => [s.library.tracks]);
+document.addEventListener('visibilitychange', syncVisualizer);
+window.addEventListener('onyx:perf', syncVisualizer);
+const r = store.loadResume();
+const s = S();
+if (r && s.resume && r.currentId && store.findTrack(r.currentId)) {
+store.setPlayer({ queue: (r.queue || []).filter(id => store.findTrack(id)), repeat: r.repeat || 'off', shuffle: !!r.shuffle });
+playTrack(r.currentId, { autoplay: false, position: r.position || 0 });
+console.log('[Player] resume восстановлен');
+}
+}
 // TODO: Future Enhancement — gapless/crossfade и playbackSpeed поверх
 // контракта движков (queueSync/html5Engine/nativeEngine уже изолированы).
 export default {
-  init, playTrack, playPause, setQueue, addToQueue, playNext, clearQueue, syncQueue,
-  next, prev, seek, setVolume, toggleMute, cycleRepeat, toggleShuffle,
-  setSpectrum, stopAll, invalidateTrackUrl, clearUrlCache, reloadCurrent
+init, playTrack, playPause, setQueue, addToQueue, playNext, clearQueue, syncQueue,
+next, prev, seek, setVolume, toggleMute, cycleRepeat, toggleShuffle,
+setSpectrum, stopAll, invalidateTrackUrl, clearUrlCache, reloadCurrent
 };
 - END OF FILE js/components/player.js -
 
@@ -8080,7 +8072,8 @@ export const APP_VERSION = '1.5.0';
 
 - START OF FILE js/i18n/ru.js -
 // js/i18n/ru.js
-/* ONYX · Словарь RU.
+/* ============================================================
+ONYX · Словарь RU.
 НОВОЕ: trimmer.extCopyFallback — смена контейнера без rename
 не трогает оригинал и сохраняет копию.
 НОВОЕ: player.locate* — кнопка «найти играющий трек» в мини-плеере:
@@ -8089,21 +8082,25 @@ export const APP_VERSION = '1.5.0';
 (Спокойно / Обычно / Мощно), настройка на экране эквалайзера.
 НОВОЕ: toast.scanSkipped — обход папки больше не теряет файлы
 молча: сколько не прочитано и где смотреть причину.
-НОВОЕ: объединённые профили исполнителей — artists.merge*/
-//artists.unmerge*, artists.aliases, artists.mergedLabel и plural/
-//«profiles» (N профилей в группе). Теги файлов не меняются./
-//НОВОЕ: ПЕРЕНОСИМОСТЬ САЙДКАРОВ — artists.fileWarn и/
-//trackColor.fileWarn (запись в папку отказала → данные только на/
-//устройстве), settings.artistMerges* и settings.sidecarHint:/
-//объединения и цвета живут в JSON рядом с музыкой и переживают/
-//сброс библиотеки и перенос папки на другое устройство. */
+НОВОЕ: объединённые профили исполнителей — artists.merge*,
+artists.unmerge*, artists.aliases, artists.mergedLabel и plural/
+«profiles» (N профилей в группе). Теги файлов не меняются.
+НОВОЕ: ПЕРЕНОСИМОСТЬ САЙДКАРОВ — artists.fileWarn и
+trackColor.fileWarn (запись в папку отказала → данные только на
+устройстве), settings.artistMerges* и settings.sidecarHint:
+объединения и цвета живут в JSON рядом с музыкой и переживают
+сброс библиотеки и перенос папки на другое устройство.
+НОВОЕ: адаптивная тема — theme.adaptive, settings.trackColors*,
+editor.color* и picker.*: карточка цвета трека, массовый подбор
+и пипетка больше не показывают сырые ключи i18n.
+============================================================ */
 export default {
 'app.name': 'Onyx',
 'nav.library': 'Библиотека', 'nav.collections': 'Коллекции', 'nav.player': 'Плеер', 'nav.settings': 'Настройки',
 'tracks': { one: 'трек', few: 'трека', many: 'треков', other: 'трека' },
 'albums': { one: 'альбом', few: 'альбома', many: 'альбомов', other: 'альбома' },
 'profiles': { one: 'профиль', few: 'профиля', many: 'профилей', other: 'профиля' },
-'theme.onyx': 'Onyx Green', 'theme.dark': 'Тёмная', 'theme.light': 'Светлая', 'theme.system': 'Системная',
+'theme.onyx': 'Onyx Green', 'theme.adaptive': 'Onyx Adaptive', 'theme.dark': 'Тёмная', 'theme.light': 'Светлая', 'theme.system': 'Системная',
 'density.auto': 'Авто', 'density.comfortable': 'Просторно', 'density.compact': 'Компактно',
 'lang.ru': 'Русский',
 'common.cancel': 'Отмена', 'common.save': 'Сохранить', 'common.close': 'Закрыть', 'common.delete': 'Удалить',
@@ -8249,6 +8246,21 @@ export default {
 'settings.appearance': 'Оформление и язык', 'settings.theme': 'Тема', 'settings.mode': 'Режим',
 'settings.density': 'Размер элементов', 'settings.densityDesc': 'Авто подстраивается под экран; компактно помещает больше',
 'settings.language': 'Язык', 'settings.languageDesc': 'Новые языки подключаются одним файлом-словарём',
+'settings.trackColors': 'Цвета треков',
+'settings.trackColorsStat': 'Окрашено треков',
+'settings.trackColorsDesc': 'Авто из обложки и ручные цвета для адаптивной темы',
+'settings.trackColorsStatDesc': '{auto} авто · {manual} ручных',
+'settings.trackColorsRun': 'Подобрать цвета',
+'settings.trackColorsProgress': 'Подбор цветов…',
+'settings.trackColorsHint': 'Цвета сохраняются в onyx-colors.json рядом с музыкой. Ручные цвета не перезаписываются; треки без обложки пропускаются.',
+'settings.trackColorsEmpty': 'В библиотеке нет треков',
+'settings.trackColorsConfirmTitle': 'Подобрать цвета автоматически?',
+'settings.trackColorsConfirm': 'Будет обработано треков: {n}. Ручные цвета сохранятся, треки без обложки будут пропущены.',
+'settings.trackColorsFail': 'Не удалось подобрать цвета',
+'settings.trackColorsCancelled': 'Подбор отменён. Окрашено: {n}',
+'settings.trackColorsDone': 'Окрашено: {n}',
+'settings.trackColorsSkipped': 'пропущено: {n}',
+'settings.trackColorsKept': 'ручных сохранено: {n}',
 'settings.playback': 'Воспроизведение', 'settings.volume': 'Громкость',
 'settings.normalize': 'Постоянная громкость', 'settings.normalizeDesc': 'Выравнивает громкость треков до одного уровня',
 'settings.normalizeTarget': 'Целевой уровень',
@@ -8293,6 +8305,28 @@ export default {
 'editor.collabs': 'Замечен в коллаборациях', 'editor.collabsHint': 'Нажмите, чтобы добавить автора в фиты.',
 'editor.featWith': 'фит с {names}', 'editor.asMain': 'основной автор', 'editor.asFeat': 'участвовал в фитах',
 'editor.new': 'новый тег', 'editor.preview': 'В файл будет записано',
+'editor.color': 'Цвет трека',
+'editor.colorHint': 'Цвет для адаптивной темы. Сохраняется отдельно и не меняет аудиофайл.',
+'editor.color.src.none': 'не задан',
+'editor.color.src.manual': 'ручной',
+'editor.color.src.auto': 'авто',
+'editor.color.auto': 'Из обложки',
+'editor.color.pick': 'Пипетка',
+'editor.color.reset': 'Сбросить',
+'editor.color.hexPh': '#RRGGBB',
+'editor.color.hexLabel': 'HEX-код цвета',
+'editor.color.apply': 'Применить',
+'editor.color.noCover': 'Нет обложки для автоподбора. Выберите цвет вручную.',
+'editor.color.derived': 'Цвет из обложки: {hex}',
+'editor.color.deriveFail': 'Не удалось подобрать цвет из обложки',
+'editor.color.applied': 'Цвет применён: {hex}',
+'editor.color.invalid': 'Введите HEX в формате #RRGGBB',
+'editor.color.resetDone': 'Ручной цвет сброшен',
+'picker.title': 'Выбор цвета',
+'picker.hint': 'Нажмите или проведите по обложке, чтобы выбрать цвет',
+'picker.apply': 'Применить',
+'picker.system': 'Системная пипетка',
+'picker.fail': 'Не удалось загрузить обложку',
 'trimmer.title': 'Обрезка аудио', 'trimmer.notFound': 'Трек не найден',
 'trimmer.waveform': 'Волна и выделение', 'trimmer.start': 'Начало', 'trimmer.end': 'Конец',
 'trimmer.fragment': 'Фрагмент',
@@ -8503,14 +8537,23 @@ ONYX · Аватары исполнителей из папки музыки.
 «AC/DC» → «AC_DC.jpg», регистр не важен, любое расширение).
 Конвейер:
 · индекс картинок — реестр fileService (тот же обход, что скан);
-  native-restore не рекурсивен → один ленивый refreshImageIndex;
+native-restore не рекурсивен → один ленивый refreshImageIndex;
 · квадратный кроп 512 (helpers.downscaleImage — тот же, что обложки);
 · кэш IndexedDB: ключ artist:<matchKey>:<mtime>:v1 — правка файла
-  на диске автоматически пересоздаёт аватар;
+на диске автоматически пересоздаёт аватар;
 · objectURL в памяти с LRU; сброс по событию onyx:covers-invalidated
-  (кнопка «Очистить кэш» в настройках чистит и аватары).
+(кнопка «Очистить кэш» в настройках чистит и аватары).
 resolve() никогда не бросает: нет файла → null, UI показывает
 пунктирный аватар и предлагает скопировать ожидаемое имя файла.
+ФИКС blob:… ERR_FILE_NOT_FOUND (ленивые <img> в сетке коллекций):
+· ДЕДУП параллельных resolve() одного имени (pending по matchKey).
+Раньше front- и back-аватар объединённой группы одновременно
+резолвили одно имя → создавались ДВА objectURL, и memPut отзывал
+тот, что уже стоял в <img> → 404 при отложенной lazy-загрузке.
+Теперь конкурентные вызовы делят один URL;
+· БЕЗОПАСНЫЙ revoke: URL, ещё присутствующий в каком-то <img>
+документа, не отзывается мгновенно — откладывается (grace), чтобы
+ленивая загрузка успела дочитать картинку.
 ============================================================ */
 import db from '../utils/db.js';
 import store from '../store.js';
@@ -8521,7 +8564,10 @@ const PREFIX = 'artist:';
 const VERSION = 'v1';
 const SIZE = 512;
 const MEM_CAP = 160;
+const REVOKE_GRACE_MS = 45000;   // отложенный revoke для URL, ещё стоящих в DOM
 const mem = new Map();        // matchKey → { url, idbKey, mtime }
+const pending = new Map();    // matchKey → Promise<rec|null> (дедуп параллельных resolve)
+const deferred = new Map();   // url → timer отложенного revoke
 let index = new Map();        // matchKey(baseName файла) → entry
 let builtFor = null;          // ссылка на library.source построенного индекса
 let building = null;
@@ -8561,18 +8607,60 @@ return map;
 })().finally(() => { building = null; });
 return building;
 }
+/* URL ещё стоит в каком-то <img> (ленивая загрузка могла отложить
+fetch) — мгновенный revoke дал бы ERR_FILE_NOT_FOUND. Откладываем. */
+function inDom(url) {
+try { return !!document.querySelector('img[src="' + url + '"]'); }
+catch (_) { return false; }
+}
+function releaseUrl(url) {
+if (!url) return;
+if (inDom(url)) {
+if (deferred.has(url)) return;
+const timer = setTimeout(() => {
+deferred.delete(url);
+try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+}, REVOKE_GRACE_MS);
+deferred.set(url, timer);
+return;
+}
+try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+}
 function memPut(k, rec) {
 const prev = mem.get(k);
-if (prev && prev.url && prev.url !== rec.url) {
-try { URL.revokeObjectURL(prev.url); } catch (_) { /* noop */ }
-}
+if (prev && prev.url && prev.url !== rec.url) releaseUrl(prev.url);
 mem.set(k, rec);
 while (mem.size > MEM_CAP) {
 const first = mem.keys().next().value;
 const old = mem.get(first);
-if (old && old.url) { try { URL.revokeObjectURL(old.url); } catch (_) { /* noop */ } }
+if (old && old.url) releaseUrl(old.url);
 mem.delete(first);
 }
+}
+/* Сборка записи (IndexedDB → файл → кроп → objectURL). Вызывается
+только через дедуп pending — один objectURL на имя за раз. */
+async function buildRec(k, entry, mtime, name) {
+const idbKey = PREFIX + k + ':' + mtime + ':' + VERSION;
+let blob = null;
+try {
+const rec = await db.covers.get(idbKey);
+blob = rec && rec.blob;
+} catch (e) { console.warn('[Avatars] чтение кэша:', e && e.message); }
+if (!blob) {
+const src = await fileService.imageBlob(entry);
+if (!src || !src.size) return null;
+blob = await downscaleImage(src, SIZE);
+try { await db.covers.put(idbKey, blob); }
+catch (e) { console.warn('[Avatars] кэш не записан:', e && e.message); }
+console.log('[Avatars] аватар сохранён:', name, '→', entry.name);
+}
+/* Пока читали/кропили, запись могла появиться из другого потока —
+не плодим второй objectURL на то же имя. */
+const again = mem.get(k);
+if (again && again.mtime === mtime) return again;
+const rec = { url: URL.createObjectURL(blob), idbKey, mtime };
+memPut(k, rec);
+return rec;
 }
 /**
 * { url, idbKey, mtime } | null. Никогда не бросает.
@@ -8590,23 +8678,14 @@ const mtime = entry ? (entry.mtime || 0) : 0;
 const hit = mem.get(k);
 if (hit && hit.mtime === mtime && entry) return hit;
 if (!entry) return null;
-const idbKey = PREFIX + k + ':' + mtime + ':' + VERSION;
-let blob = null;
-try {
-const rec = await db.covers.get(idbKey);
-blob = rec && rec.blob;
-} catch (e) { console.warn('[Avatars] чтение кэша:', e && e.message); }
-if (!blob) {
-const src = await fileService.imageBlob(entry);
-if (!src || !src.size) return null;
-blob = await downscaleImage(src, SIZE);
-try { await db.covers.put(idbKey, blob); }
-catch (e) { console.warn('[Avatars] кэш не записан:', e && e.message); }
-console.log('[Avatars] аватар сохранён:', name, '→', entry.name);
-}
-const rec = { url: URL.createObjectURL(blob), idbKey, mtime };
-memPut(k, rec);
-return rec;
+/* Дедуп: параллельные resolve одного имени делят один objectURL. */
+const shared = pending.get(k);
+if (shared) return shared;
+const job = buildRec(k, entry, mtime, name).finally(() => {
+if (pending.get(k) === job) pending.delete(k);
+});
+pending.set(k, job);
+return job;
 } catch (e) {
 console.warn('[Avatars] resolve:', name, e && e.message);
 return null;
@@ -8623,9 +8702,10 @@ return r ? r.idbKey : null;
 }
 export function invalidate() {
 for (const r of mem.values()) {
-if (r && r.url) { try { URL.revokeObjectURL(r.url); } catch (_) { /* noop */ } }
+if (r && r.url) releaseUrl(r.url);
 }
 mem.clear();
+pending.clear();
 index = new Map();
 builtFor = null;
 triedRefresh = false;
@@ -9003,6 +9083,187 @@ load, isLoaded, groups, groupOf, merge, unmerge,
 persistNow, stats, reset, ARTISTS_FILE,
 };
 - END OF FILE js/services/artistMergeService.js -
+
+- START OF FILE js/services/audio/analysisCache.js -
+// js/services/audio/analysisCache.js
+/* ============================================================
+ONYX · ОБЩИЙ тяжёлый анализ трека (нормализация + профиль спектра).
+ПРОБЛЕМА (видна в логе): normalizationService и visualizerService
+независимо звали decodeForAnalysis для одного и того же файла:
+  [Norm] moov за пределами головы — читаю целиком: …m4a
+  [Viz]  moov за пределами головы — читаю целиком: …m4a
+Цена на трек: 2 чтения головы, 2 чтения всего файла, 2 декода и
+ДВА AudioBuffer одновременно (4 мин stereo 44.1k ≈ 80 МБ каждый).
+РЕШЕНИЕ:
+· ключ версии id:mtime:size — после перезаписи файла анализ новый;
+· ДЕДУП in-flight: один Promise на ключ, Norm и Viz ждут одну работу;
+· один decodeProbe.decodeForAnalysis → ДВА отдельных прохода по
+  ОДНОМУ буферу. Формулы перенесены из сервисов ДОСЛОВНО; петли НЕ
+  объединяются: у Norm глобальный шаг 4, у Viz шаг 4 внутри окна —
+  при hop не кратном 4 наборы сэмплов разные, числа разошлись бы;
+· AudioBuffer НЕ переживает функцию: наружу уходят только числа
+  (dbfs / env[64] / tilt / dur). Пик памяти — один буфер вместо двух;
+· RAM-хендофф: cap 8 + TTL 30 с — потребитель, пришедший позже,
+  берёт готовые числа без повторного декода;
+· НИКОГДА не бросает: отказ / слишком крупный файл / не-декодируется
+  → все поля null (Norm кладёт db:null и не повторяет попытки,
+  Viz честно уходит на сигнатуру).
+Диагностика: window.__ONYX_ANALYSIS__.stats() — сколько было
+реальных работ и сколько переиспользований.
+============================================================ */
+import { decodeForAnalysis } from './decodeProbe.js';
+import { clamp } from '../../utils/helpers.js';
+
+const ENV_N = 64;            // размер огибающей (как в visualizerService)
+const RAM_CAP = 8;           // хендофф крошечный: это числа, не буферы
+const RAM_TTL_MS = 30000;
+
+const ram = new Map();       // key → { rec, at }
+const pending = new Map();   // key → Promise<rec>
+const consumers = new Map(); // key → Set имён (для лога «кто ждал»)
+let jobs = 0, reused = 0;
+
+function keyOf(track) {
+  return `${track.id}:${track.mtime || 0}:${track.size || 0}`;
+}
+
+function sweep() {
+  const now = Date.now();
+  for (const [k, hit] of ram) {
+    if (now - hit.at > RAM_TTL_MS) ram.delete(k);
+  }
+}
+
+function remember(key, rec) {
+  ram.set(key, { rec, at: Date.now() });
+  while (ram.size > RAM_CAP) ram.delete(ram.keys().next().value);
+}
+
+function mark(key, name) {
+  let set = consumers.get(key);
+  if (!set) { set = new Set(); consumers.set(key, set); }
+  set.add(name || 'Audio');
+}
+
+/* ---------- метрики (перенесены 1:1 из сервисов) ---------- */
+
+/** RMS по каналу 0 с шагом 4 → dBFS. Формула normalizationService. */
+function measureDbfs(data) {
+  let sum = 0, n = 0;
+  for (let i = 0; i < data.length; i += 4) { const v = data[i]; sum += v * v; n++; }
+  const rms = Math.sqrt(sum / Math.max(1, n));
+  if (!(rms > 0)) return null;
+  return clamp(20 * Math.log10(rms), -60, 0);
+}
+
+/** Огибающая ENV_N окон + zero-crossing → tilt. Формулы visualizerService. */
+function measureProfile(data) {
+  const hop = Math.max(1, Math.floor(data.length / ENV_N));
+  const env = [];
+  let zc = 0, prev = 0;
+  for (let i = 0; i < ENV_N; i++) {
+    let sum = 0;
+    const from = i * hop, to = Math.min(data.length, from + hop);
+    for (let j = from; j < to; j += 4) { const v = data[j]; sum += v * v; }
+    env.push(Math.sqrt(sum / Math.max(1, (to - from) / 4)));
+  }
+  for (let j = 1; j < data.length; j += 8) {
+    const v = data[j];
+    if ((v >= 0 && prev < 0) || (v < 0 && prev >= 0)) zc++;
+    prev = v;
+  }
+  const peak = Math.max(...env) || 1;
+  const norm = env.map(v => Math.round(clamp(v / peak, 0, 1) * 100) / 100);
+  const zcr = zc / Math.max(1, data.length / 8);
+  const tilt = clamp((zcr - 0.02) / 0.12, 0, 1);
+  return { env: norm, tilt };
+}
+
+function emptyRec(track, key) {
+  return { key, id: track.id, mtime: track.mtime || 0, dbfs: null, env: null, tilt: null, dur: 0, source: 'none' };
+}
+
+/* ---------- одна работа на версию трека ---------- */
+async function run(track, key) {
+  const t0 = performance.now();
+  let rec = null;
+  try {
+    const res = await decodeForAnalysis(track, { label: 'Analysis' });
+    if (res && res.buffer) {
+      let buf = res.buffer;
+      let data = buf.getChannelData(0);
+      /* Два прохода по одному буферу — числа идентичны прежним. */
+      const dbfs = measureDbfs(data);
+      const prof = measureProfile(data);
+      rec = {
+        key,
+        id: track.id,
+        mtime: track.mtime || 0,
+        dbfs,
+        env: prof.env,
+        tilt: prof.tilt,
+        dur: buf.duration || 0,
+        source: res.source === 'full' ? 'full' : 'head',
+      };
+      /* Буфер не переживает функцию: в кэше только числа. */
+      data = null;
+      buf = null;
+    }
+  } catch (e) {
+    console.warn('[Analysis] анализ не удался:', track.name, e && e.message);
+  }
+  if (!rec) rec = emptyRec(track, key);
+  jobs++;
+  remember(key, rec);
+  const who = [...(consumers.get(key) || ['Audio'])].join('+');
+  consumers.delete(key);
+  const ms = Math.round(performance.now() - t0);
+  if (rec.dbfs == null && !rec.env) {
+    console.log(`[Analysis] не проанализировано · потребители: ${who} · ${ms} мс:`, track.name);
+  } else {
+    console.log(`[Analysis] декод один на версию · потребители: ${who} · source=${rec.source} · ${ms} мс:`, track.name);
+  }
+  return rec;
+}
+
+/**
+ * Общий анализ трека. Никогда не бросает.
+ * @param {Object} track
+ * @param {{consumer?:string}} opts имя потребителя (для лога)
+ * @returns {Promise<{dbfs:number|null, env:number[]|null, tilt:number|null, dur:number, source:string}|null>}
+ */
+export async function analyzeTrack(track, { consumer = 'Audio' } = {}) {
+  if (!track || !track.id) return null;
+  const key = keyOf(track);
+  sweep();
+  const hit = ram.get(key);
+  if (hit) { reused++; return hit.rec; }
+  mark(key, consumer);
+  const shared = pending.get(key);
+  if (shared) { reused++; return shared; }
+  const job = run(track, key).finally(() => {
+    if (pending.get(key) === job) pending.delete(key);
+  });
+  pending.set(key, job);
+  return job;
+}
+
+export function stats() {
+  return { ram: ram.size, pending: pending.size, jobs, reused, cap: RAM_CAP, ttlMs: RAM_TTL_MS };
+}
+
+/** Сброс RAM-хендоффа (незавершённые работы доедут и лягут заново). */
+export function reset() {
+  ram.clear();
+  console.log('[Analysis] RAM-хендофф сброшен');
+}
+
+try { window.__ONYX_ANALYSIS__ = { stats, reset }; } catch (_) { /* noop */ }
+
+// TODO: Future Enhancement — OfflineAudioContext + downsampling и
+// общий кэш пиков для триммера поверх того же ключа версии.
+export default { analyzeTrack, stats, reset };
+- END OF FILE js/services/audio/analysisCache.js -
 
 - START OF FILE js/services/audio/coverJpeg.js -
 // js/services/audio/coverJpeg.js
@@ -10958,6 +11219,66 @@ export function isNeedsRescan() { return S.needsRescan; }
 export default { init, markRestored, restoreWeb, ready, isNeedsRescan };
 - END OF FILE js/services/file/access.js -
 
+- START OF FILE js/services/file/images.js -
+// js/services/file/images.js
+/* ============================================================
+ONYX · Файловый сервис · РЕЕСТР КАРТИНОК-АВАТАРОВ.
+Выделено из services/fileService.js без изменения поведения.
+Потребитель — artistAvatarService (индекс имён → файл аватара):
+· imageEntries() — синхронный снимок реестров S.webImages (Map)
+  и S.safImages (массив); порядок web → SAF и форма записи
+  {name, path, file?, mtime, source, uri?} сохранены 1:1;
+· refreshImageIndex() — ленивый полный обход ТЕКУЩЕГО источника
+  (native-restore не рекурсивен, поэтому аватары добираются здесь).
+  Реестр аудио S.webFiles НЕ трогает: walkHandle/walkSaf возвращают
+  записи, но сюда они не пишутся. Побочный эффект обхода —
+  перезапись scanSkipped/scanIgnored/scanByMime — сохранён как есть;
+· imageBlob(entry) — web: готовый File; native: io.readBytes →
+  Blob с MIME по расширению (helpers.imageMime).
+Состояние только через S (state.js); доступ ждём через access.ready().
+============================================================ */
+import { S } from './state.js';
+import { ready } from './access.js';
+import { walkHandle } from './webFs.js';
+import { walkSaf } from './safFs.js';
+import { readBytes } from './io.js';
+import store from '../../store.js';
+import { imageMime } from '../../utils/helpers.js';
+
+/** Снимок реестра картинок: web-снимки File, затем записи SAF. */
+export function imageEntries() {
+  const out = [];
+  for (const [path, file] of S.webImages) out.push({ name: file.name, path, file, mtime: file.lastModified || 0, source: 'web' });
+  for (const e of S.safImages) out.push(e);
+  return out;
+}
+
+/** Пересобрать реестр картинок обходом текущего источника. */
+export async function refreshImageIndex() {
+  await ready();
+  const source = store.get().library.source;
+  if (!source) return imageEntries().length;
+  try {
+    if (source.kind === 'web' && S.dirHandle) await walkHandle(S.dirHandle);
+    else if (source.kind === 'native' && S.safTree) await walkSaf(S.safTree);
+  } catch (e) { console.warn('[FS] refreshImageIndex', e && e.message); }
+  return imageEntries().length;
+}
+
+/** Blob картинки: web-снимок отдаётся как есть, SAF читается через io. */
+export async function imageBlob(entry) {
+  if (!entry) return null;
+  if (entry.file) return entry.file;
+  const bytes = await readBytes(entry);
+  if (!bytes || !bytes.length) return null;
+  return new Blob([bytes], { type: imageMime(entry.name) });
+}
+
+// TODO: Future Enhancement — точечное обновление одной записи реестра
+// (файл-аватар изменился на диске) без полного обхода папки.
+export default { imageEntries, refreshImageIndex, imageBlob };
+- END OF FILE js/services/file/images.js -
+
 - START OF FILE js/services/file/io.js -
 // js/services/file/io.js
 /* ============================================================
@@ -11634,6 +11955,154 @@ export async function exportBlob(name, blob) {
 export default { saveToFolder, exportBlob };
 - END OF FILE js/services/file/share.js -
 
+- START OF FILE js/services/file/sidecar.js -
+// js/services/file/sidecar.js
+/* ============================================================
+ONYX · Файловый сервис · ТЕКСТОВЫЕ САЙДКАРЫ В КОРНЕ ПАПКЕ.
+Выделено из services/fileService.js без изменения поведения.
+Один механизм для onyx-colors.json (trackColorService) и
+onyx-artists.json (artistMergeService):
+· native — чтение одним listFiles по КОРНЮ (без рекурсии) +
+  readFile; запись через share.saveToFolder (createFile:
+  findFile → create → перезапись "wt"). Kotlin-плагины НЕ меняются;
+· web — getFileHandle / createWritable({keepExistingData:false}):
+  усечение вместо removeEntry (не теряем данные при частичном сбое);
+  устаревший хэндл лечится повторной попыткой со свежим lookup
+  (чтение — 1 повтор, запись — 2 попытки);
+· readWebText: NotFoundError → null ПЕРЕД stale-проверкой —
+  «файла нет» не должно превращаться в ошибку доступа;
+· нет доступа (inputPick без dirHandle, отозванные права,
+  FilePicker без дерева) → Error.code = 'noFolderAccess'
+  (контракт, по которому ветвятся trackColor/artistMerge).
+Реестр картинок, scanSkipped и статистика обхода НЕ трогаются.
+Состояние только через S (state.js); доступ ждём через access.ready().
+============================================================ */
+import { S, TEXT_MIME } from './state.js';
+import { ready } from './access.js';
+import { isStaleState, noAccess, normFiles, isDir } from './util.js';
+import { writeBlobToHandle } from './webFs.js';
+import { saveToFolder } from './share.js';
+import store from '../../store.js';
+import { capPlugin } from '../../utils/helpers.js';
+import { b64ToBytes } from '../../utils/bytes.js';
+
+async function readWebText(name) {
+  try {
+    const fh = await S.dirHandle.getFileHandle(name);   // без create: файла может не быть
+    const file = await fh.getFile();
+    return await file.text();
+  } catch (e) {
+    if (e && e.name === 'NotFoundError') return null;   // честное «файла нет»
+    if (isStaleState(e)) {
+      console.warn('[FS] сайдкар: устаревший хэндл, повторный lookup:', name, e && e.message);
+      try {
+        const fh = await S.dirHandle.getFileHandle(name);
+        const file = await fh.getFile();
+        return await file.text();
+      } catch (e2) {
+        if (e2 && e2.name === 'NotFoundError') return null;
+        throw noAccess(String(e2 && e2.message || e2));
+      }
+    }
+    throw noAccess(String(e && (e.name || e.message) || e));
+  }
+}
+
+async function writeWebText(name, text) {
+  let perm = await S.dirHandle.queryPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') perm = await S.dirHandle.requestPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') throw noAccess('readwrite not granted');
+  const blob = new Blob([text], { type: TEXT_MIME });
+  let lastErr = null;
+  /* createWritable({keepExistingData:false}) усекает файл — перезапись
+     безопасна и без removeEntry (не теряем данные при частичном сбое). */
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fh = await S.dirHandle.getFileHandle(name, { create: true });
+      await writeBlobToHandle(fh, blob);
+      return true;
+    } catch (e) {
+      lastErr = e;
+      if (!isStaleState(e)) throw noAccess(String(e && (e.name || e.message) || e));
+      console.warn(`[FS] сайдкар: устаревшее состояние (попытка ${attempt + 1}/2):`, e && e.message);
+    }
+  }
+  throw noAccess(String(lastErr && lastErr.message || lastErr));
+}
+
+async function nativeReadText(name) {
+  const SS = capPlugin('ScopedStorage');
+  if (!S.safTree || !SS || typeof SS.listFiles !== 'function' || typeof SS.readFile !== 'function') {
+    throw noAccess('saf unavailable');
+  }
+  /* Один listFiles по КОРНЮ дерева, без рекурсии: сайдкары лежат рядом
+     с музыкой, полный обход папки ради одного JSON не нужен. */
+  const res = await SS.listFiles({ uri: S.safTree });
+  const want = String(name).toLowerCase();
+  const entry = normFiles(res).find(f => !isDir(f) && String(f.name || '').toLowerCase() === want);
+  if (!entry) return null;
+  const r = await SS.readFile({ uri: entry.uri });
+  if (!r || !r.data) return null;
+  return new TextDecoder('utf-8').decode(b64ToBytes(r.data));
+}
+
+async function nativeWriteText(name, text) {
+  try {
+    await saveToFolder(name, new Blob([text], { type: TEXT_MIME }));
+    return true;
+  } catch (e) {
+    throw noAccess(String(e && (e.code || e.message) || e));
+  }
+}
+
+/**
+ * Прочитать текстовый файл из КОРНЯ музыкальной папки.
+ * @returns {Promise<string|null>} null — файла нет; бросает noFolderAccess.
+ */
+export async function readFolderText(name) {
+  const clean = String(name || '').trim();
+  if (!clean) throw noAccess('empty name');
+  await ready();
+  const source = store.get().library.source;
+  try {
+    if (source && source.kind === 'native') return await nativeReadText(clean);
+    if (S.dirHandle) return await readWebText(clean);
+  } catch (e) {
+    if (e && e.code === 'noFolderAccess') throw e;
+    console.warn('[FS] readFolderText:', clean, e && (e.name || e.message));
+    throw noAccess(String(e && e.message || e));
+  }
+  throw noAccess('no folder handle');
+}
+
+/**
+ * Записать текстовый файл в КОРЕНЬ музыкальной папки (создать/перезаписать).
+ * @returns {Promise<boolean>} true; бросает noFolderAccess при отказе.
+ */
+export async function writeFolderText(name, text) {
+  const clean = String(name || '').trim();
+  if (!clean) throw noAccess('empty name');
+  await ready();
+  const source = store.get().library.source;
+  const body = String(text ?? '');
+  try {
+    if (source && source.kind === 'native') await nativeWriteText(clean, body);
+    else if (S.dirHandle) await writeWebText(clean, body);
+    else throw noAccess('no folder handle');
+    console.log('[FS] сайдкар записан:', clean, body.length, 'символов');
+    return true;
+  } catch (e) {
+    if (e && e.code === 'noFolderAccess') throw e;
+    console.warn('[FS] writeFolderText:', clean, e && (e.name || e.message));
+    throw noAccess(String(e && e.message || e));
+  }
+}
+
+// TODO: Future Enhancement — новые сайдкары (плейлисты, настройки папки)
+// поверх того же контракта readFolderText/writeFolderText.
+export default { readFolderText, writeFolderText };
+- END OF FILE js/services/file/sidecar.js -
+
 - START OF FILE js/services/file/state.js -
 // js/services/file/state.js
 /* ============================================================
@@ -11946,949 +12415,65 @@ export default {
 - START OF FILE js/services/fileService.js -
 // js/services/fileService.js
 /* ============================================================
-ONYX · Файловый сервис.
-ФИКС «ФАЙЛ НЕ ВИДНО В ПАПКЕ» (главная причина):
-классификация «аудио/картинка» шла по сырому имени. Имя из загрузки
-с невидимым мусором (ZWSP U+200B, BOM, NBSP, хвостовой пробел/точка,
-полноширинные символы) давало расширение 'm4a​' → не аудио →
-файл МОЛЧА выбрасывался. Рескан не помогал, помогало только
-переименование. Теперь два независимых пути:
-1) helpers.isAudio нормализует имя (NFKC + вырезание невидимок);
-2) если имя не опознано — запись добирается по MIME (File.type в
-web, колонка MIME в SAF, mimeType у FilePicker). Аудио без
-внятного расширения больше не теряется; расширение берётся
-из MIME и кладётся в трек как e.ext.
-Само имя и путь НЕ нормализуются — по ним открываются хэндлы.
-ОБХОД КАТАЛОГА ДВУХФАЗНЫЙ: во время итерации values() нельзя звать
-другие async-методы того же directory-handle — Chromium теряет
-записи без исключения. Сначала снимок каталога, потом getFile().
-getFile() при отказе повторяется через свежий dir.getFileHandle.
-НИЧЕГО НЕ ТЕРЯЕТСЯ МОЛЧА: scanReport() = {skipped, ignored,
-collisions, byMime}; пропущенные файлы дают тост, неопознанные
-видны в консоли (window.__ONYX_SCAN__.report()).
-Коллизии DJB2-хэша id разведены солёным id (иначе Store/IndexedDB
-затирали один из треков).
-Теги: трек пропускается сканом только если файл не изменился И
-теги уже прочитаны (tagsOk) — прерванное чтение добирается ресканом.
-Прочее сохранено 1:1: SAF-first, гонка restore/ready, частичное
-чтение head, три стратегии overwrite, rename с переносом id.
-НОВОЕ: ТЕКСТОВЫЕ САЙДКАРЫ — readFolderText/writeFolderText.
-Общий механизм JSON-файлов в КОРНЕ музыкальной папки:
-onyx-colors.json (trackColorService) и onyx-artists.json
-(artistMergeService). Раньше эти методы вызывались, но не
-существовали — сайдкары молча не писались, а перенос папки на
-другое устройство терял пользовательские данные.
-Контракт отказа единый: Error.code = 'noFolderAccess'.
-Обход скана, scanReport и реестр картинок НЕ затрагиваются.
+ONYX · Файловый сервис — ТОНКИЙ ФАСАД (разделение завершено).
+Бывший монолит (~950 строк, 10 обязанностей) разбит по файлам;
+здесь только реэкспорты публичного контракта 1:1 + диагностика.
+Потребители импортируют этот путь как раньше — правки не нужны.
+
+Карта подмодулей (js/services/file/):
+  state.js    единственный владелец состояния S + лимиты обхода
+  util.js     чистые помощники (isStaleState/noAccess/пути/SAF-форма)
+  access.js   init / restoreWeb / ready / гонка restore (restoreGen)
+  webFs.js    FS Access: примитивы + двухфазный walkHandle + MIME-добор
+  safFs.js    SAF: walkSaf + nativeUrl
+  pick.js     четыре пикера (SAF-дерево / FilePicker / FS Access / input)
+  scan.js     scan / rescan / pickAndScan / scanReport (коллизии id, tagsOk)
+  io.js       getFile / playableUrl / readBytes / overwrite / rename
+  share.js    saveToFolder (SAF createFile) / exportBlob (Share/download)
+  sidecar.js  readFolderText / writeFolderText (onyx-colors/artists.json)
+  images.js   imageEntries / refreshImageIndex / imageBlob (аватары)
+
+ИНВАРИАНТЫ:
+· состояние живёт ТОЛЬКО в S (state.js) — локальных копий нет;
+· default-объект повторяет состав ключей монолита; nativeUrl,
+  как и раньше, экспортируется ТОЛЬКО именованно;
+· window.__ONYX_SCAN__.report() — диагностика «почему файла нет
+  в библиотеке» (на неё ссылается тост toast.scanSkipped);
+· markRestored / nativePickFiles / walk* — внутренние контракты
+  подмодулей, наружу через фасад не экспортируются.
 ============================================================ */
-import db from '../utils/db.js';
-import store from '../store.js';
-import { hashId, isAudio, isImage, imageMime, baseName, extOf, audioExtFromMime, isNative, capPlugin } from '../utils/helpers.js';
-import { bytesToB64, b64ToBytes, blobToBytes } from '../utils/bytes.js';
-import { mimeFor } from '../utils/loader.js';
-import { toast } from '../components/modal.js';
-import { t } from '../utils/strings.js';
+import { init, restoreWeb, ready, isNeedsRescan } from './file/access.js';
+import { pickFolder } from './file/pick.js';
+import { scan, scanReport, pickAndScan, rescan } from './file/scan.js';
+import { getFile, playableUrl, readBytes, overwrite, rename } from './file/io.js';
+import { nativeUrl } from './file/safFs.js';
+import { saveToFolder, exportBlob } from './file/share.js';
+import { readFolderText, writeFolderText } from './file/sidecar.js';
+import { imageEntries, refreshImageIndex, imageBlob } from './file/images.js';
 
-const CAP = 5000;
-const IMAGE_CAP = 400;
-const RESTORE_TIMEOUT_MS = 25000;
-/* Сколько «неопознанных» записей пробуем добрать по MIME (getFile —
-только метаданные, тело не читается). */
-const UNKNOWN_PROBE_CAP = 800;
-const IGNORED_REPORT_CAP = 60;
-
-let webFiles = new Map(), dirHandle = null, safTree = null, needsRescan = false;
-let webImages = new Map(), safImages = [];
-let inited = false;
-let restoring = null, restoreDone = false, restoreGen = 0, waitLogged = false;
-
-/* Отчёт последнего обхода/скана. */
-let scanSkipped = [];
-let scanIgnored = [];
-let scanCollisions = [];
-let scanByMime = 0;
-
-export async function init() {
-try { dirHandle = (await db.kv.get('dirHandle')) || null; } catch (e) { console.warn('[FS] dirHandle', e); }
-try { safTree = (await db.kv.get('safTree')) || null; } catch (e) { console.warn('[FS] safTree', e); }
-inited = true;
-}
-async function ensureInit() { if (!inited) await init(); }
-
-function markRestored() {
-restoreGen++;
-restoreDone = true;
-restoring = Promise.resolve(true);
-}
-
-async function doRestore(gen) {
-await ensureInit();
-const source = store.get().library.source;
-if (!source) return true;
-if (source.kind === 'web') {
-if (!dirHandle) { needsRescan = true; return false; }
-let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-if (perm !== 'granted') perm = await dirHandle.queryPermission({ mode: 'read' });
-if (perm !== 'granted') { needsRescan = true; console.warn('[FS] нет прав на папку — нужен рескан'); return false; }
-const entries = await walkHandle(dirHandle);
-if (gen !== restoreGen) { console.log('[FS] обход устарел — папка уже перечитана'); return true; }
-webFiles = new Map(entries.map(e => [e.path, e.file]));
-needsRescan = false;
-console.log(`[FS] web-доступ восстановлен: ${webFiles.size} аудио, ${webImages.size} картинок`);
-return true;
-}
-if (source.kind === 'native' && safTree) {
-try {
-const SS = capPlugin('ScopedStorage');
-if (SS && typeof SS.listFiles === 'function') {
-await SS.listFiles({ uri: safTree });
-console.log('[FS] SAF-дерево доступно:', source.name);
-return true;
-}
-needsRescan = true;
-return false;
-} catch (e) {
-console.warn('[FS] SAF restore', e && e.message);
-needsRescan = true;
-return false;
-}
-}
-return true;
-}
-
-export function restoreWeb() {
-if (restoring) return restoring;
-const gen = restoreGen;
-restoring = doRestore(gen)
-.catch(e => { console.warn('[FS] restoreWeb:', e && e.message); needsRescan = true; return false; })
-.then(ok => { restoreDone = true; return ok !== false; });
-return restoring;
-}
-
-export async function ready() {
-if (restoreDone) return true;
-const job = restoreWeb();
-if (!waitLogged) { waitLogged = true; console.log('[FS] чтение ждёт восстановления доступа к папке…'); }
-let timer = 0;
-try {
-await Promise.race([
-job,
-new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('restoreTimeout')), RESTORE_TIMEOUT_MS); }),
-]);
-} catch (e) {
-console.warn('[FS] доступ не восстановлен вовремя:', e && e.message);
-} finally {
-clearTimeout(timer);
-waitLogged = false;
-}
-return restoreDone;
-}
-
-/* ---------- File System Access: устаревшее состояние ---------- */
-const STALE_NAMES = new Set(['InvalidStateError', 'NotFoundError', 'NotReadableError']);
-function isStaleState(e) {
-const n = e && e.name;
-const m = String((e && e.message) || '');
-return STALE_NAMES.has(n) || /state cached|changed since|could not be read|no longer|modified/i.test(m);
-}
-function unsupported(code) {
-const e = new Error(code);
-e.code = code;
-e.reason = code;
-return e;
-}
-function safeDecode(s) {
-try { return decodeURIComponent(s); }
-catch (_) { return String(s || ''); }
-}
-function pathParts(path) { return String(path || '').split('/').filter(Boolean); }
-function fileNameOf(path) { const p = pathParts(path); return p[p.length - 1] || ''; }
-
-async function parentOf(path) {
-const parts = pathParts(path);
-let dir = dirHandle;
-for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
-return dir;
-}
-async function resolveFileHandle(path, { create = false } = {}) {
-const parts = pathParts(path);
-let dir = dirHandle;
-for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
-return dir.getFileHandle(parts[parts.length - 1], { create });
-}
-async function writeBlobToHandle(fh, blob) {
-const w = await fh.createWritable({ keepExistingData: false });
-try {
-await w.write(blob);
-await w.close();
-} catch (e) {
-try { if (typeof w.abort === 'function') await w.abort(); } catch (_) { /* noop */ }
-throw e;
-}
-}
-/** Свежий снимок File с диска (лечит устаревший кэш webFiles). */
-async function refreshWebFile(track) {
-if (!dirHandle || !track || !track.path) return null;
-try {
-const fh = await resolveFileHandle(track.path);
-const f = await fh.getFile();
-webFiles.set(track.path, f);
-return f;
-} catch (e) {
-console.warn('[FS] refreshWebFile:', track.path, e && e.message);
-return null;
-}
-}
-async function readSlice(file, head) {
-const slice = head ? file.slice(0, head) : file;
-return new Uint8Array(await slice.arrayBuffer());
-}
-/**
-* File из записи каталога. Отказ entry.getFile() повторяется через
-* СВЕЖИЙ хэндл каталога, и только затем файл считается пропущенным.
-* skipped=null → тихий режим (картинки и MIME-пробы не критичны).
-*/
-async function fileOf(dir, entry, path, skipped) {
-try {
-return await entry.getFile();
-} catch (e) {
-try {
-const fh = await dir.getFileHandle(entry.name);
-return await fh.getFile();
-} catch (e2) {
-const err = e2 || e;
-console.warn('[FS] файл пропущен:', path, err && (err.name || err.message));
-if (skipped) {
-skipped.push({
-path,
-reason: isStaleState(err) ? 'stale' : 'unreadable',
-detail: String((err && err.name ? err.name + ': ' : '') + (err && err.message || err)),
-});
-}
-return null;
-}
-}
-}
-
-/* Обход web-папки: снимок каталога → операции → добор по MIME. */
-async function walkHandle(handle) {
-const out = [];
-const skipped = [];
-const unknown = [];
-webImages = new Map();
-async function walk(dir, prefix) {
-/* Фаза 1: вычитываем итератор ДО КОНЦА, ничего больше не трогая. */
-const snapshot = [];
-try {
-for await (const entry of dir.values()) snapshot.push(entry);
-} catch (e) {
-console.warn('[FS] обход каталога прерван:', prefix || '(корень)', e && e.message);
-skipped.push({ path: prefix || '(каталог)', reason: 'iterate', detail: String(e && e.message || e) });
-}
-/* Фаза 2: только теперь getFile() и рекурсия. */
-for (const entry of snapshot) {
-if (out.length >= CAP) return;
-const path = prefix ? prefix + '/' + entry.name : entry.name;
-if (entry.kind === 'directory') { await walk(entry, path); continue; }
-if (isAudio(entry.name)) {
-const file = await fileOf(dir, entry, path, skipped);
-if (file) out.push({ path, file });
-continue;
-}
-if (isImage(entry.name) && webImages.size < IMAGE_CAP) {
-const file = await fileOf(dir, entry, path, null);
-if (file) webImages.set(path, file);
-continue;
-}
-unknown.push({ dir, entry, path });
-}
-}
-await walk(handle, '');
-/* Добор по MIME: имя нечитаемо (невидимки/нет расширения), но
-содержимое — аудио. getFile читает только метаданные. */
-let byMime = 0;
-const ignored = [];
-for (const u of unknown.slice(0, UNKNOWN_PROBE_CAP)) {
-if (out.length >= CAP) break;
-const file = await fileOf(u.dir, u.entry, u.path, null);
-if (!file) continue;
-const ext = audioExtFromMime(file.type);
-if (ext) {
-out.push({ path: u.path, file, ext });
-byMime++;
-console.log('[FS] аудио опознано по MIME:', u.path, '→', file.type, ext);
-continue;
-}
-if (isImage(file.type) && webImages.size < IMAGE_CAP) { webImages.set(u.path, file); continue; }
-if (ignored.length < IGNORED_REPORT_CAP) ignored.push({ path: u.path, type: file.type || '' });
-}
-if (unknown.length > UNKNOWN_PROBE_CAP) {
-console.warn('[FS] неопознанных записей больше лимита MIME-пробы:', unknown.length);
-}
-scanSkipped = skipped;
-scanIgnored = ignored;
-scanByMime = byMime;
-if (skipped.length) console.warn('[FS] пропущено при обходе:', skipped.length, skipped);
-if (ignored.length) console.log('[FS] не аудио (первые ' + ignored.length + '):', ignored);
-if (byMime) console.log('[FS] добрано по MIME:', byMime);
-return out;
-}
-
-function normFiles(res) { return (res && (res.files || res.entries)) || (Array.isArray(res) ? res : []); }
-function isDir(f) { return f.type === 'directory' || f.isDirectory === true || f.mime === 'vnd.android.document/directory'; }
-
-async function walkSaf(treeUri) {
-const SS = capPlugin('ScopedStorage');
-if (!SS || typeof SS.listFiles !== 'function') { const e = new Error('safMissing'); e.code = 'nativeMissing'; throw e; }
-const out = [];
-const skipped = [];
-const ignored = [];
-safImages = [];
-let byMime = 0;
-const t0 = performance.now();
-async function walk(uri, prefix) {
-let res;
-try { res = await SS.listFiles({ uri }); }
-catch (e) {
-console.warn('[FS] SAF listFiles', uri, e && e.message);
-skipped.push({ path: prefix || '(каталог)', reason: 'list', detail: String(e && e.message || e) });
-return;
-}
-const dirs = [];
-for (const f of normFiles(res)) {
-if (out.length >= CAP) return;
-const name = f.name || safeDecode(String(f.uri).split('/').pop() || '');
-const path = prefix ? prefix + '/' + name : name;
-const mime = f.mime || f.mimeType || '';
-if (isDir(f)) { dirs.push({ uri: f.uri, path }); continue; }
-/* MIME-путь бесплатный: колонка уже пришла курсором. */
-const mimeExt = audioExtFromMime(mime);
-if (isAudio(name) || mimeExt) {
-const e = { path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, native: true };
-if (!isAudio(name) && mimeExt) {
-e.ext = mimeExt;
-byMime++;
-console.log('[FS] SAF аудио опознано по MIME:', path, '→', mime, mimeExt);
-}
-out.push(e);
-continue;
-}
-if ((isImage(name) || /^image\//i.test(mime)) && safImages.length < IMAGE_CAP) {
-safImages.push({ path, name, size: f.size || 0, mtime: f.lastModified || f.mtime || 0, uri: f.uri, source: 'native' });
-continue;
-}
-if (ignored.length < IGNORED_REPORT_CAP) ignored.push({ path, type: mime });
-}
-for (const d of dirs) { if (out.length >= CAP) break; await walk(d.uri, d.path); }
-}
-await walk(treeUri, '');
-scanSkipped = skipped;
-scanIgnored = ignored;
-scanByMime = byMime;
-if (skipped.length) console.warn('[FS] SAF пропущено при обходе:', skipped.length, skipped);
-console.log(`[FS] SAF-обход: ${out.length} аудио (по MIME ${byMime}), ${safImages.length} картинок за ${Math.round(performance.now() - t0)} мс`);
-return out;
-}
-
-function inputPick() {
-return new Promise(resolve => {
-const input = document.createElement('input');
-input.type = 'file'; input.multiple = true; input.setAttribute('webkitdirectory', ''); input.style.display = 'none';
-document.body.appendChild(input);
-input.addEventListener('change', () => {
-const all = Array.from(input.files || []);
-const files = [];
-let byMime = 0;
-webImages = new Map();
-for (const f of all) {
-const mimeExt = audioExtFromMime(f.type);
-if (isAudio(f.name)) { files.push({ path: f.webkitRelativePath || f.name, file: f }); continue; }
-if (mimeExt) {
-files.push({ path: f.webkitRelativePath || f.name, file: f, ext: mimeExt });
-byMime++;
-console.log('[FS] input аудио опознано по MIME:', f.name, '→', f.type, mimeExt);
-continue;
-}
-if ((isImage(f.name) || /^image\//i.test(f.type || '')) && webImages.size < IMAGE_CAP) {
-webImages.set(f.webkitRelativePath || f.name, f);
-}
-}
-const first = input.files && input.files[0];
-const name = first && first.webkitRelativePath ? first.webkitRelativePath.split('/')[0] : 'Music';
-scanSkipped = [];
-scanIgnored = [];
-scanByMime = byMime;
-input.remove(); resolve({ entries: files, name, kind: 'web' });
-}, { once: true });
-input.addEventListener('cancel', () => { input.remove(); resolve(null); }, { once: true });
-input.click();
-});
-}
-
-async function nativePickFiles() {
-const FilePicker = capPlugin('FilePicker');
-if (!FilePicker) { const e = new Error('nativeMissing'); e.code = 'nativeMissing'; throw e; }
-const res = await FilePicker.pickFiles({ types: ['audio/*'], multiple: true, readData: false });
-const entries = [];
-let byMime = 0;
-for (const f of (res.files || [])) {
-const mimeExt = audioExtFromMime(f.mimeType || f.mime);
-if (!isAudio(f.name) && !mimeExt) continue;
-const e = {
-path: f.path || f.uri || f.name, name: f.name, size: f.size || 0,
-mtime: f.modifiedAt || f.mtime || 0, uri: f.path || f.uri, native: true
+/* Именованные экспорты — полный публичный контракт прежнего файла. */
+export {
+  init, restoreWeb, ready, isNeedsRescan,
+  pickFolder,
+  scan, scanReport, pickAndScan, rescan,
+  getFile, playableUrl, readBytes, overwrite, rename,
+  nativeUrl,
+  saveToFolder, exportBlob,
+  readFolderText, writeFolderText,
+  imageEntries, refreshImageIndex, imageBlob,
 };
-if (!isAudio(f.name) && mimeExt) { e.ext = mimeExt; byMime++; }
-entries.push(e);
-}
-scanByMime = byMime;
-const SS = capPlugin('ScopedStorage');
-if (SS && typeof SS.persistPermissions === 'function' && entries.length) {
-try { await SS.persistPermissions({ uris: entries.map(e => e.uri) }); }
-catch (e) { console.warn('[FS] persistPermissions', e && e.message); }
-}
-console.log(`[FS] FilePicker: выбрано ${entries.length} (по MIME ${byMime})`);
-return { entries, name: 'Выбранные файлы', kind: 'native' };
-}
-
-async function nativePickFolder() {
-const SS = capPlugin('ScopedStorage');
-if (!SS || typeof SS.openDocumentTree !== 'function') {
-console.error('[FS] ScopedStorage недоступен — выбор папки невозможен');
-const e = new Error('ScopedStorage plugin missing'); e.code = 'nativeMissing'; throw e;
-}
-let res;
-try { res = await SS.openDocumentTree(); }
-catch (e) {
-if (String(e && e.message).includes('cancelled')) return null;
-throw e;
-}
-const uri = res && (res.uri || res.treeUri);
-if (!uri) return null;
-safTree = uri;
-try { await db.kv.set('safTree', uri); } catch (e) { console.warn('[FS] safTree persist', e); }
-const entries = await walkSaf(uri);
-return { entries, name: (res && res.name) || 'Music', kind: 'native' };
-}
-
-export async function pickFolder() {
-if (isNative()) return nativePickFolder();
-if (window.showDirectoryPicker) {
-try {
-const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-dirHandle = handle;
-try { await db.kv.set('dirHandle', handle); } catch (e) { console.warn('[FS] handle persist', e); }
-const entries = await walkHandle(handle);
-webFiles = new Map(entries.map(e => [e.path, e.file]));
-markRestored(); needsRescan = false;
-return { entries, name: handle.name, kind: 'web' };
-} catch (e) { if (e && e.name === 'AbortError') return null; console.warn('[FS] fallback', e); }
-}
-const picked = await inputPick(); if (!picked) return null;
-webFiles = new Map(picked.entries.map(e => [e.path, e.file]));
-markRestored(); needsRescan = false;
-return picked;
-}
-
-export async function scan(picked) {
-const { entries, name, kind } = picked;
-markRestored();
-if (!entries.length) { toast(t('toast.scanEmpty'), 'warning'); return 0; }
-if (entries.length >= CAP) toast(t('toast.scanCap'), 'warning');
-store.setScan({ status: 'scanning', total: entries.length, done: 0, error: null });
-const old = new Map(store.get().library.tracks.map(tr => [tr.id, tr]));
-const tracks = [], fresh = [];
-/* Коллизии DJB2: разные пути не имеют права схлопнуться в один id. */
-const claimed = new Map();
-scanCollisions = [];
-const idFor = path => {
-const base = hashId(kind + ':' + path);
-const owner = claimed.get(base);
-if (owner === undefined || owner === path) { claimed.set(base, path); return base; }
-let id = hashId(kind + ':' + path + ':alt');
-let n = 2;
-while (claimed.has(id) && claimed.get(id) !== path) { id = hashId(kind + ':' + path + ':alt' + n); n++; }
-claimed.set(id, path);
-scanCollisions.push({ path, base, id });
-console.warn('[FS] коллизия id трека, выдан солёный:', path, base, '→', id);
-return id;
-};
-let requeued = 0;
-for (const e of entries) {
-const file = e.file, size = file ? file.size : e.size, mtime = file ? file.lastModified : e.mtime;
-const id = idFor(e.path), prev = old.get(id);
-const unchanged = prev && prev.size === size && prev.mtime === mtime;
-/* Теги могли быть не дочитаны (очередь прервана/упала) — добираем. */
-const needsTags = !prev || !prev.tagsOk;
-/* ext: MIME-путь важнее имени (имя может быть нечитаемым). */
-const ext = e.ext || extOf(e.name || (file && file.name) || e.path);
-const track = unchanged ? { ...prev, uri: e.uri || prev.uri, ext: prev.ext || ext } : {
-id, path: e.path, name: file ? file.name : e.name, ext, size, mtime, source: kind,
-title: baseName(file ? file.name : e.name), artist: '', album: '', year: '', genre: '', duration: 0,
-coverKey: null, addedAt: Date.now(), uri: e.uri || null, tagsOk: false
-};
-tracks.push(track);
-if (!unchanged || needsTags) {
-fresh.push(track);
-if (unchanged && needsTags) requeued++;
-}
-}
-store.setTracks(tracks, { kind, name });
-await db.tracks.clear(); await db.tracks.putMany(tracks); await db.kv.set('source', { kind, name });
-store.setScan({ status: 'idle', done: entries.length });
-if (requeued) console.log('[FS] рескан добирает теги у непрочитанных треков:', requeued);
-if (scanSkipped.length) {
-console.warn('[FS] ВНИМАНИЕ: при обходе пропущено файлов:', scanSkipped.length, scanSkipped);
-toast(t('toast.scanSkipped', { n: scanSkipped.length }), 'warning', 7000);
-}
-if (fresh.length) { const ts = await import('./tagService.js'); ts.startQueue(fresh); }
-return tracks.length;
-}
-
-/** Чем пожертвовал последний обход/скан (диагностика «файла нет»). */
-export function scanReport() {
-return {
-skipped: scanSkipped.slice(),
-ignored: scanIgnored.slice(),
-collisions: scanCollisions.slice(),
-byMime: scanByMime,
-audio: webFiles.size,
-images: webImages.size,
-};
-}
-
-export async function pickAndScan() {
-try {
-const picked = await pickFolder(); if (!picked) return;
-const n = await scan(picked);
-if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success');
-} catch (e) {
-console.error('[FS] pickAndScan', e);
-if (e && e.code === 'nativeMissing') toast(t('toast.nativeMissing'), 'warning');
-else store.setScan({ status: 'error', error: String(e && e.message || e) });
-}
-}
-
-export async function rescan() {
-const source = store.get().library.source;
-if (!source) return pickAndScan();
-if (source.kind === 'web' && dirHandle) {
-try {
-let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') { toast(t('player.needRescan'), 'warning'); return; }
-const entries = await walkHandle(dirHandle);
-webFiles = new Map(entries.map(e => [e.path, e.file]));
-markRestored(); needsRescan = false;
-const n = await scan({ entries, name: dirHandle.name, kind: 'web' });
-if (n) toast(t('toast.folderPicked', { name: dirHandle.name, n }), 'success');
-return;
-} catch (e) { console.warn('[FS] rescan', e); }
-}
-if (source.kind === 'native' && safTree) {
-try {
-const entries = await walkSaf(safTree);
-const n = await scan({ entries, name: source.name, kind: 'native' });
-if (n) toast(t('toast.folderPicked', { name: source.name, n }), 'success');
-return;
-} catch (e) { console.warn('[FS] SAF rescan', e); }
-}
-if (source.kind === 'native' && !safTree) {
-try {
-const picked = await nativePickFiles();
-const n = await scan(picked);
-if (n) toast(t('toast.folderPicked', { name: picked.name, n }), 'success');
-return;
-} catch (e) {
-console.warn('[FS] files rescan', e);
-if (e && e.code === 'nativeMissing') { toast(t('toast.nativeMissing'), 'warning'); return; }
-}
-}
-return pickAndScan();
-}
-
-export function getFile(track) { return webFiles.get(track.path) || null; }
-
-export function nativeUrl(track) {
-const p = track.uri || track.path;
-return window.Capacitor && window.Capacitor.convertFileSrc ? window.Capacitor.convertFileSrc(p) : p;
-}
-
-export async function playableUrl(track) {
-if (track.source === 'native') { await ready(); return nativeUrl(track); }
-await ready();
-let file = getFile(track);
-if (!file) file = await refreshWebFile(track);
-if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
-return URL.createObjectURL(file);
-}
-
-/* opts.head — прочитать только первые N байт. */
-export async function readBytes(track, opts = {}) {
-const head = opts.head > 0 ? opts.head : 0;
-await ready();
-if (track.source === 'native') {
-const SS = capPlugin('ScopedStorage');
-if (head && SS && track.uri && typeof SS.readFile === 'function') {
-try {
-const r = await SS.readFile({ uri: track.uri, offset: 0, length: head });
-if (r && r.data) return b64ToBytes(r.data);
-} catch (e) { console.warn('[FS] SAF partial read', e && e.message); }
-}
-try {
-const res = await fetch(nativeUrl(track));
-if (res.ok) {
-const full = new Uint8Array(await res.arrayBuffer());
-return head ? full.subarray(0, head) : full;
-}
-console.warn('[FS] fetch bytes HTTP', res.status);
-} catch (e) { console.warn('[FS] fetch bytes', e && e.message); }
-if (SS && track.uri && typeof SS.readFile === 'function') {
-try {
-const res = await SS.readFile({ uri: track.uri });
-const b = b64ToBytes(res.data);
-return head ? b.subarray(0, head) : b;
-} catch (e) { console.warn('[FS] SAF readFile', e && e.message); }
-}
-const FS = capPlugin('Filesystem'); if (!FS) throw new Error('Filesystem plugin missing');
-const res = await FS.readFile({ path: track.uri || track.path });
-const b = b64ToBytes(res.data);
-return head ? b.subarray(0, head) : b;
-}
-let file = getFile(track);
-if (!file) file = await refreshWebFile(track);
-if (!file) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
-try {
-return await readSlice(file, head);
-} catch (e) {
-if (!isStaleState(e)) throw e;
-console.warn('[FS] снимок File устарел, перечитываю с диска:', track.name, e && e.message);
-const nf = await refreshWebFile(track);
-if (!nf) { const er = new Error('needRescan'); er.code = 'needRescan'; throw er; }
-return readSlice(nf, head);
-}
-}
-
-export async function overwrite(track, bytes) {
-await ready();
-const blob = new Blob([bytes], { type: mimeFor(track.ext) });
-if (track.source === 'native') {
-const SS = capPlugin('ScopedStorage');
-if (SS && track.uri && typeof SS.writeFile === 'function') {
-await SS.writeFile({ uri: track.uri, data: bytesToB64(bytes) });
-store.upsertTracks([{ id: track.id, size: bytes.byteLength, mtime: Date.now() }]);
-await db.tracks.putMany([store.findTrack(track.id)]);
-console.log('[FS] оригинал перезаписан:', track.name);
-return true;
-}
-throw unsupported('overwriteUnsupported');
-}
-if (track.source === 'web' && dirHandle) {
-let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') throw unsupported('overwriteUnsupported');
-const name = fileNameOf(track.path);
-let done = false, lastErr = null;
-/* Три стратегии с ПЕРЕ-получением хэндла: устаревшее состояние
-живёт на старом хэндле/снимке, свежий lookup его не наследует. */
-for (let attempt = 0; attempt < 3 && !done; attempt++) {
-try {
-let fh;
-if (attempt === 0) {
-fh = await resolveFileHandle(track.path);
-} else if (attempt === 1) {
-fh = await resolveFileHandle(track.path, { create: true });
-} else {
-const parent = await parentOf(track.path);
-try { await parent.removeEntry(name); } catch (_) { /* записи могло не быть */ }
-fh = await parent.getFileHandle(name, { create: true });
-}
-await writeBlobToHandle(fh, blob);
-done = true;
-/* Снимок с диска, а не in-memory: следующий read не устареет. */
-let nf = null;
-try { nf = await fh.getFile(); } catch (_) { nf = null; }
-if (!nf) nf = new File([bytes], track.name, { type: mimeFor(track.ext), lastModified: Date.now() });
-webFiles.set(track.path, nf);
-store.upsertTracks([{ id: track.id, size: blob.size, mtime: nf.lastModified || Date.now() }]);
-await db.tracks.putMany([store.findTrack(track.id)]);
-console.log('[FS] оригинал перезаписан:', track.name, blob.size, 'Б', attempt ? `(стратегия ${attempt + 1})` : '');
-} catch (e) {
-lastErr = e;
-if (!isStaleState(e)) throw e;
-console.warn(`[FS] устаревшее состояние FS-хэндла (попытка ${attempt + 1}/3):`, e && e.message);
-}
-}
-if (!done) {
-console.error('[FS] overwrite не удалось после повторов:', lastErr && lastErr.message);
-throw unsupported('overwriteUnsupported');
-}
-return true;
-}
-throw unsupported('overwriteUnsupported');
-}
-
-/**
-* Переименование САМОГО файла на диске.
-* native: SAF renameDocument (возвращает новый uri).
-* web: запись нового файла + удаление старого (FS Access без move()).
-*/
-export async function rename(track, newName, bytes = null) {
-const clean = String(newName || '').trim();
-if (!clean || clean === track.name) return store.findTrack(track.id) || track;
-await ready();
-const kind = track.source;
-const dir = track.path.includes('/') ? track.path.slice(0, track.path.lastIndexOf('/')) : '';
-const newPath = dir ? dir + '/' + clean : clean;
-let newUri = track.uri || null;
-console.log('[FS] переименование:', track.name, '→', clean);
-if (kind === 'native') {
-const SS = capPlugin('ScopedStorage');
-if (!SS || typeof SS.renameFile !== 'function' || !track.uri) throw unsupported('renameUnsupported');
-const res = await SS.renameFile({ uri: track.uri, name: clean });
-newUri = (res && res.uri) || track.uri;
-} else if (kind === 'web' && dirHandle) {
-let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') throw unsupported('renameUnsupported');
-const parent = await parentOf(track.path);
-let data = bytes;
-if (!data) {
-let f = getFile(track);
-if (!f) f = await refreshWebFile(track);
-if (!f) { const e = new Error('needRescan'); e.code = 'needRescan'; throw e; }
-try { data = new Uint8Array(await f.arrayBuffer()); }
-catch (e) {
-if (!isStaleState(e)) throw e;
-const nf = await refreshWebFile(track);
-if (!nf) { const er = new Error('needRescan'); er.code = 'needRescan'; throw er; }
-data = new Uint8Array(await nf.arrayBuffer());
-}
-}
-const blob = new Blob([data], { type: mimeFor(track.ext) });
-const writeNew = async () => {
-const fh = await parent.getFileHandle(clean, { create: true });
-await writeBlobToHandle(fh, blob);
-return fh;
-};
-let fh;
-try {
-fh = await writeNew();
-} catch (e) {
-if (!isStaleState(e)) throw e;
-console.warn('[FS] rename: устаревшее состояние, пересоздаю запись:', e && e.message);
-try { await parent.removeEntry(clean); } catch (_) { /* noop */ }
-fh = await writeNew();
-}
-const nf = await fh.getFile();
-try { await parent.removeEntry(track.name); } catch (e) { console.warn('[FS] старый файл не удалён после переименования', e && e.message); }
-webFiles.delete(track.path);
-webFiles.set(newPath, nf);
-} else {
-throw unsupported('renameUnsupported');
-}
-const oldId = track.id;
-const newId = hashId(kind + ':' + newPath);
-const base = store.findTrack(oldId) || track;
-const next = { ...base, id: newId, name: clean, path: newPath, uri: newUri };
-await db.tracks.delete(oldId);
-store.replaceTrack(oldId, next);
-await db.tracks.putMany([store.findTrack(newId) || next]);
-try {
-const { default: collectionService } = await import('./collectionService.js');
-await collectionService.replaceTrackId(oldId, newId);
-} catch (e) { console.warn('[FS] перенос коллекций после переименования', e && e.message); }
-console.log('[FS] переименование выполнено:', newPath, 'id', oldId, '→', newId);
-return store.findTrack(newId) || next;
-}
-
-export async function saveToFolder(name, blob) {
-await ready();
-const SS = capPlugin('ScopedStorage');
-if (!safTree || !SS || typeof SS.createFile !== 'function') { const e = new Error('noSafTree'); e.code = 'noSafTree'; throw e; }
-const data = bytesToB64(await blobToBytes(blob));
-const res = await SS.createFile({ treeUri: safTree, name, mimeType: blob.type || 'application/octet-stream', data });
-console.log('[FS] новый файл в папке:', res && res.name);
-return res;
-}
-
-export async function exportBlob(name, blob) {
-if (isNative()) {
-const FS = capPlugin('Filesystem'), Share = capPlugin('Share');
-if (!FS) { const e = new Error('Filesystem plugin missing'); e.code = 'nativeMissing'; throw e; }
-const b64 = bytesToB64(await blobToBytes(blob));
-const w = await FS.writeFile({ path: name, data: b64, directory: 'CACHE' });
-if (Share) await Share.share({ title: name, url: w.uri, dialogTitle: name });
-return;
-}
-const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-}
-
-/* ============================================================
-   ТЕКСТОВЫЕ САЙДКАРЫ В КОРНЕ ПАПКЕ МУЗЫКИ (новое).
-   Один механизм для onyx-colors.json и onyx-artists.json:
-   · native — чтение одним listFiles по КОРНЮ (без рекурсии) +
-     readFile; запись существующим createFile (findFile → create
-     → перезапись "wt"). Kotlin-плагины НЕ меняются;
-   · web — getFileHandle / createWritable, устаревший хэндл
-     лечится повторной попыткой со свежим lookup;
-   · нет доступа (inputPick без dirHandle, отозванные права,
-     FilePicker без дерева) → Error.code = 'noFolderAccess'.
-   Реестр картинок, scanSkipped и статистика обхода не трогаются.
-============================================================ */
-const TEXT_MIME = 'application/json';
-
-function noAccess(detail) {
-const e = unsupported('noFolderAccess');
-if (detail) e.detail = detail;
-return e;
-}
-
-async function readWebText(name) {
-try {
-const fh = await dirHandle.getFileHandle(name);   // без create: файла может не быть
-const file = await fh.getFile();
-return await file.text();
-} catch (e) {
-if (e && e.name === 'NotFoundError') return null;   // честное «файла нет»
-if (isStaleState(e)) {
-console.warn('[FS] сайдкар: устаревший хэндл, повторный lookup:', name, e && e.message);
-try {
-const fh = await dirHandle.getFileHandle(name);
-const file = await fh.getFile();
-return await file.text();
-} catch (e2) {
-if (e2 && e2.name === 'NotFoundError') return null;
-throw noAccess(String(e2 && e2.message || e2));
-}
-}
-throw noAccess(String(e && (e.name || e.message) || e));
-}
-}
-
-async function writeWebText(name, text) {
-let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-if (perm !== 'granted') perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-if (perm !== 'granted') throw noAccess('readwrite not granted');
-const blob = new Blob([text], { type: TEXT_MIME });
-let lastErr = null;
-/* createWritable({keepExistingData:false}) усекает файл — перезапись
-   безопасна и без removeEntry (не теряем данные при частичном сбое). */
-for (let attempt = 0; attempt < 2; attempt++) {
-try {
-const fh = await dirHandle.getFileHandle(name, { create: true });
-await writeBlobToHandle(fh, blob);
-return true;
-} catch (e) {
-lastErr = e;
-if (!isStaleState(e)) throw noAccess(String(e && (e.name || e.message) || e));
-console.warn(`[FS] сайдкар: устаревшее состояние (попытка ${attempt + 1}/2):`, e && e.message);
-}
-}
-throw noAccess(String(lastErr && lastErr.message || lastErr));
-}
-
-async function nativeReadText(name) {
-const SS = capPlugin('ScopedStorage');
-if (!safTree || !SS || typeof SS.listFiles !== 'function' || typeof SS.readFile !== 'function') {
-throw noAccess('saf unavailable');
-}
-const res = await SS.listFiles({ uri: safTree });
-const want = String(name).toLowerCase();
-const entry = normFiles(res).find(f => !isDir(f) && String(f.name || '').toLowerCase() === want);
-if (!entry) return null;
-const r = await SS.readFile({ uri: entry.uri });
-if (!r || !r.data) return null;
-return new TextDecoder('utf-8').decode(b64ToBytes(r.data));
-}
-
-async function nativeWriteText(name, text) {
-try {
-await saveToFolder(name, new Blob([text], { type: TEXT_MIME }));
-return true;
-} catch (e) {
-throw noAccess(String(e && (e.code || e.message) || e));
-}
-}
-
-/**
-* Прочитать текстовый файл из КОРНЯ музыкальной папки.
-* @returns {Promise<string|null>} null — файла нет; бросает noFolderAccess.
-*/
-export async function readFolderText(name) {
-const clean = String(name || '').trim();
-if (!clean) throw noAccess('empty name');
-await ready();
-const source = store.get().library.source;
-try {
-if (source && source.kind === 'native') return await nativeReadText(clean);
-if (dirHandle) return await readWebText(clean);
-} catch (e) {
-if (e && e.code === 'noFolderAccess') throw e;
-console.warn('[FS] readFolderText:', clean, e && (e.name || e.message));
-throw noAccess(String(e && e.message || e));
-}
-throw noAccess('no folder handle');
-}
-
-/**
-* Записать текстовый файл в КОРЕНЬ музыкальной папки (создать/перезаписать).
-* @returns {Promise<boolean>} true; бросает noFolderAccess при отказе.
-*/
-export async function writeFolderText(name, text) {
-const clean = String(name || '').trim();
-if (!clean) throw noAccess('empty name');
-await ready();
-const source = store.get().library.source;
-const body = String(text ?? '');
-try {
-if (source && source.kind === 'native') await nativeWriteText(clean, body);
-else if (dirHandle) await writeWebText(clean, body);
-else throw noAccess('no folder handle');
-console.log('[FS] сайдкар записан:', clean, body.length, 'символов');
-return true;
-} catch (e) {
-if (e && e.code === 'noFolderAccess') throw e;
-console.warn('[FS] writeFolderText:', clean, e && (e.name || e.message));
-throw noAccess(String(e && e.message || e));
-}
-}
-
-export function isNeedsRescan() { return needsRescan; }
-
-/* ---------- Реестр картинок-аватаров ---------- */
-export function imageEntries() {
-const out = [];
-for (const [path, file] of webImages) out.push({ name: file.name, path, file, mtime: file.lastModified || 0, source: 'web' });
-for (const e of safImages) out.push(e);
-return out;
-}
-export async function refreshImageIndex() {
-await ready();
-const source = store.get().library.source;
-if (!source) return imageEntries().length;
-try {
-if (source.kind === 'web' && dirHandle) await walkHandle(dirHandle);
-else if (source.kind === 'native' && safTree) await walkSaf(safTree);
-} catch (e) { console.warn('[FS] refreshImageIndex', e && e.message); }
-return imageEntries().length;
-}
-export async function imageBlob(entry) {
-if (!entry) return null;
-if (entry.file) return entry.file;
-const bytes = await readBytes(entry);
-if (!bytes || !bytes.length) return null;
-return new Blob([bytes], { type: imageMime(entry.name) });
-}
 
 /* Диагностика «почему файла нет в библиотеке» — из консоли. */
 try { window.__ONYX_SCAN__ = { report: scanReport }; } catch (_) { /* noop */ }
 
+console.log('[FS] фасад fileService собран: state/access/webFs/safFs/pick/scan/io/share/sidecar/images');
+
+// TODO: Future Enhancement — облачный/стриминговый источник подключается
+// новым подмодулем file/ + реэкспортом здесь; потребители не меняются.
 export default {
-init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan, scanReport,
-getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan,
-imageEntries, refreshImageIndex, imageBlob, readFolderText, writeFolderText
+  init, restoreWeb, ready, pickFolder, pickAndScan, rescan, scan, scanReport,
+  getFile, playableUrl, readBytes, overwrite, rename, saveToFolder, exportBlob, isNeedsRescan,
+  imageEntries, refreshImageIndex, imageBlob, readFolderText, writeFolderText
 };
 - END OF FILE js/services/fileService.js -
 
@@ -13245,92 +12830,80 @@ moov в конце) — decodeProbe один раз дочитывает фай�
 Кэш инвалидируется по mtime: после перезаписи файла уровень
 пересчитывается, а не берётся устаревший.
 Вызывается плеером лишь при включённой настройке.
+ИЗМЕНЕНО (общий кэш декода): тяжёлое чтение+декод+RMS уехали в
+audio/analysisCache.js — там один AudioBuffer на версию трека
+для Norm И Viz одновременно (раньше каждый декодировал сам,
+в логе было два «читаю целиком» на один m4a). Формула RMS не
+менялась: числа dBFS идентичны прежним. Здесь только кэш уровня,
+гейн и подписки — поведение 1:1.
 ============================================================ */
 import db from '../utils/db.js';
-import { decodeForAnalysis } from './audio/decodeProbe.js';
+import { analyzeTrack } from './audio/analysisCache.js';
 import { clamp } from '../utils/helpers.js';
-
 const MIN_GAIN = 0.25;
 const MEM_CAP = 300;
-
 export const TARGET_KEYS = ['quiet', 'normal', 'loud'];
 const TARGET_DB = { quiet: -20, normal: -16, loud: -13 };
-
 const mem = new Map();
 const pending = new Map();
 const listeners = new Set();
-
 function emit(id) {
-  for (const fn of listeners) {
-    try { fn(id); } catch (e) { console.warn('[Norm] listener', e); }
-  }
+for (const fn of listeners) {
+try { fn(id); } catch (e) { console.warn('[Norm] listener', e); }
 }
-
+}
 export function onGain(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-
 export function gainFor(id, targetKey = 'normal') {
-  const rec = mem.get(id);
-  if (!rec || rec.db == null) return 1;
-  const target = TARGET_DB[targetKey] ?? TARGET_DB.normal;
-  return clamp(Math.pow(10, (target - rec.db) / 20), MIN_GAIN, 1);
+const rec = mem.get(id);
+if (!rec || rec.db == null) return 1;
+const target = TARGET_DB[targetKey] ?? TARGET_DB.normal;
+return clamp(Math.pow(10, (target - rec.db) / 20), MIN_GAIN, 1);
 }
-
 async function analyze(track) {
-  const res = await decodeForAnalysis(track, { label: 'Norm' });
-  if (!res || !res.buffer) return null;
-  const data = res.buffer.getChannelData(0);
-  let sum = 0, n = 0;
-  for (let i = 0; i < data.length; i += 4) { const v = data[i]; sum += v * v; n++; }
-  const rms = Math.sqrt(sum / Math.max(1, n));
-  if (!(rms > 0)) return null;
-  const dbfs = clamp(20 * Math.log10(rms), -60, 0);
-  console.log(`[Norm] «${track.title}»: ${dbfs.toFixed(1)} dBFS (${res.source === 'full' ? 'весь файл' : 'голова'})`);
-  return dbfs;
+/* Общий анализ: если Viz уже считает этот трек — ждём ту же работу. */
+const res = await analyzeTrack(track, { consumer: 'Norm' });
+if (!res || res.dbfs == null) return null;
+console.log(`[Norm] «${track.title}»: ${res.dbfs.toFixed(1)} dBFS (${res.source === 'full' ? 'весь файл' : 'голова'})`);
+return res.dbfs;
 }
-
 function stale(rec, track) {
-  if (!rec) return true;
-  return !!(rec.mtime && track.mtime && rec.mtime !== track.mtime);
+if (!rec) return true;
+return !!(rec.mtime && track.mtime && rec.mtime !== track.mtime);
 }
-
 export async function warm(track) {
-  if (!track) return null;
-  const id = track.id;
-  const hit = mem.get(id);
-  if (hit && !stale(hit, track)) return hit;
-  if (pending.has(id)) return pending.get(id);
-
-  const job = (async () => {
-    let rec = null;
-    try { rec = await db.loudness.get(id); } catch (e) { console.warn('[Norm] loudness.get', e); }
-    if (stale(rec, track)) {
-      try {
-        const dbfs = await analyze(track);
-        rec = { id, db: dbfs, mtime: track.mtime || 0 };
-        await db.loudness.put(rec);
-        if (dbfs == null) console.log('[Norm] не анализируем:', track.name);
-      } catch (e) {
-        console.warn('[Norm] анализ не удался:', track.name, e && e.message);
-        rec = { id, db: null, mtime: track.mtime || 0 };
-        try { await db.loudness.put(rec); } catch (_) { /* noop */ }
-      }
-    }
-    mem.set(id, rec);
-    if (mem.size > MEM_CAP) mem.delete(mem.keys().next().value);
-    emit(id);
-    return rec;
-  })();
-
-  pending.set(id, job);
-  try { return await job; } finally { pending.delete(id); }
+if (!track) return null;
+const id = track.id;
+const hit = mem.get(id);
+if (hit && !stale(hit, track)) return hit;
+if (pending.has(id)) return pending.get(id);
+const job = (async () => {
+let rec = null;
+try { rec = await db.loudness.get(id); } catch (e) { console.warn('[Norm] loudness.get', e); }
+if (stale(rec, track)) {
+try {
+const dbfs = await analyze(track);
+rec = { id, db: dbfs, mtime: track.mtime || 0 };
+await db.loudness.put(rec);
+if (dbfs == null) console.log('[Norm] не анализируем:', track.name);
+} catch (e) {
+console.warn('[Norm] анализ не удался:', track.name, e && e.message);
+rec = { id, db: null, mtime: track.mtime || 0 };
+try { await db.loudness.put(rec); } catch (_) { /* noop */ }
 }
-
+}
+mem.set(id, rec);
+if (mem.size > MEM_CAP) mem.delete(mem.keys().next().value);
+emit(id);
+return rec;
+})();
+pending.set(id, job);
+try { return await job; } finally { pending.delete(id); }
+}
 export function reset() {
-  mem.clear();
-  console.log('[Norm] кэш громкости сброшен');
+mem.clear();
+console.log('[Norm] кэш громкости сброшен');
 }
-
-export default { warm, gainFor, onGain, reset, TARGET_KEYS };
+export default { warm, gainFor, onGain, reset, TARGET_KEYS }; 
 - END OF FILE js/services/normalizationService.js -
 
 - START OF FILE js/services/pulseSignal.js -
@@ -15532,240 +15105,199 @@ computeProfile читает голову файла; при отказе (m4a с
 Профиль кэшируется по id и инвалидируется по mtime.
 setTrack вызывается плеером только когда профиль действительно
 нужен (нет нативного FFT и спектр включён).
+ИЗМЕНЕНО (общий кэш декода): тяжёлое чтение+декод+огибающая уехали
+в audio/analysisCache.js — один AudioBuffer на версию трека для
+Norm И Viz (раньше в логе было два «читаю целиком» на один m4a).
+Формулы окон/zcr/tilt не менялись — характер спектра прежний.
+ВАЖНО: ранний выход setTrack (analyser || nativeFresh()) сохранён —
+в браузере с реальным FFT профиль НЕ считается вовсе.
 ============================================================ */
 import db from '../utils/db.js';
-import { decodeForAnalysis } from './audio/decodeProbe.js';
+import { analyzeTrack } from './audio/analysisCache.js';
 import { mulberry32, hashId, clamp } from '../utils/helpers.js';
-
-const ENV_N = 64;
 const NATIVE_TTL_MS = 600;
-
 let ctx = null, analyser = null, srcNode = null, freq = null, attachTried = false;
 let eqIn = null, eqOut = null;
 let currentId = null, profile = null, loadingFor = null;
 let nativeArr = null, nativeTs = 0;
 const mem = new Map();
 const sigCache = new Map();
-
 export function pushNativeBands(arr) {
-  if (!arr || !arr.length) return;
-  nativeArr = Float32Array.from(arr, v => clamp(Number(v) || 0, 0, 1));
-  nativeTs = performance.now();
+if (!arr || !arr.length) return;
+nativeArr = Float32Array.from(arr, v => clamp(Number(v) || 0, 0, 1));
+nativeTs = performance.now();
 }
-
 function nativeFresh() { return nativeArr && performance.now() - nativeTs < NATIVE_TTL_MS; }
-
 function resampleNative(n) {
-  const L = nativeArr.length, out = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = Math.floor(i * L / n), b = Math.max(a + 1, Math.floor((i + 1) * L / n));
-    let s = 0;
-    for (let j = a; j < b; j++) s += nativeArr[j];
-    out[i] = clamp(s / (b - a), 0.04, 1);
-  }
-  return out;
+const L = nativeArr.length, out = new Array(n);
+for (let i = 0; i < n; i++) {
+const a = Math.floor(i * L / n), b = Math.max(a + 1, Math.floor((i + 1) * L / n));
+let s = 0;
+for (let j = a; j < b; j++) s += nativeArr[j];
+out[i] = clamp(s / (b - a), 0.04, 1);
 }
-
+return out;
+}
 export function context() { return ctx; }
 export function setEqChain(input, output) { eqIn = input || null; eqOut = output || null; rewire(); }
-
 function rewire() {
-  if (!srcNode || !ctx) return;
-  try { srcNode.disconnect(); } catch (_) { /* noop */ }
-  try { if (analyser) analyser.disconnect(); } catch (_) { /* noop */ }
-  try {
-    if (eqIn && eqOut) {
-      srcNode.connect(eqIn);
-      eqOut.connect(ctx.destination);
-      if (analyser) eqOut.connect(analyser);
-    } else {
-      srcNode.connect(ctx.destination);
-      if (analyser) srcNode.connect(analyser);
-    }
-  } catch (e) { console.warn('[Viz] rewire', e); }
+if (!srcNode || !ctx) return;
+try { srcNode.disconnect(); } catch (_) { /* noop */ }
+try { if (analyser) analyser.disconnect(); } catch (_) { /* noop */ }
+try {
+if (eqIn && eqOut) {
+srcNode.connect(eqIn);
+eqOut.connect(ctx.destination);
+if (analyser) eqOut.connect(analyser);
+} else {
+srcNode.connect(ctx.destination);
+if (analyser) srcNode.connect(analyser);
 }
-
+} catch (e) { console.warn('[Viz] rewire', e); }
+}
 export async function attachAudio(el) {
-  if (srcNode || attachTried || !el) return !!analyser;
-  attachTried = true;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    ctx = new AC();
-    try { await ctx.resume(); } catch (_) { /* noop */ }
-    if (ctx.state !== 'running') {
-      try { await ctx.close(); } catch (_) { /* noop */ }
-      ctx = null;
-      attachTried = false;
-      console.warn('[Viz] AudioContext не запущен — реальный спектр отключён');
-      return false;
-    }
-    srcNode = ctx.createMediaElementSource(el);
-    try {
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.72;
-      freq = new Uint8Array(analyser.frequencyBinCount);
-    } catch (e) {
-      analyser = null; freq = null;
-      console.warn('[Viz] analyser не создан', e);
-    }
-    rewire();
-    console.log('[Viz] web-граф подключён' + (analyser ? ', реальный FFT' : ''));
-    window.dispatchEvent(new CustomEvent('onyx:audiograph'));
-    return !!analyser;
-  } catch (e) {
-    console.warn('[Viz] attachAudio не удался', e);
-    analyser = null; freq = null;
-    return false;
-  }
+if (srcNode || attachTried || !el) return !!analyser;
+attachTried = true;
+try {
+const AC = window.AudioContext || window.webkitAudioContext;
+if (!AC) return false;
+ctx = new AC();
+try { await ctx.resume(); } catch (_) { /* noop */ }
+if (ctx.state !== 'running') {
+try { await ctx.close(); } catch (_) { /* noop */ }
+ctx = null;
+attachTried = false;
+console.warn('[Viz] AudioContext не запущен — реальный спектр отключён');
+return false;
 }
-
+srcNode = ctx.createMediaElementSource(el);
+try {
+analyser = ctx.createAnalyser();
+analyser.fftSize = 256;
+analyser.smoothingTimeConstant = 0.72;
+freq = new Uint8Array(analyser.frequencyBinCount);
+} catch (e) {
+analyser = null; freq = null;
+console.warn('[Viz] analyser не создан', e);
+}
+rewire();
+console.log('[Viz] web-граф подключён' + (analyser ? ', реальный FFT' : ''));
+window.dispatchEvent(new CustomEvent('onyx:audiograph'));
+return !!analyser;
+} catch (e) {
+console.warn('[Viz] attachAudio не удался', e);
+analyser = null; freq = null;
+return false;
+}
+}
 export function resume() {
-  try { if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (_) { /* noop */ }
+try { if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (_) { /* noop */ }
 }
-
 export function hasAnalyser() { return !!analyser; }
-
 async function computeProfile(track) {
-  const res = await decodeForAnalysis(track, { label: 'Viz' });
-  if (!res || !res.buffer) return null;
-  const buf = res.buffer;
-  const data = buf.getChannelData(0);
-  const hop = Math.max(1, Math.floor(data.length / ENV_N));
-  const env = [];
-  let zc = 0, prev = 0;
-
-  for (let i = 0; i < ENV_N; i++) {
-    let sum = 0;
-    const from = i * hop, to = Math.min(data.length, from + hop);
-    for (let j = from; j < to; j += 4) { const v = data[j]; sum += v * v; }
-    env.push(Math.sqrt(sum / Math.max(1, (to - from) / 4)));
-  }
-  for (let j = 1; j < data.length; j += 8) {
-    const v = data[j];
-    if ((v >= 0 && prev < 0) || (v < 0 && prev >= 0)) zc++;
-    prev = v;
-  }
-
-  const peak = Math.max(...env) || 1;
-  const norm = env.map(v => Math.round(clamp(v / peak, 0, 1) * 100) / 100);
-  const zcr = zc / Math.max(1, data.length / 8);
-  const tilt = clamp((zcr - 0.02) / 0.12, 0, 1);
-  console.log(`[Viz] профиль «${track.title}»: tilt=${tilt.toFixed(2)} (${res.source === 'full' ? 'весь файл' : 'голова'})`);
-  return { id: track.id, env: norm, tilt, dur: buf.duration || 0, mtime: track.mtime || 0 };
+/* Общий анализ: если Norm уже считает этот трек — ждём ту же работу. */
+const res = await analyzeTrack(track, { consumer: 'Viz' });
+if (!res || !res.env || !res.env.length) return null;
+console.log(`[Viz] профиль «${track.title}»: tilt=${res.tilt.toFixed(2)} (${res.source === 'full' ? 'весь файл' : 'голова'})`);
+return { id: track.id, env: res.env, tilt: res.tilt, dur: res.dur || 0, mtime: track.mtime || 0 };
 }
-
 function stale(rec, track) {
-  if (!rec) return true;
-  return !!(rec.mtime && track.mtime && rec.mtime !== track.mtime);
+if (!rec) return true;
+return !!(rec.mtime && track.mtime && rec.mtime !== track.mtime);
 }
-
 export async function setTrack(track) {
-  currentId = track ? track.id : null;
-  profile = null;
-  if (!track) return;
-
-  const hit = mem.get(track.id);
-  if (hit && !stale(hit, track)) { profile = hit; return; }
-  if (analyser || nativeFresh()) return;
-  if (loadingFor === track.id) return;
-
-  loadingFor = track.id;
-  try {
-    const cached = db.profiles ? await db.profiles.get(track.id) : null;
-    if (cached && cached.env && cached.env.length && !stale(cached, track)) {
-      mem.set(track.id, cached);
-      if (currentId === track.id) profile = cached;
-      return;
-    }
-    const p = await computeProfile(track);
-    if (p) {
-      mem.set(track.id, p);
-      if (currentId === track.id) profile = p;
-      if (db.profiles) await db.profiles.put(p);
-    }
-  } catch (e) {
-    console.warn('[Viz] профиль недоступен, использую сигнатуру:', e && e.message);
-  } finally {
-    loadingFor = null;
-  }
+currentId = track ? track.id : null;
+profile = null;
+if (!track) return;
+const hit = mem.get(track.id);
+if (hit && !stale(hit, track)) { profile = hit; return; }
+if (analyser || nativeFresh()) return;
+if (loadingFor === track.id) return;
+loadingFor = track.id;
+try {
+const cached = db.profiles ? await db.profiles.get(track.id) : null;
+if (cached && cached.env && cached.env.length && !stale(cached, track)) {
+mem.set(track.id, cached);
+if (currentId === track.id) profile = cached;
+return;
 }
-
+const p = await computeProfile(track);
+if (p) {
+mem.set(track.id, p);
+if (currentId === track.id) profile = p;
+if (db.profiles) await db.profiles.put(p);
+}
+} catch (e) {
+console.warn('[Viz] профиль недоступен, использую сигнатуру:', e && e.message);
+} finally {
+loadingFor = null;
+}
+}
 function signature(id) {
-  if (sigCache.has(id)) return sigCache.get(id);
-  const rng = mulberry32(parseInt(hashId(id || 'x').slice(1), 36) || 1);
-  const sig = { f: [], ph: [], w: [] };
-  for (let i = 0; i < 8; i++) {
-    sig.f.push(1.1 + rng() * 2.6);
-    sig.ph.push(rng() * Math.PI * 2);
-    sig.w.push(0.55 + rng() * 0.45);
-  }
-  sigCache.set(id, sig);
-  if (sigCache.size > 200) sigCache.delete(sigCache.keys().next().value);
-  return sig;
+if (sigCache.has(id)) return sigCache.get(id);
+const rng = mulberry32(parseInt(hashId(id || 'x').slice(1), 36) || 1);
+const sig = { f: [], ph: [], w: [] };
+for (let i = 0; i < 8; i++) {
+sig.f.push(1.1 + rng() * 2.6);
+sig.ph.push(rng() * Math.PI * 2);
+sig.w.push(0.55 + rng() * 0.45);
 }
-
+sigCache.set(id, sig);
+if (sigCache.size > 200) sigCache.delete(sigCache.keys().next().value);
+return sig;
+}
 const EDGES = [0, 4, 10, 22, 48, 96, 128];
-
 export function bands(id, position, n = 5) {
-  const out = new Array(n).fill(0.16);
-  const pos = Number.isFinite(position) ? position : 0;
-
-  if (nativeFresh()) return resampleNative(n);
-
-  if (analyser && freq) {
-    try {
-      analyser.getByteFrequencyData(freq);
-      const bins = freq.length;
-      let energy = 0;
-      for (let i = 0; i < n; i++) {
-        const a = Math.floor(EDGES[i] / 128 * bins), b = Math.max(a + 1, Math.floor(EDGES[i + 1] / 128 * bins));
-        let s = 0;
-        for (let j = a; j < b; j++) s += freq[j];
-        const v = s / (b - a) / 255;
-        out[i] = clamp(Math.pow(v, 0.78) * 1.15, 0.04, 1);
-        energy += out[i];
-      }
-      if (energy < 0.12) return signatureBands(id, pos, n);
-      return out;
-    } catch (e) { console.warn('[Viz] getByteFrequencyData', e); }
-  }
-
-  if (profile && profile.id === id && profile.env && profile.env.length) {
-    const N = profile.env.length;
-    const step = Math.max(0.05, (profile.dur || 30) / N);
-    const f = pos / step;
-    const i0 = Math.floor(f) % N, i1 = (i0 + 1) % N, k = f - Math.floor(f);
-    const energy = profile.env[i0] * (1 - k) + profile.env[i1] * k;
-    const tilt = Number.isFinite(profile.tilt) ? profile.tilt : 0.5;
-    for (let i = 0; i < n; i++) {
-      const x = n > 1 ? i / (n - 1) : 0;
-      const w = (1 - tilt) * Math.pow(1 - x, 1.3) + tilt * Math.pow(x, 1.3) + 0.28;
-      const flutter = 0.82 + 0.28 * Math.abs(Math.sin(pos * (2.1 + i * 0.7) + i));
-      out[i] = clamp(0.1 + energy * w * flutter * 1.25, 0.05, 1);
-    }
-    return out;
-  }
-
-  return signatureBands(id, pos, n);
+const out = new Array(n).fill(0.16);
+const pos = Number.isFinite(position) ? position : 0;
+if (nativeFresh()) return resampleNative(n);
+if (analyser && freq) {
+try {
+analyser.getByteFrequencyData(freq);
+const bins = freq.length;
+let energy = 0;
+for (let i = 0; i < n; i++) {
+const a = Math.floor(EDGES[i] / 128 * bins), b = Math.max(a + 1, Math.floor(EDGES[i + 1] / 128 * bins));
+let s = 0;
+for (let j = a; j < b; j++) s += freq[j];
+const v = s / (b - a) / 255;
+out[i] = clamp(Math.pow(v, 0.78) * 1.15, 0.04, 1);
+energy += out[i];
 }
-
+if (energy < 0.12) return signatureBands(id, pos, n);
+return out;
+} catch (e) { console.warn('[Viz] getByteFrequencyData', e); }
+}
+if (profile && profile.id === id && profile.env && profile.env.length) {
+const N = profile.env.length;
+const step = Math.max(0.05, (profile.dur || 30) / N);
+const f = pos / step;
+const i0 = Math.floor(f) % N, i1 = (i0 + 1) % N, k = f - Math.floor(f);
+const energy = profile.env[i0] * (1 - k) + profile.env[i1] * k;
+const tilt = Number.isFinite(profile.tilt) ? profile.tilt : 0.5;
+for (let i = 0; i < n; i++) {
+const x = n > 1 ? i / (n - 1) : 0;
+const w = (1 - tilt) * Math.pow(1 - x, 1.3) + tilt * Math.pow(x, 1.3) + 0.28;
+const flutter = 0.82 + 0.28 * Math.abs(Math.sin(pos * (2.1 + i * 0.7) + i));
+out[i] = clamp(0.1 + energy * w * flutter * 1.25, 0.05, 1);
+}
+return out;
+}
+return signatureBands(id, pos, n);
+}
 function signatureBands(id, pos, n) {
-  const sig = signature(id), out = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const s = Math.abs(Math.sin(pos * sig.f[i] + sig.ph[i]));
-    out[i] = clamp(0.16 + s * 0.72 * sig.w[i], 0.05, 1);
-  }
-  return out;
+const sig = signature(id), out = new Array(n);
+for (let i = 0; i < n; i++) {
+const s = Math.abs(Math.sin(pos * sig.f[i] + sig.ph[i]));
+out[i] = clamp(0.16 + s * 0.72 * sig.w[i], 0.05, 1);
 }
-
+return out;
+}
 export function mode() {
-  if (nativeFresh()) return 'native';
-  if (analyser) return 'real';
-  return profile ? 'profile' : 'signature';
+if (nativeFresh()) return 'native';
+if (analyser) return 'real';
+return profile ? 'profile' : 'signature';
 }
-
 export default { attachAudio, resume, hasAnalyser, setTrack, bands, mode, pushNativeBands, context, setEqChain };
 - END OF FILE js/services/visualizerService.js -
 

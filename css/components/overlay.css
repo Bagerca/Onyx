@@ -3,6 +3,13 @@ ONYX · Компоненты / 6 · Оверлеи.
 <dialog>-модалки и bottom-sheet, шторка сортировки (drag-grip),
 модалка «Подробнее» (.details*), тосты с action (undo).
 Top-layer и backdrop-filter; тиры гасят blur в base.css.
+
+НОВОЕ: тосты учитывают --taskbar-h — высоту липкой панели
+действий экрана ([data-taskbar], «Сохранить» в редакторе).
+Без этого тост «Оригинал перезаписан» ложился ПОВЕРХ кнопки
+сохранения, когда хотбар скрыт (трек не играет) и --mini-inset
+равен нулю. Теперь порядок снизу вверх: таб-бар → панель
+действий → хотбар → тосты.
 ============================================================ */
 dialog.modal { margin: auto; border: 1px solid var(--border-strong); background: var(--surface-1); color: var(--text-1); border-radius: var(--radius-xl); padding: 0;
 width: min(480px, calc(100vw - var(--space-4) * 2)); max-height: min(86dvh, 760px); box-shadow: var(--shadow-2); }
@@ -51,7 +58,8 @@ color: var(--on-accent); background: var(--accent); border-radius: var(--radius-
 .details-cover img { width: 100%; height: 100%; object-fit: cover; }
 .details-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); font-size: var(--fs-s); }
 .details-grid dt { color: var(--text-3); font-weight: 700; } .details-grid dd { color: var(--text-1); word-break: break-word; }
-.toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--safe-b) + 12px + var(--mini-inset, 0px)); z-index: 90;
+.toasts { position: fixed; left: 50%; transform: translateX(-50%);
+bottom: calc(var(--nav-h) + var(--safe-b) + 12px + var(--mini-inset, 0px) + var(--taskbar-h, 0px)); z-index: 90;
 display: flex; flex-direction: column; gap: var(--space-2); width: min(420px, calc(100vw - var(--space-4) * 2)); pointer-events: none;
 transition: bottom var(--motion-med) var(--ease); }
 .toast { display: flex; align-items: center; gap: var(--space-2); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-m);

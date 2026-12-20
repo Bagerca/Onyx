@@ -9,23 +9,30 @@ ONYX · Разметка редактора тегов.
 УНИФИКАЦИЯ: локальная реализация чип-инпута удалена — теперь
 это components/chipInput.js поверх components/dropdown.js.
 Отсюда он реэкспортируется, чтобы импорт editorView не менялся.
-НОВОЕ (адаптивная тема): карточка «Цвет трека» между метаданными
-и файлом — контейнер [data-color-zone] заполняет editor/colorZone.js;
-строки карточки — через t() (legacy-строки экрана не тронуты).
+Карточка «Цвет трека» между метаданными и файлом — контейнер
+[data-color-zone] заполняет editor/colorZone.js.
+
+НОВОЕ: нижняя панель помечена data-taskbar. Это контракт с
+components/miniPlayer.js: хотбар замеряет её высоту (--taskbar-h)
+и поднимается НАД ней, поэтому мини-плеер в редакторе больше не
+перекрывает «Сохранить», а сам редактор остаётся full-bleed
+(боковые отступы живут внутри секций, см. css/editor.css).
 ============================================================ */
 import { icon } from '../../utils/icons.js';
 import { $, esc } from '../../utils/helpers.js';
 import { t } from '../../utils/strings.js';
 import { trackRow } from '../../components/trackCard.js';
 import { chipInput } from '../../components/chipInput.js';
+
 /* Превью «как в библиотеке»: тот же билдер, что и у libraryView. */
 export function previewHtml(track, url) {
-return trackRow(track, { url: url || null, current: false, playing: false });
+  return trackRow(track, { url: url || null, current: false, playing: false });
 }
+
 export function buildEditorDom(track) {
-const el = document.createElement('section');
-el.className = 'view ed';
-el.innerHTML = `
+  const el = document.createElement('section');
+  el.className = 'view ed';
+  el.innerHTML = `
 <header class="ed-head">
 <button class="icon-btn" data-back aria-label="Назад">${icon('back')}</button>
 <div class="ed-head-meta">
@@ -77,34 +84,36 @@ el.innerHTML = `
 </section>
 <div class="ed-tail"></div>
 </div>
-<div class="ed-savebar">
+<div class="ed-savebar" data-taskbar>
 <div class="ed-progress" data-progress><i data-progress-fill></i></div>
 <div class="ed-stage" data-stage></div>
 <button class="btn btn-primary ed-save" data-save>Сохранить</button>
 </div>`;
-const refs = {
-back: $('[data-back]', el),
-title: $('[data-title]', el),
-sub: $('[data-sub]', el),
-dirty: $('[data-dirty]', el),
-scroll: $('[data-scroll]', el),
-preview: $('[data-preview]', el),
-fTitle: $('[data-f-title]', el),
-fArtists: $('[data-f-artists]', el),
-fFeatured: $('[data-f-featured]', el),
-fAlbums: $('[data-f-albums]', el),
-collabs: $('[data-collabs]', el),
-collabsRow: $('[data-collabs-row]', el),
-colorZone: $('[data-color-zone]', el),
-mode: $('[data-mode]', el),
-fName: $('[data-f-name]', el),
-nameHint: $('[data-name-hint]', el),
-progress: $('[data-progress]', el),
-progressFill: $('[data-progress-fill]', el),
-stage: $('[data-stage]', el),
-save: $('[data-save]', el),
-};
-return { el, refs };
+
+  const refs = {
+    back: $('[data-back]', el),
+    title: $('[data-title]', el),
+    sub: $('[data-sub]', el),
+    dirty: $('[data-dirty]', el),
+    scroll: $('[data-scroll]', el),
+    preview: $('[data-preview]', el),
+    fTitle: $('[data-f-title]', el),
+    fArtists: $('[data-f-artists]', el),
+    fFeatured: $('[data-f-featured]', el),
+    fAlbums: $('[data-f-albums]', el),
+    collabs: $('[data-collabs]', el),
+    collabsRow: $('[data-collabs-row]', el),
+    colorZone: $('[data-color-zone]', el),
+    mode: $('[data-mode]', el),
+    fName: $('[data-f-name]', el),
+    nameHint: $('[data-name-hint]', el),
+    progress: $('[data-progress]', el),
+    progressFill: $('[data-progress-fill]', el),
+    stage: $('[data-stage]', el),
+    save: $('[data-save]', el),
+  };
+  return { el, refs };
 }
+
 export { chipInput };
 export default { buildEditorDom, previewHtml, chipInput };

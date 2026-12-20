@@ -1,19 +1,27 @@
+// js/router.js
 /* ============================================================
 ONYX · Hash-роутер. URL управляет интерфейсом: #/track/:id,
 #/editor?file=... (query парсится). Строгий SPA.
 Прокрутка каждого скролл-контейнера запоминается на выходе
 и восстанавливается при возврате на маршрут.
-НОВОЕ (системная кнопка «Назад»):
+СИСТЕМНАЯ КНОПКА «НАЗАД»:
 · записи истории штампуются индексом {onyxIdx} в history.state;
-  прямая навигация — history.pushState (URL по-прежнему #/route),
-  поэтому canGoBack() точный: history.length учитывает «будущие»
-  записи и врал после возврата назад («залипание» Back);
+прямая навигация — history.pushState (URL по-прежнему #/route),
+поэтому canGoBack() точный: history.length учитывает «будущие»
+записи и врал после возврата назад («залипание» Back);
 · back(fallback) идёт назад только пока индекс > 0;
 · handle() защищён токеном: устаревшее монтирование не перетирает
-  свежий экран, ресурсы устаревшей вьюхи освобождаются.
+свежий экран, ресурсы устаревшей вьюхи освобождаются.
 Внешние смены hash (deep-link, legacy-алиас триммера) по-прежнему
 ловит единственный слушатель hashchange — двойного mount нет:
 pushState событие hashchange НЕ порождает.
+
+replaceSilent(path) — тихая замена URL БЕЗ cleanup/mount: живые
+экраны (плеер) приводят адрес к своему текущему субъекту, не
+сбрасывая состояние и не растив историю. detail.silent=true.
+navKind() — вид последней навигации: 'initial' | 'push' |
+'replace' | 'reload' | 'back' | 'forward' | 'history'. Возврат по
+истории — восстановление места, а не команда «играй этот id».
 ============================================================ */
 import { rememberScroll, restoreScroll } from './utils/scrollMemory.js';
 
@@ -23,6 +31,7 @@ let outlet = null, cleanup = null, notFound = null, currentPath = '/';
 let scrollStops = [];
 let navIdx = 0;          // глубина НАШЕЙ истории: 0 = корневая запись
 let handleToken = 0;     // защита от устаревшего монтирования
+let lastNavKind = 'initial';
 
 function parse() {
   const raw = (location.hash || '#/').slice(1);
@@ -78,6 +87,26 @@ function syncNavState() {
   catch (e) { console.warn('[Router] stamp state:', e && e.message); }
 }
 
+/** Индекс записи, на которую нас привела история (null — внешняя смена). */
+function historyIdx() {
+  try {
+    const st = history.state;
+    if (st && Number.isInteger(st.onyxIdx)) return st.onyxIdx;
+  } catch (_) { /* noop */ }
+  return null;
+}
+
+/* Единственный слушатель hashchange: сначала классифицируем переход,
+   потом монтируем. Back/forward отличаются индексом записи. */
+function onHashChange() {
+  const idx = historyIdx();
+  lastNavKind = idx == null ? 'history'
+    : idx < navIdx ? 'back'
+      : idx > navIdx ? 'forward'
+        : 'history';
+  handle();
+}
+
 async function handle() {
   const mine = ++handleToken;
   const { path, segments, query } = parse();
@@ -115,13 +144,15 @@ export function setNotFound(fn) { notFound = fn; }
 
 export function navigate(path, replace = false) {
   if (replace) {
+    lastNavKind = 'replace';
     try { history.replaceState({ onyxIdx: navIdx }, '', '#' + path); }
     catch (e) { console.warn('[Router] replaceState:', e && e.message); }
     handle();
     return;
   }
-  if (location.hash === '#' + path) { handle(); return; }
+  if (location.hash === '#' + path) { lastNavKind = 'push'; handle(); return; }
   const next = navIdx + 1;
+  lastNavKind = 'push';
   try {
     history.pushState({ onyxIdx: next }, '', '#' + path);
     navIdx = next;
@@ -133,6 +164,28 @@ export function navigate(path, replace = false) {
   }
 }
 
+/**
+ * Тихая замена URL без перемонтирования экрана.
+ * История не растёт (replaceState с тем же onyxIdx), cleanup/mount
+ * НЕ вызываются — обложка, пульс, скролл и фокус живут.
+ * @returns {boolean} true — адрес изменён
+ */
+export function replaceSilent(path) {
+  const next = String(path || '');
+  if (!next || next === currentPath) return false;
+  try { history.replaceState({ onyxIdx: navIdx }, '', '#' + next); }
+  catch (e) { console.warn('[Router] replaceSilent:', e && e.message); return false; }
+  currentPath = next;
+  stopScrollTracking();
+  startScrollTracking(next);
+  window.dispatchEvent(new CustomEvent('onyx:route', { detail: { path: next, silent: true } }));
+  console.log('[Router] URL приведён к живому состоянию:', next);
+  return true;
+}
+
+/** Вид последней навигации (для экранов с живым состоянием). */
+export function navKind() { return lastNavKind; }
+
 /** Точный «можно назад»: индекс нашей истории, а не history.length. */
 export function canGoBack() { return navIdx > 0; }
 
@@ -142,12 +195,14 @@ export function back(fallback = '/library') {
   else navigate(fallback);
 }
 
-export function reload() { handle(); }
+export function reload() { lastNavKind = 'reload'; handle(); }
 export function current() { return currentPath; }
+
 export function start(el) {
   outlet = el;
-  window.addEventListener('hashchange', handle);
+  lastNavKind = 'initial';
+  window.addEventListener('hashchange', onHashChange);
   handle();
 }
 
-export default { register, setNotFound, navigate, back, canGoBack, reload, current, start };
+export default { register, setNotFound, navigate, replaceSilent, navKind, back, canGoBack, reload, current, start };

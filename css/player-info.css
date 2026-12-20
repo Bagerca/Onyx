@@ -12,11 +12,12 @@ reduced-motion и планшетное выравнивание.
 Разделители соавторов и «Ft.» — серые: зелёные только имена.
 Токены --pv-title-fade / --pv-meta-ink / --pv-meta-halo приходят
 с .pv-root (player-screen.css) по наследованию.
-НОВОЕ (ПК ≥1024px): типографика правой половины крупнее —
-заголовок от --pv-title-size (токен сцены), авторство и чипы
-подняты на ступень, чтобы колонка управления читалась с
-дистанции монитора. Бегущая строка продолжает работать:
-title.js меряет фактическую ширину после догрузки шрифтов.
+ПК (≥1024px): типографика крупнее И блок центрируется внутри
+своей правой половины (наследует центрирование от .pv-info).
+Планшет (760–1023) остаётся левоориентированным — там колонка
+узкая и читается как список. Бегущая/переполненная строка
+сохраняет text-align:start своей парой классов — центрирование
+её не ломает, замер title.js от выравнивания не зависит.
 ============================================================ */
 .pv-info {
 display: flex;
@@ -145,10 +146,11 @@ white-space: nowrap;
 .pv-info { align-items: flex-start; text-align: left; }
 .pv-tags { justify-content: flex-start; }
 }
-/* - ПК (≥1024px): крупная типографика правой половины - */
+/* - ПК (≥1024px): крупная типографика + центрирование в своей половине - */
 @media (min-width: 1024px) {
+.pv-info { align-items: center; text-align: center; }
+.pv-tags { justify-content: center; margin-top: var(--space-3); gap: var(--space-3); }
 .pv-title { font-size: var(--pv-title-size, var(--fs-2xl)); }
 .pv-artist { font-size: var(--fs-l); }
-.pv-tags { margin-top: var(--space-3); gap: var(--space-3); }
 .pv-tag { font-size: var(--fs-s); padding: 6px 14px; }
 }

@@ -1,20 +1,26 @@
 // js/components/player/urlCache.js
 /* ============================================================
 ONYX · Кэш blob-URL плеера по ВЕРСИИ файла (id:mtime:size).
-Вынесено из components/player.js без изменения поведения.
 Зачем ключ по версии: File от showDirectoryPicker — ленивая
 ссылка на диск со снапшотом mtime/size; после перезаписи файла
 (редактор тегов, обрезка) старый URL становится нечитаемым, а
 ключ по одному id не менялся → трек переставал играть.
-Гарантии (перенесены 1:1):
+
+Гарантии:
 · живой источник (<audio src>) НИКОГДА не отзывается — за это
   отвечает хук getLiveSrc(), владелец audio — html5Engine;
 · LRU на URL_CAP=30 не вытесняет текущий трек;
-· invalidate(id) снимает ВСЕ версии трека; clear() additionally
-  просит фасад забыть незавершённое восстановление (onClear);
-· dropStale(id, keepKey) — точечная чистка устаревших версий
-  (подписка фасада на library).
-Политика восстановления источника живёт в фасаде, не здесь.
+· invalidate(id) снимает ВСЕ версии трека; clear() просит фасад
+  забыть незавершённое восстановление (onClear);
+· dropStale(id, keepKey) — точечная чистка устаревших версий.
+
+ИЗМЕНЕНО (утечка при перечитывании после правки тегов): раньше
+URL живого <audio> пропускался revoke, но запись из кэша всё равно
+удалялась — отзываться было уже некому, и каждая связка
+«сохранил теги → reloadCurrent» оставляла мёртвый blob навсегда.
+Теперь такой URL уходит в pendingRevoke и отзывается на следующей
+операции кэша, как только перестал быть живым источником. Инвариант
+«живой src не трогаем» сохранён дословно.
 ============================================================ */
 import store from '../../store.js';
 import fileService from '../../services/fileService.js';
@@ -29,21 +35,43 @@ const P = () => store.get().player;
  */
 export function createUrlCache({ getLiveSrc, onClear = () => {} }) {
   const cache = new Map();          // `${id}:${mtime}:${size}` → { url, id }
+  const pendingRevoke = new Set();  // были живыми в момент invalidate — ждём смены src
 
   function keyOf(track) {
     return `${track.id}:${track.mtime || 0}:${track.size || 0}`;
   }
 
+  function liveSrc() {
+    try { return getLiveSrc(); } catch (_) { return null; }
+  }
+
+  function hardRevoke(url) {
+    pendingRevoke.delete(url);
+    try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+  }
+
   function revoke(url) {
     if (!url || !url.startsWith('blob:')) return;
-    let live = null;
-    try { live = getLiveSrc(); } catch (_) { /* noop */ }
-    if (url === live) return;       // живой источник не трогаем
-    try { URL.revokeObjectURL(url); } catch (_) { /* noop */ }
+    if (url === liveSrc()) { pendingRevoke.add(url); return; }   // живой источник не трогаем
+    hardRevoke(url);
+  }
+
+  /* Всё, что перестало быть живым источником, добираем здесь. */
+  function sweepPending() {
+    if (!pendingRevoke.size) return;
+    const live = liveSrc();
+    let n = 0;
+    for (const url of [...pendingRevoke]) {
+      if (url === live) continue;
+      hardRevoke(url);
+      n++;
+    }
+    if (n) console.log('[Player] отозваны устаревшие blob-URL после смены источника:', n);
   }
 
   /** Все версии трека вон из кэша (файл изменился / переименован). */
   function invalidate(id) {
+    sweepPending();
     if (!id) return 0;
     let n = 0;
     for (const [key, rec] of [...cache]) {
@@ -59,6 +87,7 @@ export function createUrlCache({ getLiveSrc, onClear = () => {} }) {
   function clear() {
     for (const rec of cache.values()) revoke(rec.url);
     cache.clear();
+    sweepPending();
     try { onClear(); } catch (e) { console.warn('[Player] cache onClear', e && e.message); }
   }
 
@@ -76,6 +105,7 @@ export function createUrlCache({ getLiveSrc, onClear = () => {} }) {
 
   /** Устаревшие версии этого же трека, кроме актуальной. */
   function dropStale(id, keepKey) {
+    sweepPending();
     if (!id) return 0;
     let n = 0;
     for (const [k, rec] of cache) {
@@ -85,6 +115,7 @@ export function createUrlCache({ getLiveSrc, onClear = () => {} }) {
   }
 
   async function urlFor(track) {
+    sweepPending();
     const key = keyOf(track);
     const hit = cache.get(key);
     if (hit) {
@@ -100,7 +131,11 @@ export function createUrlCache({ getLiveSrc, onClear = () => {} }) {
   }
 
   // TODO: Future Enhancement — pin URL текущей очереди против вытеснения.
-  return { keyOf, urlFor, invalidate, clear, dropStale, size: () => cache.size };
+  return {
+    keyOf, urlFor, invalidate, clear, dropStale,
+    size: () => cache.size,
+    pending: () => pendingRevoke.size,
+  };
 }
 
 export default { createUrlCache };

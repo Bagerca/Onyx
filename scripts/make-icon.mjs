@@ -1,13 +1,18 @@
 /* ============================================================
 ONYX · Генератор иконок приложения без зависимостей.
 Чистый PNG-энкодер (zlib + CRC32) рисует фирменный знак.
-НОВОЕ: кроме assets/logo.png скрипт собирает полный набор
-launcher-иконок в native-res/ (источник правды для res/):
-· mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher.png — legacy (API 23–25):
-  тёмный фулл-блид + знак, суперсэмплинг 4×4;
-· ic_launcher_round.png — то же с круглой маской (прозрачные углы);
-· adaptive-иконки (API 26+) — статические XML в native-res/
-  (mipmap-anydpi-v26 + drawable/ic_onyx_launcher_bg/fg), не генерятся.
+
+НЕЙТРАЛЬНЫЙ ЗНАК ВМЕСТО НЕОНА.
+Растровые launcher-иконки (legacy API 23–25 и маски лаунчеров)
+больше не зашивают цвет конкретной темы: знак рисуется светлым
+графитом (токен text-1 тёмной палитры) на тёмном поле. Так иконка
+не спорит ни с графитовым Onyx Adaptive, ни с неоновым Onyx Green.
+На Android 13+ цвет приходит от системы: adaptive-иконка несёт
+monochrome-слой (native-res/mipmap-anydpi-v26), который лаунчер
+тонирует палитрой обоев вместе со всеми остальными иконками.
+Внутри приложения знак красится темой (сплэш, лоадер, «О приложении»,
+favicon — utils/brandIcon.js).
+
 Сгенерированные PNG в .gitignore: CI собирает их через npm run native
 (make-icon → native-assets), workflow менять не нужно.
 Запуск: npm run icon (или npm run native — включает этот шаг).
@@ -16,8 +21,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const GREEN = [57, 255, 20];   // --accent-neon
-const DARK = [10, 10, 11];     // --bg
+const MARK = [244, 244, 245];   // нейтральный знак (text-1 тёмной палитры)
+const DARK = [10, 10, 11];      // поле (bg)
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -75,9 +80,9 @@ function renderIcon(size, { background = 'none', markFraction = 0.75, samples = 
       let r = DARK[0], g = DARK[1], b = DARK[2], a = covBg;
       if (covOut > 0) {
         const kk = covIn / covOut;
-        const mr = GREEN[0] * (1 - kk) + DARK[0] * kk;
-        const mg = GREEN[1] * (1 - kk) + DARK[1] * kk;
-        const mb = GREEN[2] * (1 - kk) + DARK[2] * kk;
+        const mr = MARK[0] * (1 - kk) + DARK[0] * kk;
+        const mg = MARK[1] * (1 - kk) + DARK[1] * kk;
+        const mb = MARK[2] * (1 - kk) + DARK[2] * kk;
         const outA = covOut + a * (1 - covOut);
         r = (mr * covOut + r * a * (1 - covOut)) / outA;
         g = (mg * covOut + g * a * (1 - covOut)) / outA;
@@ -106,6 +111,7 @@ function encodePng(size, raw) {
 }
 
 const root = process.cwd();
+
 function write(rel, buf) {
   const p = path.join(root, rel);
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -114,7 +120,7 @@ function write(rel, buf) {
 }
 
 try {
-  /* 1. Исходник 1024 — вид прежний (прозрачные углы), для брендинга/assets. */
+  /* 1. Исходник 1024 — прозрачные углы, для брендинга/assets. */
   write(path.join('assets', 'logo.png'), encodePng(1024, renderIcon(1024, { background: 'none', markFraction: 0.75, samples: 2 })));
 
   /* 2. Legacy launcher-иконки всех плотностей (API 23–25 и маски лаунчеров). */
@@ -126,6 +132,7 @@ try {
       encodePng(size, renderIcon(size, { background: 'circle', markFraction: 0.62, samples: 4 })));
   }
   console.log('[icon] adaptive (API 26+): статические XML native-res/mipmap-anydpi-v26 + drawable/ic_onyx_launcher_*');
+  console.log('[icon] знак нейтральный; цвет на Android 13+ даёт monochrome-слой (тематические иконки)');
   console.log('[icon] дальше: npm run native → копирование native-res в android/app/src/main/res');
 } catch (e) {
   console.error('[icon] генерация не удалась:', e);

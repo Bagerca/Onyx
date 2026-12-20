@@ -4,8 +4,27 @@ ONYX · Редактор тегов v2.
 меняется прямо там. Чипы квадратные со скруглением, меню только
 одно открытое. Прокрутка и нижняя панель в палитре приложения.
 Все цвета — из токенов variables.css.
-НОВОЕ: подсказки чип-инпута открываются по фокусу и несут
-аватарку (.edc-opt-cover) — артист/альбом или плейсхолдер.
+Подсказки чип-инпута открываются по фокусу и несут аватарку
+(.edc-opt-cover) — артист/альбом или плейсхолдер.
+
+ФИКС «ЩЕЛИ ПО БОКАМ ПАНЕЛИ СОХРАНЕНИЯ»:
+корень экрана несёт класс .view, а он даёт горизонтальный
+padding (var(--space-4), на ≥720px — var(--space-6)). Из-за этого
+липкая панель .ed-savebar не доходила до краёв: по бокам были
+видны полосы фона приложения, а её border-top обрывался.
+Теперь экран FULL-BLEED: у .view.ed горизонтальный padding снят
+(селектор с двойной спецификой — перебивает и планшетное правило
+из utilities.css), а отступы живут ВНУТРИ секций: шапка, скролл
+и панель берут var(--space-4). Контент выровнен с остальными
+экранами, панель и её верхняя граница идут от края до края.
+
+ФИКС ДВОЙНОГО safe-area: нижняя навигация уже несёт
+padding-bottom: var(--safe-b), поэтому панель его больше НЕ
+добавляет — под кнопкой не было нужды в лишней пустоте.
+
+ХОТБАР В РЕДАКТОРЕ: мини-плеер теперь виден здесь и поднят над
+панелью (--taskbar-h). Скролл резервирует под него место
+(--mini-inset), последняя карточка не уезжает под хотбар.
 ============================================================ */
 .ed {
 --ed-bg: var(--bg-1, var(--bg, Canvas));
@@ -20,13 +39,15 @@ min-height: 0;
 background: var(--ed-bg);
 color: var(--ed-text);
 }
+/* Full-bleed: снимаем боковой padding каркаса .view. */
+.view.ed { padding-left: 0; padding-right: 0; }
 /* - шапка - */
 .ed-head {
 flex: none;
 display: flex;
 align-items: center;
 gap: var(--space-2);
-padding: var(--space-3) var(--space-3) var(--space-2);
+padding: var(--space-3) var(--space-4) var(--space-2);
 min-width: 0;
 }
 .ed-head-meta { flex: 1; min-width: 0; }
@@ -57,7 +78,7 @@ box-shadow: var(--glow-accent);
 flex: 1; min-height: 0;
 overflow-y: auto; overflow-x: hidden;
 overscroll-behavior: contain;
-padding: 0 var(--space-3);
+padding: 0 var(--space-4) var(--mini-inset, 0px);
 display: flex; flex-direction: column; gap: var(--space-3);
 scrollbar-width: thin;
 scrollbar-color: var(--surface-3) transparent;
@@ -231,11 +252,11 @@ min-height: var(--tap);
 padding: var(--space-2);
 }
 .ed-mode small { font-size: var(--fs-xs); font-weight: 600; opacity: 0.7; }
-/* - нижняя панель сохранения - */
+/* - нижняя панель сохранения: от края до края, без двойного safe-b - */
 .ed-savebar {
 flex: none;
 display: flex; flex-direction: column; gap: var(--space-2);
-padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--safe-b, 0px));
+padding: var(--space-3) var(--space-4);
 border-top: 1px solid var(--border);
 background: color-mix(in srgb, var(--ed-card) 92%, transparent);
 backdrop-filter: blur(12px);
@@ -270,7 +291,7 @@ align-items: center; justify-content: center; gap: var(--space-3);
 padding: var(--space-5);
 }
 /* - слабые устройства и reduced motion - */
-[data-perf="low"] .ed-savebar { backdrop-filter: none; }
+[data-perf="low"] .ed-savebar { backdrop-filter: none; background: var(--ed-card); }
 @media (prefers-reduced-motion: reduce) {
 .ed-preview .track-cover, .edc-opt, .ed-progress i { transition: none; }
 }

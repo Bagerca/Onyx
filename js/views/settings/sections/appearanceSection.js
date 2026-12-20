@@ -1,9 +1,15 @@
 /* ============================================================
 ONYX · Секция «Оформление и язык»: плотность, тема, режим,
 язык. Язык объединён с оформлением — это всё «интерфейс».
-НОВОЕ (адаптивная тема): вторая карточка «Цвета треков» —
-счётчик окрашенных (авто/ручные) и кнопка «Подобрать цвета
-автоматически» одним нажатием на всю библиотеку.
+ТЕМА: список опций приходит из themes.js (порядок массива),
+первой стоит основная — Onyx Adaptive. Выбор пользователя
+помечается флагом settings.themeChosen: он выключает миграцию
+прежнего дефолта (правило живёт в инлайн-бутстрапе index.html),
+поэтому явно выбранная зелёная больше никогда не подменяется
+адаптивной при следующем запуске. applyTheme сразу перекрашивает
+и знак вкладки (utils/brandIcon.js).
+ЦВЕТА ТРЕКОВ: вторая карточка — счётчик окрашенных (авто/ручные)
+и кнопка «Подобрать цвета автоматически» на всю библиотеку.
 · прогресс ЛОКАЛЬНЫЙ (.scan-banner + progressBar width), как у
 массовой нормализации имён в healthView: Store.library.scan НЕ
 трогаем, иначе scanline соврал бы «Сканирование»;
@@ -44,7 +50,12 @@ const theme = selectRow({
 name: t('settings.theme'),
 options: THEMES.map(th => ({ value: th.id, label: t(th.nameKey) })),
 value: s().theme,
-onChange: v => { store.setSettings({ theme: v }); applyTheme(v, s().mode); }
+/* themeChosen: явный выбор — миграция дефолта больше не трогает тему. */
+onChange: v => {
+store.setSettings({ theme: v, themeChosen: true });
+applyTheme(v, s().mode);
+console.log('[Settings] тема выбрана явно:', v);
+}
 });
 const mode = segmentedRow({
 name: t('settings.mode'),
@@ -72,7 +83,7 @@ const runActions = actionsRow([
 ]);
 const runBtn = runActions.nodes[0].querySelector('button');
 /* Локальный баннер прогресса: классы .scan-banner/.scan-bar из
-shell.css, полоса в режиме width (их CSStransition на width). */
+shell.css, полоса в режиме width (их CSS-transition на width). */
 const banner = document.createElement('div');
 banner.className = 'scan-banner hidden';
 banner.innerHTML = `

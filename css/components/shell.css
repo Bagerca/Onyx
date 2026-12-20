@@ -4,6 +4,24 @@ ONYX · Компоненты / 5 · Оболочка приложения.
 (только иконки, ноль подсветки при удержании) и мини-плеер
 (overlay + кроссфейд при свайпе). Прогресс мини ведёт
 miniProgress.js через transform — здесь только геометрия.
+
+СПЛЭШ В ЦВЕТ ТЕМЫ.
+Знак и лоадер больше не берут отдельный «брендовый» неон:
+они красятся --accent / --accent-glow / --text-1 АКТИВНОГО скина,
+поэтому загрузочный экран графитовый в Onyx Adaptive и неоновый
+в Onyx Green, в светлом режиме — тёмный знак на светлом поле.
+Тему до первой покраски ставит инлайн-бутстрап в index.html.
+Композиция: аура темы (два радиальных стопа разных токенов) →
+два расходящихся кольца → знак с дыханием → вордмарк по буквам
+→ лоадер. Только transform/opacity; тиры и reduced-motion
+гасят движение ЯВНО (animation:none), иначе глобальное
+animation-duration:0.01ms превратило бы бесконечные циклы
+в мельтешение.
+
+ХОТБАР ПОДНИМАЕТСЯ НАД ПАНЕЛЬЮ ДЕЙСТВИЙ ЭКРАНА:
+bottom учитывает --taskbar-h (владелец — components/miniPlayer.js,
+панель помечается data-taskbar). Порядок снизу вверх:
+таб-бар → панель действий → хотбар → контент.
 ============================================================ */
 .scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3); }
 .scan-banner-top { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-s); font-weight: 700; min-width: 0; }
@@ -15,12 +33,48 @@ miniProgress.js через transform — здесь только геометр�
 .loader-squares i { width: 8px; height: 8px; border-radius: 3px; background: var(--accent); animation: lsq 0.9s var(--ease) infinite; }
 .loader-squares i:nth-child(2) { animation-delay: 0.15s; } .loader-squares i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes lsq { 0%, 100% { transform: translateY(0); opacity: 0.4; } 50% { transform: translateY(-7px); opacity: 1; } }
-.splash { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); transition: opacity var(--motion-slow) var(--ease); }
+/* --- Сплэш: целиком в токенах активной темы --- */
+.splash { position: fixed; inset: 0; z-index: 100; background: var(--bg); overflow: hidden;
+display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5);
+transition: opacity var(--motion-slow) var(--ease); }
 .splash.is-done { opacity: 0; pointer-events: none; }
-.splash-mark { width: 64px; height: 64px; border-radius: var(--radius-l); background: var(--accent); box-shadow: 0 0 50px var(--accent-glow); position: relative; animation: splash-pulse 1.4s var(--ease) infinite; }
+.splash-aura { position: absolute; inset: -25%; pointer-events: none;
+background:
+radial-gradient(38% 30% at 50% 40%, var(--accent-soft), transparent 70%),
+radial-gradient(30% 26% at 50% 64%, var(--accent-glow), transparent 72%);
+animation: splash-aura 5.4s var(--ease) infinite alternate; will-change: transform, opacity; }
+@keyframes splash-aura { from { transform: scale(0.94); opacity: 0.5; } to { transform: scale(1.06); opacity: 1; } }
+.splash-badge { position: relative; display: grid; place-items: center; }
+.splash-ring { position: absolute; inset: -12px; border-radius: calc(var(--radius-l) + 10px);
+border: 1px solid var(--accent); opacity: 0; pointer-events: none;
+animation: splash-ring 2.6s var(--ease) infinite; will-change: transform, opacity; }
+.splash-ring-2 { animation-delay: 1.3s; }
+@keyframes splash-ring { 0% { opacity: 0.5; transform: scale(1); } 70% { opacity: 0; transform: scale(1.75); } 100% { opacity: 0; transform: scale(1.75); } }
+.splash-mark { position: relative; width: 64px; height: 64px; border-radius: var(--radius-l);
+background: var(--accent); box-shadow: 0 0 50px var(--accent-glow);
+animation: splash-pulse 1.4s var(--ease) infinite; }
 .splash-mark::after { content: ''; position: absolute; inset: 18px; border-radius: var(--radius-s); background: var(--bg); }
-.splash-word { font-family: var(--font-display); font-weight: 900; font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; }
+.splash-word { position: relative; display: flex; font-family: var(--font-display); font-weight: 900;
+font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; color: var(--text-1); }
+.splash-word span { animation: splash-letter 0.55s var(--ease) backwards; }
+.splash-word span:nth-child(1) { animation-delay: 0.04s; }
+.splash-word span:nth-child(2) { animation-delay: 0.12s; }
+.splash-word span:nth-child(3) { animation-delay: 0.20s; }
+.splash-word span:nth-child(4) { animation-delay: 0.28s; }
+@keyframes splash-letter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes splash-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+[data-perf="low"] .splash-aura,
+[data-perf="low"] .splash-ring,
+[data-perf="low"] .splash-mark,
+[data-perf="low"] .splash-word span,
+[data-perf="low"] .loader-squares i { animation: none; }
+[data-perf="low"] .splash-ring { opacity: 0.16; }
+[data-perf="low"] .splash-mark { box-shadow: 0 0 22px var(--accent-glow); }
+@media (prefers-reduced-motion: reduce) {
+.splash-aura, .splash-ring, .splash-mark, .splash-word span, .loader-squares i { animation: none; }
+.splash-ring { opacity: 0.14; }
+.splash-ring-2 { display: none; }
+}
 /* ============================================================
 НИЖНЯЯ НАВИГАЦИЯ · только иконки.
 Ни тап-хайлайта, ни выделения текста, ни callout при удержании:
@@ -57,10 +111,12 @@ transition: opacity var(--motion-med) var(--ease), transform var(--motion-med) v
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius-s); }
 [data-perf="low"] .nav-item::after { display: none; }
 /* --- Мини-плеер: overlay + чистый кроссфейд при свайпе --- */
-.miniplayer { position: absolute; left: var(--space-3); right: var(--space-3); bottom: calc(var(--nav-h) + var(--safe-b) + var(--space-2));
+.miniplayer { position: absolute; left: var(--space-3); right: var(--space-3);
+bottom: calc(var(--nav-h) + var(--safe-b) + var(--space-2) + var(--taskbar-h, 0px));
 height: var(--mini-h); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-l);
 display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1) 0 var(--space-2); cursor: pointer; overflow: hidden; z-index: 30;
-box-shadow: var(--shadow-2); animation: mini-in var(--motion-med) var(--ease); touch-action: none; will-change: transform, opacity; min-width: 0; }
+box-shadow: var(--shadow-2); animation: mini-in var(--motion-med) var(--ease); touch-action: none; will-change: transform, opacity; min-width: 0;
+transition: bottom var(--motion-med) var(--ease); }
 .miniplayer.is-dragging { cursor: grabbing; }
 .miniplayer.is-armed { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger), var(--shadow-2); }
 @keyframes mini-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
