@@ -1,30 +1,38 @@
 /* ============================================================
 ONYX · Редактор тегов v2.
 Верхняя карточка — живая ячейка библиотеки (trackRow), обложка
-меняется прямо там. Чипы квадратные со скруглением, меню только
-одно открытое. Прокрутка и нижняя панель в палитре приложения.
+меняется прямо там. Прокрутка и нижняя панель в палитре приложения.
 Все цвета — из токенов variables.css.
-Подсказки чип-инпута открываются по фокусу и несут аватарку
-(.edc-opt-cover) — артист/альбом или плейсхолдер.
 
-ФИКС «ЩЕЛИ ПО БОКАМ ПАНЕЛИ СОХРАНЕНИЯ»:
-корень экрана несёт класс .view, а он даёт горизонтальный
-padding (var(--space-4), на ≥720px — var(--space-6)). Из-за этого
-липкая панель .ed-savebar не доходила до краёв: по бокам были
-видны полосы фона приложения, а её border-top обрывался.
-Теперь экран FULL-BLEED: у .view.ed горизонтальный padding снят
-(селектор с двойной спецификой — перебивает и планшетное правило
-из utilities.css), а отступы живут ВНУТРИ секций: шапка, скролл
-и панель берут var(--space-4). Контент выровнен с остальными
-экранами, панель и её верхняя граница идут от края до края.
+ЧИПЫ С АВАТАРКАМИ.
+Выбранный автор/альбом несёт арт (тот же конвейер, что у
+подсказок меню) и разделён на ДВЕ настоящие кнопки —
+.edc-chip-main (тап = копировать имя, галочка-вспышка поверх)
+и .edc-chip-rm (убрать). Прежние общие селекторы
+.edc-chip span / .edc-chip button заменены адресными: они
+красили любую кнопку под 22px и ломали бы новую структуру.
+data-rm сохранён — на нём висит удаление в chipInput.js.
 
-ФИКС ДВОЙНОГО safe-area: нижняя навигация уже несёт
-padding-bottom: var(--safe-b), поэтому панель его больше НЕ
-добавляет — под кнопкой не было нужды в лишней пустоте.
+ФОРМА АВАТАРА: КВАДРАТ СО СКРУГЛЕНИЕМ, НЕ КРУГ.
+Язык форм проекта — скруглённые квадраты без кругов (см.
+utils/icons.js, .track-cover, .edc-opt-cover). Аватар чипа
+получил border-radius:50% и выбивался из ряда: рядом с
+квадратной обложкой превью и квадратными аватарами подсказок
+он читался как чужой элемент. Теперь .edc-chip-cover берёт
+calc(var(--radius-s) - 2px) — та же пропорция скругления, что
+у 30-пиксельного .edc-opt-cover, только на габарите 22px;
+картинка наследует радиус, чтобы композиторный слой не рисовал
+квадрат поверх скруглённого клипа. Крестик удаления тоже стал
+скруглённым квадратом: круг вплотную к квадратному аватару
+разрывал форму чипа.
 
-ХОТБАР В РЕДАКТОРЕ: мини-плеер теперь виден здесь и поднят над
-панелью (--taskbar-h). Скролл резервирует под него место
-(--mini-inset), последняя карточка не уезжает под хотбар.
+ЭКРАН FULL-BLEED: у .view.ed горизонтальный padding снят
+(селектор с двойной спецификой перебивает и планшетное правило
+из utilities.css), отступы живут ВНУТРИ секций — шапка, скролл
+и панель берут var(--space-4). Панель «Сохранить» и её верхняя
+граница идут от края до края, без щелей по бокам; двойной
+safe-area убран (низ уже несёт padding-bottom у таб-бара).
+Скролл резервирует место под хотбар (--mini-inset).
 ============================================================ */
 .ed {
 --ed-bg: var(--bg-1, var(--bg, Canvas));
@@ -141,7 +149,7 @@ outline-offset: 3px;
 .ed-cover-badge {
 position: absolute; right: -5px; bottom: -5px;
 width: 22px; height: 22px;
-border-radius: 50%;
+border-radius: var(--radius-s);
 background: var(--accent);
 color: var(--on-accent);
 display: flex; align-items: center; justify-content: center;
@@ -163,11 +171,12 @@ cursor: text;
 transition: border-color var(--motion-fast);
 }
 .edc-box:focus-within { border-color: var(--accent); }
+/* Чип = арт + имя (тап копирует) + крестик (убрать). */
 .edc-chip {
-display: inline-flex; align-items: center; gap: 4px;
+display: inline-flex; align-items: center; gap: 2px;
 max-width: 100%;
-min-height: 28px;
-padding: 0 6px 0 10px;
+min-height: 32px;
+padding: 2px 3px 2px 2px;
 background: var(--accent-soft);
 border: 1px solid var(--accent);
 border-radius: var(--radius-s);
@@ -175,16 +184,67 @@ color: var(--accent);
 font-size: var(--fs-s);
 font-weight: 700;
 }
-.edc-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.edc-chip button {
+.edc-chip-main {
+position: relative;
+display: inline-flex; align-items: center; gap: 6px;
+min-width: 0; min-height: 26px;
+padding: 0 6px 0 2px;
+border-radius: calc(var(--radius-s) - 2px);
+color: inherit; font: inherit;
+cursor: pointer;
+-webkit-tap-highlight-color: transparent;
+transition: background var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease);
+}
+@media (hover: hover) {
+.edc-chip-main:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+}
+.edc-chip-main:active { transform: scale(0.96); background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.edc-chip-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Аватар чипа: КВАДРАТ со скруглением, как .edc-opt-cover и
+.track-cover — пропорция радиуса та же, габарит меньше. */
+.edc-chip-cover {
 flex: none;
 width: 22px; height: 22px;
+border-radius: calc(var(--radius-s) - 2px);
+overflow: hidden;
+background: var(--surface-3);
+border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 display: flex; align-items: center; justify-content: center;
-border-radius: 50%;
-color: inherit;
+color: var(--accent);
 }
-.edc-chip button:hover { background: var(--accent); color: var(--on-accent); }
-.edc-chip button svg { width: 12px; height: 12px; }
+.edc-chip-cover img {
+width: 100%; height: 100%;
+object-fit: cover; display: block;
+border-radius: inherit;
+}
+.edc-chip-cover svg { width: 12px; height: 12px; }
+.edc-chip-cover.has-art { border-color: var(--accent); }
+.edc-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Галочка-вспышка после копирования — поверх имени, без сдвига раскладки. */
+.edc-chip-done {
+position: absolute; inset: 0;
+display: flex; align-items: center; justify-content: center;
+border-radius: inherit;
+background: var(--accent);
+color: var(--on-accent);
+opacity: 0;
+pointer-events: none;
+transition: opacity var(--motion-fast) var(--ease);
+}
+.edc-chip-done svg { width: 14px; height: 14px; }
+.edc-chip-main.is-copied .edc-chip-done { opacity: 1; }
+/* Крестик — скруглённый квадрат, форма чипа не рвётся. */
+.edc-chip-rm {
+flex: none;
+width: 24px; height: 24px;
+display: flex; align-items: center; justify-content: center;
+border-radius: calc(var(--radius-s) - 2px);
+color: inherit;
+transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+.edc-chip-rm:hover { background: var(--accent); color: var(--on-accent); }
+.edc-chip-rm:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.edc-chip-rm svg { width: 12px; height: 12px; }
 .edc-input {
 flex: 1; min-width: 90px;
 border: none; background: transparent; outline: none;
@@ -231,7 +291,7 @@ overflow: hidden;
 display: flex; align-items: center; justify-content: center;
 color: var(--text-3);
 }
-.edc-opt-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.edc-opt-cover img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .edc-opt-cover svg { width: 16px; height: 16px; }
 .edc-opt.is-active .edc-opt-cover, .edc-opt:hover .edc-opt-cover { color: var(--accent); border-color: var(--accent); }
 .edc-opt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -293,5 +353,7 @@ padding: var(--space-5);
 /* - слабые устройства и reduced motion - */
 [data-perf="low"] .ed-savebar { backdrop-filter: none; background: var(--ed-card); }
 @media (prefers-reduced-motion: reduce) {
-.ed-preview .track-cover, .edc-opt, .ed-progress i { transition: none; }
+.ed-preview .track-cover, .edc-opt, .ed-progress i,
+.edc-chip-main, .edc-chip-rm, .edc-chip-done { transition: none; }
+.edc-chip-main:active { transform: none; }
 }

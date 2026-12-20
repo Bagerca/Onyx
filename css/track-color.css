@@ -1,49 +1,172 @@
 /* ============================================================
 ONYX · Адаптивная тема: карточка «Цвет трека» (редактор) и
 модалка-пипетка (components/colorPicker.js).
-Все цвета/размеры — токены variables.css; фон свотча — инлайн
-(это ДАННЫЕ цвета трека, как src обложки, а не палитра UI).
+Все цвета/размеры — токены variables.css; фон свотча/оттенка —
+инлайн (это ДАННЫЕ цвета трека, как src обложки, а не палитра UI).
 Тач-цели ≥ --tap-s, анимации только transform/opacity/background,
 тиры [data-perf] и prefers-reduced-motion гасят декор.
+
+КАРТОЧКА ЦВЕТА v2.
+Композиция вместо трёх несвязанных рядов:
+· .tcz-hero — крупный свотч-кнопка + HEX-ридаут + бейдж источника
+  + ЖИВОЕ ПРЕВЬЮ мини-плеера;
+· .tcz-preview — остров акцента: colorZone ставит на него те же
+  пять скоуп-переменных, что и экран «Сейчас играет»
+  (utils/accentPalette.applyAccentVars), поэтому play-круг,
+  полоса и разделители авторства красятся ровно как в плеере;
+· .tcz-tones — лента оттенков (тап применяет), активный обведён;
+· .tcz-field — ОДНО поле: инпут + кнопка-галочка внутри рамки,
+  фокус-ринг на контейнере, ошибка тоже на контейнере;
+· .tcz-note — спокойная плашка предупреждения с иконкой.
+.is-draft markит набранный, но ещё не применённый цвет: кнопка
+применения мягко дышит, пока цвет не сохранён.
 ============================================================ */
 /* --- Карточка цвета в редакторе (.tcz) --- */
 .tcz { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.tcz-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.tcz-hero { display: flex; align-items: stretch; gap: var(--space-3); min-width: 0; }
 .tcz-swatch {
-width: var(--tap); height: var(--tap); flex: none;
-border-radius: var(--radius-m); border: 1px solid var(--border-strong);
+position: relative; flex: none;
+width: clamp(64px, 18vw, 78px); height: clamp(64px, 18vw, 78px);
+border-radius: var(--radius-m);
+border: 1px solid var(--border-strong);
 background: var(--surface-3);
-display: grid; place-items: center; color: var(--text-3);
+display: grid; place-items: center;
+overflow: hidden; cursor: pointer;
 box-shadow: var(--shadow-1);
-transition: background var(--motion-fast) var(--ease);
+-webkit-tap-highlight-color: transparent;
+transition: transform var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
 }
-.tcz-swatch svg { width: 45%; height: 45%; }
-.tcz-swatch:not(.is-empty) svg { display: none; }
-.tcz-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tcz-swatch:hover { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-1); }
+.tcz-swatch:active { transform: scale(0.96); }
+.tcz-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tcz-swatch[disabled] { opacity: 0.5; pointer-events: none; }
+.tcz-swatch.is-empty { border-style: dashed; }
+.tcz-swatch-ic { display: grid; place-items: center; color: var(--text-3); }
+.tcz-swatch-ic svg { width: 26px; height: 26px; }
+.tcz-swatch:not(.is-empty) .tcz-swatch-ic { display: none; }
+.tcz-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--space-2); }
+.tcz-line { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
 .tcz-hex {
 font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-font-size: var(--fs-m); font-weight: 800; letter-spacing: 0.04em;
-color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+font-size: var(--fs-l); font-weight: 800; letter-spacing: 0.05em;
+color: var(--text-1);
+overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tcz-src {
-align-self: flex-start; display: inline-flex; align-items: center;
+flex: none; display: inline-flex; align-items: center;
 font-size: var(--fs-xs); font-weight: 700; color: var(--text-2);
 background: var(--surface-1); border: 1px solid var(--border);
 border-radius: var(--radius-s); padding: 3px 8px; max-width: 100%;
+overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.tcz-src span, .tcz-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcz-src.is-manual { color: var(--accent); border-color: var(--accent); }
-.tcz-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.tcz-actions .btn { flex: 0 1 auto; }
-.tcz-field { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.tcz-input {
-flex: 1 1 120px; min-width: 0; max-width: 180px;
-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-text-transform: uppercase; letter-spacing: 0.05em;
+/* --- Живое превью акцента (скоуп-остров, как в плеере) --- */
+.tcz-preview {
+display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+padding: var(--space-2);
+border-radius: var(--radius-m);
+background: var(--surface-1);
+border: 1px solid var(--border);
+transition: border-color var(--motion-fast) var(--ease);
 }
-.tcz-input.is-invalid { border-color: var(--danger); }
-.tcz-input.is-invalid:focus { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
-.tcz-note { margin: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--warning); }
+.tcz-preview.is-tinted { border-color: var(--accent-soft); }
+.tcz-preview-play {
+flex: none; width: 28px; height: 28px; border-radius: 50%;
+display: grid; place-items: center;
+background: var(--accent); color: var(--on-accent);
+box-shadow: 0 0 10px var(--accent-glow);
+}
+.tcz-preview-play svg { width: 12px; height: 12px; }
+.tcz-preview-bar {
+flex: none; width: clamp(40px, 12vw, 68px); height: 4px;
+border-radius: 999px; background: var(--surface-3); overflow: hidden;
+}
+.tcz-preview-bar i {
+display: block; height: 100%; width: 42%;
+border-radius: 999px; background: var(--accent);
+box-shadow: 0 0 8px var(--accent-glow);
+}
+.tcz-preview-credits {
+flex: 1; min-width: 0;
+font-size: var(--fs-xs); color: var(--text-2);
+overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tcz-preview-cap { font-size: var(--fs-xs); color: var(--text-3); }
+/* --- Лента оттенков --- */
+.tcz-tones { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.tcz-tones-label {
+flex: none; font-size: var(--fs-xs); font-weight: 700;
+letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3);
+}
+.tcz-tones-row { display: flex; gap: 6px; flex: 1; min-width: 0; }
+.tcz-tone {
+flex: 1 1 0; min-width: 0; height: var(--tap-s);
+border-radius: var(--radius-s);
+border: 1px solid var(--border-strong);
+cursor: pointer; -webkit-tap-highlight-color: transparent;
+transition: transform var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
+}
+.tcz-tone:hover { transform: translateY(-2px); }
+.tcz-tone:active { transform: scale(0.94); }
+.tcz-tone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tcz-tone.is-active { box-shadow: 0 0 0 2px var(--text-1); }
+/* --- Действия: равные кнопки одной сеткой --- */
+.tcz-actions {
+display: grid;
+grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+gap: var(--space-2);
+}
+.tcz-actions .btn { min-width: 0; }
+/* --- HEX: одно поле с кнопкой внутри --- */
+.tcz-field {
+display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+min-height: var(--field-h);
+padding: 0 4px 0 var(--space-3);
+background: var(--surface-1);
+border: 1px solid var(--border);
+border-radius: var(--radius-m);
+transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
+}
+.tcz-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tcz-field.is-invalid { border-color: var(--danger); }
+.tcz-field.is-invalid:focus-within { box-shadow: 0 0 0 3px var(--danger-soft); }
+.tcz-input {
+flex: 1; min-width: 0;
+height: calc(var(--field-h) - 2px);
+border: 0; background: transparent; outline: none; padding: 0;
+color: var(--text-1);
+font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+font-size: var(--fs-m); font-weight: 700;
+text-transform: uppercase; letter-spacing: 0.06em;
+}
+.tcz-input::placeholder { color: var(--text-3); font-weight: 600; }
+.tcz-apply {
+flex: none; width: var(--tap-s); height: var(--tap-s);
+border-radius: var(--radius-s);
+display: grid; place-items: center;
+background: var(--accent); color: var(--on-accent);
+cursor: pointer; -webkit-tap-highlight-color: transparent;
+transition: transform var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease);
+}
+.tcz-apply svg { width: var(--icon-s); height: var(--icon-s); }
+.tcz-apply:active { transform: scale(0.92); }
+.tcz-apply:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tcz-apply[disabled] { opacity: 0.45; pointer-events: none; }
+/* Набранный, но не применённый цвет — кнопка мягко зовёт нажать. */
+.tcz.is-draft .tcz-apply { animation: tcz-call 1.8s var(--ease) infinite; }
+@keyframes tcz-call {
+0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 var(--accent-glow); }
+50% { transform: scale(1.06); box-shadow: 0 0 0 5px var(--accent-soft); }
+}
+/* --- Предупреждение: спокойная плашка, не голый оранжевый текст --- */
+.tcz-note {
+display: flex; align-items: flex-start; gap: var(--space-2);
+margin: 0; padding: var(--space-2) var(--space-3);
+border-radius: var(--radius-s);
+background: var(--warning-soft); color: var(--warning);
+font-size: var(--fs-xs); line-height: 1.5;
+}
+.tcz-note svg { flex: none; width: var(--icon-s); height: var(--icon-s); margin-top: 1px; }
 /* --- Модалка-пипетка (.cpick) --- */
 .cpick { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .cpick-stage { position: relative; min-width: 0; text-align: center; }
@@ -78,7 +201,17 @@ font-size: var(--fs-m); font-weight: 800; letter-spacing: 0.04em;
 .cpick .form-hint { margin: 0; }
 /* --- Тиры и reduced-motion --- */
 [data-perf="low"] .tcz-swatch { box-shadow: none; }
+[data-perf="low"] .tcz-preview-play,
+[data-perf="low"] .tcz-preview-bar i { box-shadow: none; }
+[data-perf="low"] .tcz.is-draft .tcz-apply { animation: none; }
 [data-perf="low"] .cpick-dot { box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
-.tcz-swatch, .cpick-swatch { transition: none; }
+.tcz-swatch, .tcz-tone, .tcz-field, .tcz-apply, .tcz-preview,
+.cpick-swatch { transition: none; }
+.tcz.is-draft .tcz-apply { animation: none; }
+.tcz-swatch:active, .tcz-tone:active, .tcz-tone:hover, .tcz-apply:active { transform: none; }
+}
+@media (max-width: 380px) {
+.tcz-hero { gap: var(--space-2); }
+.tcz-tones-label { display: none; }
 }

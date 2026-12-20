@@ -1,3 +1,4 @@
+/* css/collections.css */
 /* ============================================================
 ONYX · Коллекции — альбомы + профили исполнителей.
 ФОН: симметричный оверскан, blur запечён в картинку
@@ -9,6 +10,11 @@ ONYX · Коллекции — альбомы + профили исполнит�
 ИСПОЛНИТЕЛЬ: БЕЗ задней пластины (.is-artist::before = none).
 АВАТАР ИСПОЛНИТЕЛЯ: квадрат со скруглением, пустой аватар —
 пунктирная тач-цель с бейджем copy.
+ИЗМЕНЕНО: ПИЛЮЛЯ ИМЕНИ ФАЙЛА (.col-avatar-file) УДАЛЕНА —
+дублировала тач-цель обложки. Копирование ожидаемого имени
+живёт на самой обложке: и в пунктирном пустом состоянии, и в
+merged-фолбэке с артом трека (бейдж copy поверх арта). Имя файла
+несёт title/aria-label обложки (artistView + artists.copyHintFile).
 ГОДЫ: на странице альбома не выводятся; на профиле их и не было.
 HOVER КАРТОЧКИ: без подъёма и без акцентной рамки.
 СТРОКИ: .col-row — ОДИН вид для альбома и профиля исполнителя.
@@ -27,36 +33,33 @@ HOVER КАРТОЧКИ: без подъёма и без акцентной ра�
 отклипованному содержимому и не обрезается собственным overflow.
 На экономном тире фильтр снимается, возвращается плотная
 text-shadow, помещающаяся в межстрочный интервал.
-ФИКС «ПЕРЕКЛЮЧАТЕЛЬ ВПЛОТНУЮ К СЕТКЕ»: зазор под сегментами
-«Альбомы / Исполнители» был равен обычному шагу сетки (12px) и
-на широком экране читался как отсутствие отступа — карточки
-липли к переключателю. Теперь зазор живёт в одном месте
-(--col-switch-gap на .col-modes) и течёт от вьюпорта: 16px на
-телефоне → 28px на десктопе. Скролл-контейнер добавляет только
-внутренний отступ сверху; когда показан чип активного поиска,
-он сам даёт зазор и внутренний отступ убирается — двойного
-отступа не бывает. Зазор гарантирован на любой прокрутке:
-margin находится ВНЕ скролл-бокса и не уезжает вместе с контентом.
+ФИКС «ЗАЗОР ПОД ПЕРЕКЛЮЧАТЕЛЕМ»: прежняя калибровка (16→28px
+плюс внутренний padding-top скролл-бокса) давала до ~36px
+пустоты на десктопе — втрое больше шага сетки, переключатель
+«отрывался» от карточек. Теперь зазор ОДИН и в ритме сетки:
+--col-switch-gap: clamp(8px, 1.2vw, 14px) на .col-modes;
+внутренний padding-top у .view-scroll убран — двойного
+источника нет. Дублирующий чип активного поиска удалён,
+поэтому зазор одинаков с поиском и без него. Зазор
+гарантирован на любой прокрутке: margin находится ВНЕ
+скролл-бокса и не уезжает вместе с контентом.
 НОВОЕ: ОБЪЕДИНЁННЫЕ ПРОФИЛИ (artistMergeService + mergeDialog).
 · герой .is-merged возвращает заднюю пластину (перебивает
-  .is-artist::before = none равной спецификой, правило НИЖЕ) и
-  несёт РЕАЛЬНЫЙ второй аватар (.col-hero-back) поверх пластины;
-  нет второго арта — честная пустая пластина, как у альбома;
+.is-artist::before = none равной спецификой, правило НИЖЕ) и
+несёт РЕАЛЬНЫЙ второй аватар (.col-hero-back) поверх пластины;
+нет второго арта — честная пустая пластина, как у альбома;
 · строка «также известен как: …» (.col-hero-aliases) под ролями;
 · карточка списка .is-duo: передний слот (.col-card-front) +
-  задний аватар/пластина (.col-card-back, rotate 4deg) + бейдж
-  числа профилей (.col-duo-badge). Обёртка duo — position:relative
-  и overflow:visible, иначе поворот задней пластины резался бы
-  overflow:hidden одиночной обложки. Все размеры — токены.
+задний аватар/пластина (.col-card-back, rotate 4deg) + бейдж
+числа профилей (.col-duo-badge). Обёртка duo — position:relative
+и overflow:visible, иначе поворот задней пластины резался бы
+overflow:hidden одиночной обложки. Все размеры — токены.
 ============================================================ */
 .col-modes {
---col-switch-gap: clamp(10px, 2vw, 28px);
+--col-switch-gap: clamp(8px, 1.2vw, 14px);
 margin-bottom: var(--col-switch-gap);
 flex: none;
 }
-/* Внутренний отступ первой строки карточек от кромки скролла. */
-.col-modes ~ .view-scroll { padding-top: var(--space-2); }
-.col-modes ~ .filter-chip:not(.hidden) ~ .view-scroll { padding-top: 0; }
 .col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
 .col-card { position: relative; display: flex; gap: var(--space-3); align-items: center; background: var(--surface-1);
 border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-3); cursor: pointer; min-width: 0;
@@ -125,11 +128,11 @@ background: var(--surface-2); border: 1px solid var(--border); transform: rotate
 /* Профиль исполнителя: задняя карточка убрана — аватар сам по себе */
 .col-hero-art.is-artist::before { content: none; }
 /* Объединённый профиль: пластина возвращается (правило ниже .is-artist
-   равной спецификы) + реальный второй аватар поверх неё. */
+равной спецификы) + реальный второй аватар поверх неё. */
 .col-hero-art.is-merged::before { content: ''; }
 .col-hero-art.is-merged .col-hero-cover { position: relative; z-index: 1; }
 /* Геометрия повторяет пластину (99%×100%, сдвиг 5%/5%); max-width:none
-   снимает глобальный img{max-width:100%}, иначе правый край резался бы. */
+снимает глобальный img{max-width:100%}, иначе правый край резался бы. */
 .col-hero-back { position: absolute; left: 5%; top: 5%; width: 99%; height: 100%; max-width: none;
 border-radius: var(--radius-l); border: 1px solid var(--border); object-fit: cover; object-position: center;
 transform: rotate(3deg); opacity: 0.9; z-index: 0; background: var(--surface-2); }
@@ -152,6 +155,8 @@ background: var(--surface-1); color: var(--text-3);
 transition: border-color var(--motion-fast), color var(--motion-fast), background var(--motion-fast); }
 .col-hero-cover.is-empty:hover, .col-hero-cover.is-empty:focus-visible { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); outline: none; }
 .col-hero-cover.is-empty:active { transform: scale(0.98); }
+/* Бейдж «нет файла-аватара»: и на пунктирном плейсхолдере, и поверх
+арта трека у объединённого профиля — тап по обложке копирует имя. */
 .col-cover-copy { position: absolute; right: 8px; bottom: 8px; width: var(--tap-s); height: var(--tap-s);
 border-radius: var(--radius-s); background: var(--surface-2); border: 1px solid var(--border-strong);
 display: flex; align-items: center; justify-content: center; color: var(--accent); pointer-events: none; }
@@ -169,15 +174,6 @@ filter: drop-shadow(0 0 10px var(--accent-glow)); }
 /* Алиасы объединённого профиля: «также известен как: …» */
 .col-hero-aliases { color: var(--text-2); font-size: var(--fs-s); font-weight: 600; max-width: 100%;
 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Пилюля с именем файла аватара: видна только пока аватара нет */
-.col-avatar-file { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap-s); max-width: 100%;
-padding: 0 var(--space-3); border-radius: var(--radius-s); border: 1px dashed var(--border-strong);
-background: var(--surface-1); color: var(--text-2); font-size: var(--fs-xs); font-weight: 700; cursor: pointer;
-transition: border-color var(--motion-fast), color var(--motion-fast), background var(--motion-fast); }
-.col-avatar-file span { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.col-avatar-file svg { width: var(--icon-s); height: var(--icon-s); color: var(--accent); flex: none; }
-.col-avatar-file:hover, .col-avatar-file:focus-visible { border-color: var(--accent); color: var(--text-1); background: var(--accent-soft); outline: none; }
 .col-meta-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; }
 .col-meta-chip { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 700; color: var(--text-2);
 background: color-mix(in srgb, var(--surface-1) 78%, transparent); border: 1px solid var(--border);

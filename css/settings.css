@@ -1,0 +1,50 @@
+/* css/settings.css */
+/* ============================================================
+ONYX · Экран настроек: шапка, шапки карточек с иконкой,
+инспектор иконок. Подключается ПОСЛЕ controls.css.
+Все цвета/размеры — токены variables.css + скины.
+Скроллбары инспектора/меню — в палитре приложения.
+============================================================ */
+.settings-head { padding-bottom: var(--space-2); }
+/* Шапка карточки с иконкой (sectionCard(title, icon)). */
+.card-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.card-head .card-title { margin-bottom: 0; }
+.card-ic { flex: none; width: var(--tap-s); height: var(--tap-s); display: flex; align-items: center; justify-content: center;
+border-radius: var(--radius-m); background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border); }
+.card-ic svg { width: var(--icon-s); height: var(--icon-s); }
+/* --- Инспектор иконок --- */
+.icon-insp { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.icon-insp-bar { display: flex; align-items: center; gap: var(--space-2); }
+.icon-insp-count { flex: none; font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--space-2);
+max-height: min(52dvh, 420px); overflow-y: auto; padding: var(--space-1);
+scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+.icon-grid::-webkit-scrollbar { width: 8px; }
+.icon-grid::-webkit-scrollbar-track { background: transparent; }
+.icon-grid::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--radius-s); }
+.icon-grid::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+.icon-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px;
+padding: var(--space-3) var(--space-2); border-radius: var(--radius-m); background: var(--surface-1);
+border: 1px solid var(--border); color: var(--text-2); cursor: pointer; min-width: 0;
+transition: border-color var(--motion-fast), background var(--motion-fast), transform var(--motion-fast) var(--ease); }
+.icon-tile:hover { border-color: var(--border-strong); background: var(--surface-2); color: var(--text-1); }
+.icon-tile:active { transform: scale(0.96); }
+.icon-tile:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.icon-tile-art { width: var(--tap-s); height: var(--tap-s); display: flex; align-items: center; justify-content: center; color: var(--accent); }
+.icon-tile-art svg { width: var(--icon); height: var(--icon); }
+.icon-tile-name { font-size: var(--fs-xs); font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-tile-file { font-size: var(--fs-xs); color: var(--text-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.icon-tile-done { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+border-radius: inherit; background: var(--accent); color: var(--on-accent); opacity: 0; pointer-events: none;
+transition: opacity var(--motion-fast) var(--ease); }
+.icon-tile-done svg { width: var(--icon); height: var(--icon); }
+.icon-tile.is-copied .icon-tile-done { opacity: 1; }
+.icon-insp-empty { padding: var(--space-4); text-align: center; color: var(--text-2); font-size: var(--fs-s); }
+[data-perf="low"] .icon-tile { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+.icon-tile, .icon-tile-done { transition: none; }
+.icon-tile:active { transform: none; }
+}
+@media (max-width: 360px) {
+.icon-grid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+}

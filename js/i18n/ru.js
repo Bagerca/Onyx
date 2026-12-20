@@ -3,29 +3,37 @@
 ONYX · Словарь RU.
 НОВОЕ: trimmer.extCopyFallback — смена контейнера без rename
 не трогает оригинал и сохраняет копию.
-НОВОЕ: player.locate* — кнопка «найти играющий трек» в мини-плеере:
-поиск в текущем списке, fallback в библиотеку, сброс поиска.
-НОВОЕ: eq.pulse* — интенсивность контурного пульса обложки
-(Спокойно / Обычно / Мощно), настройка на экране эквалайзера.
-НОВОЕ: toast.scanSkipped — обход папки больше не теряет файлы
-молча: сколько не прочитано и где смотреть причину.
+НОВОЕ: player.locate* — кнопка «найти играющий трек» в мини-плеере.
+НОВОЕ: eq.pulse* — интенсивность контурного пульса обложки.
+НОВОЕ: toast.scanSkipped — обход папки больше не теряет файлы молча.
 НОВОЕ: объединённые профили исполнителей — artists.merge*,
 artists.unmerge*, artists.aliases, artists.mergedLabel и plural/
-«profiles» (N профилей в группе). Теги файлов не меняются.
+«profiles». Теги файлов не меняются.
 НОВОЕ: ПЕРЕНОСИМОСТЬ САЙДКАРОВ — artists.fileWarn и
-trackColor.fileWarn (запись в папку отказала → данные только на
-устройстве), settings.artistMerges* и settings.sidecarHint:
-объединения и цвета живут в JSON рядом с музыкой и переживают
-сброс библиотеки и перенос папки на другое устройство.
+trackColor.fileWarn, settings.artistMerges* и settings.sidecarHint.
 НОВОЕ: адаптивная тема — theme.adaptive, settings.trackColors*,
-editor.color* и picker.*: карточка цвета трека, массовый подбор
-и пипетка больше не показывают сырые ключи i18n.
-НОВОЕ: sort.shuffle / sort.shuffle.again — сортировка «Вперемешку»
-в библиотеке и коллекциях (альбомы + исполнители). У случайного
-порядка нет направления asc/desc, поэтому бейдж активного пункта
-показывает «Ещё раз» — повторный тап просит новую перестановку.
-Ключи library.sort.album / library.sort.added оставлены в словаре:
-пунктов в UI больше нет, но строки не мешают и могут вернуться.
+editor.color* и picker.*.
+НОВОЕ: ЧИПЫ РЕДАКТОРА — editor.chip*: выбранный автор/альбом
+несёт аватарку, тап по нему копирует имя (крестик по-прежнему
+удаляет). editor.color.preview/tones/toneApply/swatchPick —
+переработанная карточка цвета: живое превью акцента в плеере,
+лента оттенков и свотч-кнопка вместо статичной заглушки.
+ИЗМЕНЕНО: пилюля имени файла аватара удалена (дублировала
+тач-цель обложки). artists.copyHint заменён на artists.copyHintFile
+с {name} — подсказка пустого аватара теперь несёт ожидаемое имя
+файла в title/aria-label самой обложки.
+ИЗМЕНЕНО: search.filter удалён — дублирующий чип активного поиска
+больше не выводится; запрос виден в поле и очищается его крестиком.
+ИЗМЕНЕНО: «Собрать по тегам» всегда по альбому. Удалены
+collections.importBy и collections.group.album/artist — селект
+«Группировать по» убран (исполнители — отдельная коллекция).
+НОВОЕ: sort.shuffle / sort.shuffle.again — пункт «Вперемешку»
+в шторке сортировки и бейдж повторной перестановки («Ещё раз»).
+Раньше ключи отсутствовали и t() возвращал сам ключ в UI.
+ИЗМЕНЕНО (рефакторинг настроек): settings.subtitle (шапка экрана),
+секция «Иконки» (settings.icons*) и инспектор (icons.*).
+Год больше не проблема: health.issue.year удалён,
+settings.tracksHealthDesc без «год».
 ============================================================ */
 export default {
 'app.name': 'Onyx',
@@ -40,12 +48,12 @@ export default {
 'common.ok': 'Понятно', 'common.play': 'Играть', 'common.pause': 'Пауза', 'common.next': 'Следующий',
 'common.prev': 'Предыдущий', 'common.retry': 'Повторить', 'common.loading': 'Загрузка…', 'common.clear': 'Очистить',
 'sort.title': 'Сортировка',
-'sort.shuffle': 'Вперемешку', 'sort.shuffle.again': 'Ещё раз',
 'sort.text.asc': 'А → Я', 'sort.text.desc': 'Я → А',
 'sort.dur.asc': 'Короткие сначала', 'sort.dur.desc': 'Длинные сначала',
 'sort.date.asc': 'Старые сначала', 'sort.date.desc': 'Новые сначала',
 'sort.count.asc': 'Меньше сначала', 'sort.count.desc': 'Больше сначала',
 'sort.issues.asc': 'Меньше проблем', 'sort.issues.desc': 'Больше проблем',
+'sort.shuffle': 'Вперемешку', 'sort.shuffle.again': 'Ещё раз',
 'library.title': 'Библиотека', 'library.hint': 'Все треки',
 'library.search': 'Поиск: название, исполнитель…', 'library.sort': 'Сортировка',
 'library.sort.title': 'По названию', 'library.sort.artist': 'По исполнителю', 'library.sort.album': 'По альбому',
@@ -59,11 +67,10 @@ export default {
 'library.unknownArtist': 'Неизвестный исполнитель', 'library.unknownAlbum': 'Неизвестный альбом',
 'library.group.back': 'Назад к списку', 'library.error.title': 'Не удалось прочитать папку',
 'search.all': 'Показать все результаты ({n})', 'search.none': 'Ничего не найдено',
-'search.filter': 'Поиск: «{q}»', 'search.clear': 'Сбросить поиск', 'search.submit': 'Искать',
+'search.clear': 'Сбросить поиск', 'search.submit': 'Искать',
 'collections.title': 'Коллекции', 'collections.subtitle': 'Ваши альбомы и подборки — треки, собранные вручную или по тегам',
 'collections.detail': 'Коллекция', 'collections.variousArtists': 'Разные исполнители',
 'collections.mode.albums': 'Альбомы', 'collections.mode.artists': 'Исполнители',
-'collections.group.album': 'По альбому', 'collections.group.artist': 'По исполнителю',
 'collections.search': 'Поиск коллекций…', 'collections.create': 'Создать коллекцию', 'collections.createNew': 'Создать новую коллекцию…',
 'collections.edit': 'Редактировать коллекцию', 'collections.open': 'Открыть', 'collections.delete': 'Удалить коллекцию',
 'collections.deleteConfirm': 'Удалить «{name}»? Треки останутся в библиотеке.',
@@ -79,7 +86,7 @@ export default {
 'collections.emptyPlay': 'В коллекции нет треков', 'collections.play': 'Слушать', 'collections.shuffle': 'Вперемешку',
 'collections.removeTrack': 'Убрать из коллекции', 'collections.trackRemoved': 'Трек убран из коллекции',
 'collections.moveUp': 'Выше', 'collections.moveDown': 'Ниже', 'collections.dragHint': 'Перетащите для порядка',
-'collections.import': 'Собрать по тегам', 'collections.importBy': 'Группировать по', 'collections.importMin': 'Минимум треков',
+'collections.import': 'Собрать по тегам', 'collections.importMin': 'Минимум треков',
 'collections.importHint': 'Создаёт альбомы из тегов и дополняет уже существующие новыми треками. Порядок и ручные правки сохраняются, пустые теги пропускаются.',
 'collections.importRun': 'Собрать', 'collections.imported': 'Создано коллекций: {n}',
 'collections.importMerged': 'Дополнено коллекций: {n} (+{added} треков)',
@@ -92,7 +99,7 @@ export default {
 'artists.emptyText': 'Профили собираются из тегов авторов и фитов автоматически — треки артиста видны, будь он автором или участником записи.',
 'artists.notFound': 'Исполнитель не найден',
 'artists.sort.albums': 'По числу альбомов',
-'artists.copyHint': 'Аватар не найден — нажмите, чтобы скопировать имя файла',
+'artists.copyHintFile': 'Аватар не найден — нажмите, чтобы скопировать имя файла: {name}',
 'artists.fileCopied': 'Скопировано: {name}. Положите картинку с этим именем в папку музыки и пересканируйте библиотеку.',
 'artists.copyFail': 'Не удалось скопировать имя файла',
 'artists.avatarFromFile': 'Аватар из файла {name}',
@@ -122,7 +129,7 @@ export default {
 'health.total': 'всего', 'health.complete': 'заполнено', 'health.withIssues': 'с проблемами',
 'health.filter.issues': 'С проблемами', 'health.filter.all': 'Все', 'health.filter.complete': 'Заполненные',
 'health.issue.title': 'нет названия', 'health.issue.artist': 'нет автора', 'health.issue.album': 'нет альбома',
-'health.issue.cover': 'нет обложки', 'health.issue.year': 'нет года', 'health.issue.genre': 'нет жанра',
+'health.issue.cover': 'нет обложки', 'health.issue.genre': 'нет жанра',
 'health.allGood': 'всё заполнено', 'health.fix': 'Исправить',
 'health.fixTitles': 'Заполнить названия из имён файлов', 'health.titlesFixed': 'Названий заполнено: {n}', 'health.titlesOk': 'Пустых названий нет',
 'health.nothingTitle': 'Здесь чисто', 'health.nothingText': 'По выбранному фильтру проблем не найдено.',
@@ -173,9 +180,10 @@ export default {
 'details.title': 'Название', 'details.artist': 'Исполнитель', 'details.album': 'Альбом', 'details.year': 'Год',
 'details.genre': 'Жанр', 'details.duration': 'Длительность', 'details.format': 'Формат', 'details.size': 'Размер', 'details.path': 'Путь',
 'settings.title': 'Настройки',
+'settings.subtitle': 'Оформление, воспроизведение, хранилище',
 'settings.library': 'Библиотека', 'settings.source': 'Источник', 'settings.noSource': 'Папка не выбрана',
 'settings.pickFolder': 'Выбрать папку', 'settings.rescan': 'Пересканировать',
-'settings.tracksHealth': 'Проверка метаданных', 'settings.tracksHealthDesc': 'Обложки, авторы, названия, альбомы, год',
+'settings.tracksHealth': 'Проверка метаданных', 'settings.tracksHealthDesc': 'Обложки, авторы, названия, альбомы',
 'settings.openHealth': 'Открыть настройку треков',
 'settings.appearance': 'Оформление и язык', 'settings.theme': 'Тема', 'settings.mode': 'Режим',
 'settings.density': 'Размер элементов', 'settings.densityDesc': 'Авто подстраивается под экран; компактно помещает больше',
@@ -195,6 +203,15 @@ export default {
 'settings.trackColorsDone': 'Окрашено: {n}',
 'settings.trackColorsSkipped': 'пропущено: {n}',
 'settings.trackColorsKept': 'ручных сохранено: {n}',
+'settings.icons': 'Иконки', 'settings.iconsOpen': 'Проверка иконок',
+'settings.iconsDesc': 'Все иконки приложения с копированием имени файла',
+'settings.iconsHint': 'Инспектор показывает реестр иконок: тап по плитке копирует имя файла (например play.svg) — удобно для замены иконок в icons/.',
+'icons.title': 'Проверка иконок', 'icons.search': 'Поиск иконки…',
+'icons.count': '{shown} из {total}', 'icons.copied': 'Скопировано: {name}',
+'icons.copyFail': 'Не удалось скопировать имя файла',
+'icons.copyHint': 'Скопировать имя файла {name}',
+'icons.empty': 'Ничего не найдено',
+'icons.hint': 'Тап по иконке копирует имя её файла в папке icons/.',
 'settings.playback': 'Воспроизведение', 'settings.volume': 'Громкость',
 'settings.normalize': 'Постоянная громкость', 'settings.normalizeDesc': 'Выравнивает громкость треков до одного уровня',
 'settings.normalizeTarget': 'Целевой уровень',
@@ -239,6 +256,10 @@ export default {
 'editor.collabs': 'Замечен в коллаборациях', 'editor.collabsHint': 'Нажмите, чтобы добавить автора в фиты.',
 'editor.featWith': 'фит с {names}', 'editor.asMain': 'основной автор', 'editor.asFeat': 'участвовал в фитах',
 'editor.new': 'новый тег', 'editor.preview': 'В файл будет записано',
+'editor.chipCopied': 'Скопировано: {name}',
+'editor.chipCopyFail': 'Не удалось скопировать имя',
+'editor.chipCopyHint': 'Скопировать «{name}»',
+'editor.chipRemove': 'Убрать {name}',
 'editor.color': 'Цвет трека',
 'editor.colorHint': 'Цвет для адаптивной темы. Сохраняется отдельно и не меняет аудиофайл.',
 'editor.color.src.none': 'не задан',
@@ -256,6 +277,10 @@ export default {
 'editor.color.applied': 'Цвет применён: {hex}',
 'editor.color.invalid': 'Введите HEX в формате #RRGGBB',
 'editor.color.resetDone': 'Ручной цвет сброшен',
+'editor.color.preview': 'Так цвет выглядит в плеере',
+'editor.color.tones': 'Оттенки',
+'editor.color.toneApply': 'Применить оттенок {hex}',
+'editor.color.swatchPick': 'Выбрать цвет с обложки',
 'picker.title': 'Выбор цвета',
 'picker.hint': 'Нажмите или проведите по обложке, чтобы выбрать цвет',
 'picker.apply': 'Применить',

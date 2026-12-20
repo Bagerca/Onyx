@@ -1,3 +1,4 @@
+// js/views/settings/sections/appearanceSection.js
 /* ============================================================
 ONYX · Секция «Оформление и язык»: плотность, тема, режим,
 язык. Язык объединён с оформлением — это всё «интерфейс».
@@ -22,6 +23,9 @@ ONYX · Секция «Оформление и язык»: плотность, �
 Карточка видна всегда: цвета — данные, тема лишь потребляет их.
 Возврат — DocumentFragment с двумя карточками (паттерн
 playbackSection), контракт секции { el, destroy } прежний.
+ИЗМЕНЕНО (рефакторинг): карточки получили иконки шапки;
+selectRow (тема/язык) теперь стилизованное меню и ОБЯЗАТЕЛЬНО
+destroy() в cleanup — иначе реестр dropdown течёт между монтажами.
 ============================================================ */
 import store from '../../../store.js';
 import { THEMES, DENSITIES, applyTheme, applyDensity } from '../../../themes.js';
@@ -38,7 +42,7 @@ const s = () => store.get().settings;
 let alive = true;
 let busy = false, cancelled = false;
 /* ---------- Карточка «Оформление и язык» ---------- */
-const card = sectionCard(t('settings.appearance'));
+const card = sectionCard(t('settings.appearance'), 'palette');
 const density = segmentedRow({
 name: t('settings.density'),
 desc: t('settings.densityDesc'),
@@ -72,7 +76,7 @@ onChange: v => { store.setSettings({ language: v }); setLocale(v); }
 });
 card.add(density, theme, mode, language);
 /* ---------- Карточка «Цвета треков» ---------- */
-const colorsCard = sectionCard(t('settings.trackColors'));
+const colorsCard = sectionCard(t('settings.trackColors'), 'eyedropper');
 const stat = infoRow({
 name: t('settings.trackColorsStat'),
 desc: t('settings.trackColorsDesc'),
@@ -198,6 +202,9 @@ unSettings();
 unLibrary();
 window.removeEventListener('onyx:trackcolor', onColorEvent);
 cancelBtn.removeEventListener('click', onCancel);
+/* Стилизованные select держат инстансы dropdown — обязательный destroy. */
+theme.destroy();
+language.destroy();
 bar.destroy();
 console.log('[Settings] секция оформления размонтирована');
 },

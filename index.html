@@ -34,35 +34,38 @@ store.js читает готовый результат из window.__ONYX_BOOT_
 и выполнился бы уже после первой покраски.
 ============================================================ */
 (function () {
-  try {
-    var root = document.documentElement;
-    var s = {};
-    try { s = JSON.parse(localStorage.getItem('onyx.settings') || '{}') || {}; } catch (e) { s = {}; }
-    var ADAPTIVE = 'onyx-adaptive', LEGACY = 'onyx-green';
-    var theme = (s.themeChosen === true || (s.theme && s.theme !== LEGACY)) ? s.theme : ADAPTIVE;
-    if (theme !== ADAPTIVE && theme !== LEGACY) theme = ADAPTIVE;
-    var mode = (s.mode === 'light' || s.mode === 'dark')
-      ? s.mode
-      : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-    var density = (s.density === 'compact' || s.density === 'comfortable') ? s.density : 'auto';
-    root.dataset.theme = theme;
-    root.dataset.mode = mode;
-    root.dataset.density = density;
-    window.__ONYX_BOOT_THEME__ = {
-      theme: theme, mode: mode, density: density,
-      migrated: s.theme === LEGACY && s.themeChosen !== true
-    };
-    var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
-    if (bg) {
-      var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', bg);
-    }
-  } catch (e) { /* остаётся дефолт атрибутов html — приложение照常 стартует */ }
+try {
+var root = document.documentElement;
+var s = {};
+try { s = JSON.parse(localStorage.getItem('onyx.settings') || '{}') || {}; } catch (e) { s = {}; }
+var ADAPTIVE = 'onyx-adaptive', LEGACY = 'onyx-green';
+var theme = (s.themeChosen === true || (s.theme && s.theme !== LEGACY)) ? s.theme : ADAPTIVE;
+if (theme !== ADAPTIVE && theme !== LEGACY) theme = ADAPTIVE;
+var mode = (s.mode === 'light' || s.mode === 'dark')
+? s.mode
+: (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+var density = (s.density === 'compact' || s.density === 'comfortable') ? s.density : 'auto';
+root.dataset.theme = theme;
+root.dataset.mode = mode;
+root.dataset.density = density;
+window.__ONYX_BOOT_THEME__ = {
+theme: theme, mode: mode, density: density,
+migrated: s.theme === LEGACY && s.themeChosen !== true
+};
+var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+if (bg) {
+var meta = document.querySelector('meta[name="theme-color"]');
+if (meta) meta.setAttribute('content', bg);
+}
+} catch (e) { /* остаётся дефолт атрибутов html — приложение照常 стартует */ }
 })();
 </script>
 <!-- Компоненты: семь файлов в порядке каскада бывшего components.css -->
 <link rel="stylesheet" href="css/components/base.css">
 <link rel="stylesheet" href="css/components/controls.css">
+<!-- Настройки: шапка, шапки карточек с иконкой, инспектор иконок.
+После controls.css, чтобы .card-head/.ctl-select* перекрывали базу. -->
+<link rel="stylesheet" href="css/settings.css">
 <link rel="stylesheet" href="css/components/list.css">
 <link rel="stylesheet" href="css/components/empty.css">
 <link rel="stylesheet" href="css/components/shell.css">
