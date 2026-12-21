@@ -9,6 +9,12 @@ trimmer/waveSource.js playableUrl + волна, пересборка после 
 trimmer/saveFlow.js   коммит (overwrite/copy, обложка, ext, плеер)
 Здесь только сборка, busy/progress, doTrim/doCancel и cleanup.
 Классы и data-атрибуты прежние — CSS не менялся.
+ИЗМЕНЕНО (партия W2): формат переехал на общий components/select.js
+(инстанс живёт в refs.formatEl). Аксессоры value/disabled сохранили
+прежние обращения `refs.formatEl.value` и `refs.formatEl.disabled`,
+поэтому логика обрезки не менялась. Единственная правка здесь —
+cleanup ОБЯЗАН гасить селект: его dropdown держит document-слушатели
+и запись в глобальном реестре открытых меню.
 ============================================================ */
 import router from '../router.js';
 import fileService from '../services/fileService.js';
@@ -26,15 +32,12 @@ import { createRegion } from './trimmer/region.js';
 import { createPreview } from './trimmer/preview.js';
 import { createWaveSource } from './trimmer/waveSource.js';
 import trimSave from './trimmer/saveFlow.js';
-
 const MIN_REGION = 0.05;
-
 function cancelledError() {
 const e = new Error('cancelled');
 e.code = 'cancelled';
 return e;
 }
-
 export function mount(outlet, ctx) {
 let track = resolveTrack(ctx);
 if (!track) {
@@ -48,21 +51,17 @@ actions: [{ label: t('error.home'), kind: 'primary', onClick: () => router.navig
 outlet.appendChild(el);
 return () => { el.remove(); };
 }
-
 const srcExt = trackExt(track);
 const { el, refs } = buildTrimmerDom(track, srcExt);
 outlet.appendChild(el);
-
 let duration = track.duration || 0;
 let busy = false, alive = true, cancelRequested = false;
 let mode = 'copy', resultUrl = null, lastPct = -1;
 const bar = createProgressBar(refs.progressBar);
-
 function paintSub() {
 refs.sub.textContent = `${track.title || track.name} · ${track.artist || t('library.unknownArtist')}` +
 (duration > 0 ? ' · ' + fmtTime(duration) : '');
 }
-
 const wave = createWaveSource({
 container: refs.wave,
 getTrack: () => track,
@@ -75,7 +74,6 @@ preview.refresh();
 },
 onRegion: r => region.setRegion(r.start, r.end, true),
 });
-
 const region = createRegion({
 root: el,
 refs,
@@ -85,14 +83,12 @@ if (!fromWave) wave.setRegion(start, end);
 if (preview.playing) preview.stop(); else preview.refresh();
 },
 });
-
 const preview = createPreview({
 refs,
 getUrl: () => wave.url,
 getRegion: () => ({ start: region.start, end: region.end }),
 isBusy: () => busy,
 });
-
 function syncMode() {
 refs.modeBox.querySelectorAll('[data-v]').forEach(b => {
 const on = b.dataset.v === mode;
@@ -109,7 +105,6 @@ mode = b.dataset.v;
 syncMode();
 };
 refs.modeBox.addEventListener('click', onMode);
-
 function setProgress(p) {
 if (!alive) return;
 refs.progressEl.classList.remove('hidden');
@@ -131,7 +126,6 @@ syncMode();
 region.setBusy(on);
 preview.refresh();
 }
-
 async function doTrim() {
 if (busy || !alive) return;
 if (!(duration > 0)) { toast(t('trimmer.waveFail'), 'warning'); return; }
@@ -220,7 +214,6 @@ if (alive) setBusy(false);
 else busy = false;
 }
 }
-
 function doCancel() {
 if (!busy) return;
 cancelRequested = true;
@@ -231,17 +224,14 @@ console.log('[Trimmer] отмена по запросу пользователя
 try { audioService.cancel(); }
 catch (e) { console.warn('[Trimmer] cancel', e && e.message); }
 }
-
 const onBack = () => router.navigate('/track/' + track.id);
 refs.back.addEventListener('click', onBack);
 refs.trimBtn.addEventListener('click', doTrim);
 refs.cancelBtn.addEventListener('click', doCancel);
-
 paintSub();
 syncMode();
 region.sync();
 wave.load();
-
 return () => {
 alive = false;
 if (busy) { try { audioService.cancel(); } catch (_) { /* noop */ } }
@@ -249,6 +239,8 @@ preview.destroy();
 region.destroy();
 wave.destroy();
 bar.destroy();
+/* Селект формата держит инстанс dropdown — обязательный destroy. */
+try { refs.formatEl.destroy(); } catch (e) { console.warn('[Trimmer] select destroy', e && e.message); }
 refs.modeBox.removeEventListener('click', onMode);
 refs.back.removeEventListener('click', onBack);
 refs.trimBtn.removeEventListener('click', doTrim);
@@ -259,5 +251,4 @@ el.remove();
 console.log('[Trimmer] экран закрыт, ресурсы освобождены');
 };
 }
-
 export default { mount };

@@ -2,25 +2,25 @@
 ONYX · Виртуальный список с ПЕРЕИСПОЛЬЗОВАНИЕМ DOM.
 Строки keyed по id: при сдвиге окна создаётся один узел и
 удаляется один, остальные живут и меняют только transform.
-
 ФИКС: узел создаётся с index = -1, иначе первое позиционирование
 не срабатывало (index === i, force === false при скролле) и все
 новые строки оставались в top:0 — стопка в начале списка.
-
 Содержимое строки пересобирается только когда изменилась ссылка
 на объект данных (Store меняет её точечно) — без полного
 перерендера окна на каждый батч сканирования.
 Высота строки измеряется probe-элементом (clamp-токены, плотность).
 overscan берётся из тира устройства.
+ИЗМЕНЕНО (партия U2): аддитивный метод scrollToIndex(index,
+{align}) — единая геометрия прокрутки к строке (center/start/end).
+Прежде эта формула жила копиями в locateService.revealInList и
+player/queueSheet; теперь владелец один. Прежние методы не менялись.
 ============================================================ */
 import perf from '../utils/perf.js';
-
 function defaultKey(it, i) {
   if (it == null) return String(i);
   if (typeof it === 'object') return String(it.id ?? (it.tr && it.tr.id) ?? i);
   return String(i);
 }
-
 export class VirtualList {
   constructor(container, renderRow, { rowH = null, rowVar = '--row-h', overscan = null, keyOf = null } = {}) {
     this.box = container;
@@ -29,7 +29,6 @@ export class VirtualList {
     this.items = [];
     this.fixedRowH = rowH;
     this.rowVar = rowVar;
-
     this.spacer = document.createElement('div'); this.spacer.className = 'vlist-spacer';
     this.win = document.createElement('div'); this.win.className = 'vlist-window';
     this.probe = document.createElement('div');
@@ -38,25 +37,21 @@ export class VirtualList {
     this.spacer.appendChild(this.probe);
     this.spacer.appendChild(this.win);
     this.box.appendChild(this.spacer);
-
     this.overscan = overscan != null ? overscan : perf.caps().overscan;
     this.raf = 0;
     this.rowH = this.readRowH();
     this.nodes = new Map();       // key → { el, index, html, item }
     this._start = -1; this._end = -1;
     this.onPaint = null;
-
     this.onPerf = () => {
       this.overscan = overscan != null ? overscan : perf.caps().overscan;
       this.render(true);
     };
     window.addEventListener('onyx:perf', this.onPerf);
-
     this.onScroll = () => {
       if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); });
     };
     this.box.addEventListener('scroll', this.onScroll, { passive: true });
-
     this.ro = new ResizeObserver(() => {
       const h = this.readRowH();
       const changed = h !== this.rowH;
@@ -69,27 +64,38 @@ export class VirtualList {
     });
     this.ro.observe(this.box);
   }
-
   readRowH() {
     if (this.fixedRowH) return this.fixedRowH;
     const h = this.probe.getBoundingClientRect().height;
     return h > 0 ? h : 64;
   }
-
   setItems(items) {
     this.rowH = this.readRowH();
     this.items = items || [];
     this.spacer.style.height = this.items.length * this.rowH + 'px';
     this.render(true);
   }
-
   /* Принудительная пересборка содержимого видимых строк
-     (смена выделения, режима строки и т.п.). */
+  (смена выделения, режима строки и т.п.). */
   update() {
     this.nodes.forEach(n => { n.html = null; });
     this.render(true);
   }
-
+  /** Прокрутка к индексу: center (по умолчанию) / start / end. */
+  scrollToIndex(index, { align = 'center' } = {}) {
+    if (!this.items.length) return 0;
+    const i = Math.max(0, Math.min(this.items.length - 1, Number(index) || 0));
+    const h = this.box.clientHeight || 0;
+    const rowH = this.rowH || 64;
+    let top;
+    if (align === 'start') top = i * rowH;
+    else if (align === 'end') top = i * rowH - h + rowH;
+    else top = i * rowH - h / 2 + rowH / 2;
+    top = Math.max(0, top);
+    try { this.box.scrollTop = top; }
+    catch (e) { console.warn('[VList] scrollToIndex', e && e.message); }
+    return this.box.scrollTop;
+  }
   render(force = false) {
     const h = this.box.clientHeight || 400;
     const top = this.box.scrollTop;
@@ -97,18 +103,15 @@ export class VirtualList {
     const end = Math.min(this.items.length, Math.ceil((top + h) / this.rowH) + this.overscan);
     if (!force && start === this._start && end === this._end) return;
     this._start = start; this._end = end;
-
     const wanted = new Map();
     for (let i = start; i < end; i++) {
       const it = this.items[i];
       wanted.set(this.keyOf(it, i), { it, i });
     }
-
     // Удаляем ушедшие из окна
     for (const [key, node] of this.nodes) {
       if (!wanted.has(key)) { node.el.remove(); this.nodes.delete(key); }
     }
-
     const painted = [];
     for (const [key, { it, i }] of wanted) {
       let node = this.nodes.get(key);
@@ -121,7 +124,6 @@ export class VirtualList {
         this.nodes.set(key, node);
         this.win.appendChild(el);
       }
-
       if (node.html === null || node.item !== it) {
         let html = '';
         try { html = this.renderRow(it, i); } catch (e) { console.error('[VList] renderRow', e); }
@@ -130,18 +132,15 @@ export class VirtualList {
         node.item = it;
         painted.push(it);
       }
-
       if (node.index !== i || force) {
         node.index = i;
         node.el.style.transform = `translate3d(0,${i * this.rowH}px,0)`;
       }
     }
-
     if (this.onPaint && painted.length) {
       try { this.onPaint(painted); } catch (e) { console.warn('[VList] onPaint', e); }
     }
   }
-
   destroy() {
     this.box.removeEventListener('scroll', this.onScroll);
     window.removeEventListener('onyx:perf', this.onPerf);

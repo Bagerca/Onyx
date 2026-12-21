@@ -7,11 +7,19 @@ ONYX · Чтение тегов. Три источника под одним к�
 Длительность добирается Audio-пробником с таймаутом и очисткой.
 УНИФИКАЦИЯ: URL-список jsmediatags → utils/vendorUrls.js
 (единый реестр, супerset из 3 адресов вместо локальных 2).
+ИЗМЕНЕНО (партия U1b): тело probeDuration переехало в ОБЩИЙ
+utils/audioProbe.js (структура была скопирована в trimmer/
+saveFlow). Здесь тонкая обёртка: провайдер URL = fileService.
+playableUrl, таймаут 9000 мс прежний, revoke:true — blob-URL
+принадлежит пробнику (native https не трогаем, guard blob:).
+Поведение 1:1: таймер стартует сразу, поздний URL после таймаута
+отзывается, лог '[Tags] probeDuration:' сохранён (label='Tags').
 ============================================================ */
 import fileService from '../fileService.js';
 import { loadScript, capPlugin } from '../../utils/helpers.js';
 import { JSMEDIATAGS_URLS } from '../../utils/vendorUrls.js';
 import { parseArtistString, splitAlbums } from '../../utils/credits.js';
+import { probeDuration as probeAudio } from '../../utils/audioProbe.js';
 import { putCover } from './coverCache.js';
 
 const TAG_HEAD_BYTES = 1024 * 1024;
@@ -142,39 +150,13 @@ export async function readNativeOne(track) {
   }
 }
 
-/** Длительность через Audio metadata — с таймаутом и полной очисткой. */
+/** Длительность через Audio metadata — общий пробник (utils/audioProbe). */
 export function probeDuration(track) {
-  return new Promise(resolve => {
-    let done = false, url = null, timer = 0;
-    const probe = new Audio();
-    probe.preload = 'metadata';
-    const finish = val => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      probe.onloadedmetadata = null;
-      probe.onerror = null;
-      try { probe.removeAttribute('src'); probe.load(); } catch (_) { /* noop */ }
-      if (url && url.startsWith('blob:')) { try { URL.revokeObjectURL(url); } catch (_) { /* noop */ } }
-      resolve(Number.isFinite(val) && val > 0 ? val : 0);
-    };
-    timer = setTimeout(() => finish(0), PROBE_TIMEOUT_MS);
-    probe.onloadedmetadata = () => finish(probe.duration);
-    probe.onerror = () => finish(0);
-    (async () => {
-      try {
-        url = await fileService.playableUrl(track);
-        if (!url) { finish(0); return; }
-        if (done) {
-          if (url.startsWith('blob:')) { try { URL.revokeObjectURL(url); } catch (_) { /* noop */ } }
-          return;
-        }
-        probe.src = url;
-      } catch (e) {
-        console.warn('[Tags] probeDuration:', track && track.name, e && e.message);
-        finish(0);
-      }
-    })();
+  return probeAudio(() => fileService.playableUrl(track), {
+    timeoutMs: PROBE_TIMEOUT_MS,
+    revoke: true,
+    label: 'Tags',
+    name: track && track.name,
   });
 }
 

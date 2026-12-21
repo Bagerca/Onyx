@@ -5,24 +5,25 @@ ONYX · Реестр скинов + плотность интерфейса.
 getComputedStyle+rAF на каждое применение темы (applyTheme
 зовётся при любом изменении настроек оформления).
 Слушатель системной темы не дублируется.
-
 ОСНОВНОЙ СКИН — «Onyx Adaptive»: нейтральный акцент вне плеера,
 персональный цвет трека/обложки приходит скоуп-переменными
 (utils/accentPalette.js) поверх него. ADAPTIVE_THEME_ID —
 единственный источник id для потребителей; THEMES[0] = адаптивная,
 поэтому и fallback applyTheme на неизвестном id ведёт на неё.
 «Onyx Green» остаётся полноценным выбором в настройках.
-
-НОВОЕ: ЗНАК ТОЖЕ В ЦВЕТ ТЕМЫ. После записи data-theme/data-mode
+ЗНАК ТОЖЕ В ЦВЕТ ТЕМЫ. После записи data-theme/data-mode
 зовётся paintFavicon() — иконка вкладки перекрашивается в
 --accent активного скина (графит в Adaptive, неон в Green).
 Сплэш и лоадер красятся теми же токенами через CSS, а тему ДО
 первой покраски ставит инлайн-бутстрап в index.html.
 Оба скина подключены статически с data-skin — applyTheme видит
 их и не подключает дубли; переключение не ждёт сети.
+ИЗМЕНЕНО (партия U1): currentMode() — единое чтение фактического
+режима документа ('light'|'dark'). Три копии (screenAccent.modeOf,
+editor/colorZone.mode, playerView.resolvedMode) переедут на него
+в партии U1b; themes — владелец режима, правило живёт здесь.
 ============================================================ */
 import { paintFavicon } from './utils/brandIcon.js';
-
 export const ADAPTIVE_THEME_ID = 'onyx-adaptive';
 export const THEMES = [
 { id: ADAPTIVE_THEME_ID, nameKey: 'theme.adaptive', href: 'css/themes/onyx-adaptive.css' },
@@ -35,6 +36,8 @@ let systemListener = null;
 let lastApplied = '';
 const bgCache = new Map();
 export function resolveMode(mode) { return mode === 'system' ? (mq.matches ? 'dark' : 'light') : mode; }
+/** Фактический режим документа — единый источник для скоуп-покраски. */
+export const currentMode = () => (document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
 function paintMetaTheme(key) {
 const meta = document.querySelector('meta[name="theme-color"]');
 if (!meta) return;
@@ -76,4 +79,4 @@ document.documentElement.dataset.density = d;
 window.dispatchEvent(new CustomEvent('onyx:density', { detail: { density: d } }));
 console.log(`[Theme] плотность: ${d}`);
 }
-export default { ADAPTIVE_THEME_ID, THEMES, DENSITIES, resolveMode, applyTheme, applyDensity };
+export default { ADAPTIVE_THEME_ID, THEMES, DENSITIES, resolveMode, currentMode, applyTheme, applyDensity };

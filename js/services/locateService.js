@@ -3,25 +3,29 @@
 ONYX · «Найти играющий трек» — единая логика поиска строки.
 Кнопка в мини-плеере просит найти текущий трек В ТЕКУЩЕМ списке:
 · вьюха на время монтажа регистрирует провайдера (fn(id) → true,
-  если строка найдена и показана); отписка обязательна в cleanup;
+если строка найдена и показана); отписка обязательна в cleanup;
 · провайдер вернул false (трека тут нет / экран без списка) →
-  запоминаем отложенный запрос и уходим в библиотеку, которая
-  забирает его после монтирования;
-· прокрутка к индексу — приём из player/queueSheet.js
-  (idx * rowH - clientHeight/2 + rowH/2), VirtualList НЕ меняем;
+запоминаем отложенный запрос и уходим в библиотеку, которая
+забирает его после монтирования;
+· прокрутка к индексу — общий VirtualList.scrollToIndex (U2);
 · подсветка — временный класс .is-located на ВНУТРЕННЕЙ строке
-  (обёртка VirtualList живёт со своим translate3d, её не трогаем).
+(обёртка VirtualList живёт со своим translate3d, её не трогаем).
 Отложенный запрос протухает за PENDING_TTL_MS: случайный заход
 в библиотеку через минуту не должен внезапно прокручивать список.
+ИЗМЕНЕНО (партия U1b-2): селектор строки экранируется ОБЩИМ
+utils/dom.cssEscape (через фасад helpers) вместо голого CSS.escape.
+ИЗМЕНЕНО (партия U2): инлайн-формула прокрутки заменена общим
+VirtualList.scrollToIndex(index) (владелец геометрии один).
+Fallback на прежнюю формулу сохранён для списков без метода.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
 import { toast } from '../components/modal.js';
 import { t } from '../utils/strings.js';
+import { cssEscape } from '../utils/helpers.js';
 
 const PULSE_MS = 1600;
 const PENDING_TTL_MS = 5000;
-
 let provider = null;
 let pendingId = null;
 let pendingAt = 0;
@@ -36,7 +40,6 @@ function clearPulse() {
     pulseEl = null;
   }
 }
-
 function pulse(row) {
   clearPulse();
   pulseEl = row;
@@ -70,18 +73,21 @@ export function consumePending() {
  */
 export function revealInList({ listEl, vlist, index, id, idAttr = 'data-id' }) {
   if (!listEl || !vlist || !id || !(index >= 0)) return false;
-  const rowH = vlist.rowH || 64;
-  const h = listEl.clientHeight || 0;
-  const top = Math.max(0, index * rowH - h / 2 + rowH / 2);
   const mine = ++revealToken;
-  try { listEl.scrollTop = top; }
-  catch (e) { console.warn('[Locate] scrollTop', e && e.message); }
+  try {
+    if (typeof vlist.scrollToIndex === 'function') vlist.scrollToIndex(index);
+    else {
+      const rowH = vlist.rowH || 64;
+      const h = listEl.clientHeight || 0;
+      listEl.scrollTop = Math.max(0, index * rowH - h / 2 + rowH / 2);
+    }
+  } catch (e) { console.warn('[Locate] scrollToIndex', e && e.message); }
   /* Строки вне окна не существуют в DOM — сначала пересобираем окно. */
   requestAnimationFrame(() => {
     if (mine !== revealToken) return;
     try { vlist.render(true); } catch (e) { console.warn('[Locate] render', e && e.message); }
     let row = null;
-    try { row = listEl.querySelector(`[${idAttr}="${CSS.escape(id)}"]`); }
+    try { row = listEl.querySelector(`[${idAttr}="${cssEscape(id)}"]`); }
     catch (e) { console.warn('[Locate] селектор строки', e && e.message); }
     if (!row) { console.warn('[Locate] строка не попала в окно списка:', id); return; }
     pulse(row);
@@ -119,7 +125,6 @@ export function locateCurrent() {
   router.navigate('/library');
   return true;
 }
-
 // TODO: Future Enhancement — поиск трека в очереди (шторка плеера)
 // тем же провайдером, без изменений кнопки.
 export default { registerProvider, consumePending, revealInList, locateCurrent };

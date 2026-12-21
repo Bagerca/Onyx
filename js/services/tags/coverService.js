@@ -1,66 +1,50 @@
 // js/services/tags/coverService.js
 /* ============================================================
-ONYX · Извлечение обложек для UI.
-ensureCover   → превью COVER_SIZE (списки, мини-плеер).
-ensureCoverHi → ОРИГИНАЛ из файла (большой экран плеера).
-ФИКС «плеер навсегда на мыле»:
-hiFailed был Set по track.id и НИКОГДА не сбрасывался — ни при
-замене обложки, ни при чистке кэша. Один неудачный заход — и трек
-до перезапуска показывал 300px превью вместо оригинала.
-Теперь:
-· hiFailed скоупится по id + coverKey (смена обложки = новый шанс);
-· по событию onyx:covers-invalidated сбрасываются hiFailed/hiPending;
-· очередь скана не дублируется (реестр ожидания tagQueue).
-УНИФИКАЦИЯ: локальный загрузчик jsmediatags удалён →
-helpers.loadScript + utils/vendorUrls.js; локальный b64ToBlob
-удалён → utils/bytes.js. Поведение извлечения не менялось.
+ONYX · Обложки для UI — ФАСАД + SD-ОРКЕСТРАЦИЯ.
+ИЗМЕНЕНО (рефакторинг, партия E): файл держал три стратегии
+извлечения, SD-конвейер и HI-политику в одном месте. Теперь:
+tags/coverExtract.js  nativeKey / readerKey / ownKey / readCoverBlob
+tags/coverHi.js       HI-ступень (скоуп отказов, дедуп, деградация)
+Здесь остались: healKey, ожидание очереди скана, ensureCover
+(дедуп по id, порядок стратегий), coverUrl и сброс по событию.
+КОНТРАКТ НЕ ИЗМЕНИЛСЯ: ensureCover / ensureCoverHi / readCoverBlob /
+coverUrl / forgetHi — tagService и триммер не правятся.
+Правила прежние, ДОСЛОВНО:
+· очередь скана и ленивая догрузка НЕ читают один файл параллельно
+  (fromQueue ждёт публикации патча, затем берёт результат кэша);
+· ensureCover дедупит параллельные запросы по track.id;
+· устаревший ключ (v4 → v5) или удалённая запись сбрасывают
+  отметку untried, чтобы обложка переизвлеклась;
+· повреждённый coverKey лечится в null с персистом;
+· 'onyx:covers-invalidated' сбрасывает SD-pending И HI-отказы.
+ensureCover   → превью COVER_SIZE (списки, мини-плеер)
+ensureCoverHi → ОРИГИНАЛ из файла (большой экран плеера)
 ============================================================ */
-import fileService from '../fileService.js';
 import store from '../../store.js';
-import { capPlugin, loadScript } from '../../utils/helpers.js';
-import { b64ToBlob } from '../../utils/bytes.js';
-import { JSMEDIATAGS_URLS } from '../../utils/vendorUrls.js';
-import * as readerNS from './tagReader.js';
 import { isQueued, handlesCovers, waitTrack } from './tagQueue.js';
 import {
-  coverUrl as cacheCoverUrl, hiUrl, putCover, putCoverHi,
-  markTried, untried, wasTried, persistTrack,
+  coverUrl as cacheCoverUrl, untried, wasTried, persistTrack,
 } from './coverCache.js';
+import { nativeKey, readerKey, ownKey, readCoverBlob } from './coverExtract.js';
+import { createHiPolicy } from './coverHi.js';
 
-const TAG_HEAD_BYTES = 1024 * 1024;
 const QUEUE_WAIT_MS = 25000;
 const pending = new Map();
-const hiPending = new Map();
-const hiFailed = new Set();   // `${id}:${coverKey}` — не просто id
-const reader = () => readerNS.default || readerNS;
 
-function hiScope(id, key) { return id + ':' + (key || 'none'); }
+/* HI-ступень: превью и оригинал инъектируются, обратных импортов нет. */
+const hi = createHiPolicy({
+  ensurePreview: track => ensureCover(track),
+  healKey,
+  readOriginal: readCoverBlob,
+});
 
 /* Кэш обложек сброшен (настройки/смена версии ключа) — забываем отказы. */
 function onCoversInvalidated() {
-  hiFailed.clear();
-  hiPending.clear();
+  hi.reset();
   pending.clear();
   console.log('[Tags] отказы HI сброшены вместе с кэшем обложек');
 }
 try { window.addEventListener('onyx:covers-invalidated', onCoversInvalidated); } catch (_) { /* noop */ }
-
-/* ---------- парсер картинок ---------- */
-function loadTagsLib() { return loadScript(JSMEDIATAGS_URLS, 'jsmediatags'); }
-
-async function pictureOf(blob) {
-  const r = reader();
-  if (typeof r.readPic === 'function') return r.readPic(blob);
-  const jt = await loadTagsLib();
-  return new Promise((resolve, reject) => {
-    try {
-      jt.read(blob, {
-        onSuccess: res => resolve((res && res.tags && res.tags.picture) || null),
-        onError: e => reject(new Error((e && e.type) || 'tagReadError')),
-      });
-    } catch (e) { reject(e); }
-  });
-}
 
 function healKey(track) {
   let key = track.coverKey;
@@ -76,68 +60,6 @@ function healKey(track) {
   }
   track.coverKey = key || null;
   return track.coverKey;
-}
-
-async function nativeKey(track) {
-  if (track.source !== 'native' || !track.uri) return null;
-  const SS = capPlugin('ScopedStorage');
-  if (!SS || typeof SS.getMetadata !== 'function') return null;
-  let m = null;
-  try { m = await SS.getMetadata({ uri: track.uri, picture: true }); }
-  catch (e) { console.warn('[Tags] getMetadata(picture):', track.name, e && e.message); return null; }
-  if (!m || !m.picture) return null;
-  const key = await putCover(track, b64ToBlob(m.picture, m.pictureMime));
-  if (!key) return null;
-  store.patchTracks([{ id: track.id, coverKey: key }]);
-  track.coverKey = key;
-  markTried(track.id);
-  await persistTrack(track.id);
-  console.log('[Tags] обложка нативно:', track.name, key);
-  return key;
-}
-
-async function readerKey(track) {
-  const r = reader();
-  if (typeof r.readOneJs !== 'function') return null;
-  let patch = null;
-  try { patch = await r.readOneJs(track); }
-  catch (e) { console.warn('[Tags] readOneJs:', track.name, e && (e.type || e.message)); return null; }
-  if (!patch) return null;
-  markTried(track.id);
-  store.patchTracks([patch]);
-  if (typeof patch.coverKey === 'string') {
-    track.coverKey = patch.coverKey;
-    await persistTrack(track.id);
-    return patch.coverKey;
-  }
-  return null;
-}
-
-async function ownKey(track) {
-  let pic = null, parsed = false;
-  try {
-    const head = await fileService.readBytes(track, { head: TAG_HEAD_BYTES });
-    if (head && head.length) { pic = await pictureOf(new Blob([head])); parsed = true; }
-  } catch (_) { parsed = false; }
-  if (!pic) {
-    try {
-      const full = await fileService.readBytes(track);
-      if (full && full.length) { pic = await pictureOf(new Blob([full])); parsed = true; }
-    } catch (e) {
-      if (!parsed) { console.warn('[Tags] файл не прочитан:', track.name, e && e.message); return null; }
-    }
-  }
-  if (!parsed) return null;
-  markTried(track.id);
-  if (!pic || !pic.data || !pic.data.length) return null;
-  const blob = new Blob([new Uint8Array(pic.data)], { type: pic.format || 'image/jpeg' });
-  const key = await putCover(track, blob);
-  if (!key) return null;
-  store.patchTracks([{ id: track.id, coverKey: key }]);
-  track.coverKey = key;
-  await persistTrack(track.id);
-  console.log('[Tags] обложка JS-парсером:', track.name, key);
-  return key;
 }
 
 /** Очередь скана уже читает этот файл — берём её результат. */
@@ -195,81 +117,11 @@ export async function ensureCover(track) {
   }
 }
 
-/**
- * Оригинал обложки для большого экрана плеера.
- * Порядок: превью (гарантирует coverKey) → HI-кэш → оригинал из файла.
- */
-export async function ensureCoverHi(track) {
-  if (!track || !track.id) return null;
-  let preview = null;
-  try {
-    preview = await ensureCover(track);
-    healKey(track);
-    const key = track.coverKey;
-    if (!key) return preview;
-    const cached = await hiUrl(key);
-    if (cached) return cached;
-    const scope = hiScope(track.id, key);
-    if (hiFailed.has(scope)) return preview;
-    const shared = hiPending.get(scope);
-    if (shared) {
-      try { await shared; } catch (_) { /* noop */ }
-      return (await hiUrl(key)) || preview;
-    }
-    const job = (async () => {
-      const original = await readCoverBlob(track);
-      if (!original || !original.size) {
-        hiFailed.add(scope);
-        console.log('[Tags] оригинал обложки не извлечён, остаюсь на превью:', track.name);
-        return null;
-      }
-      await putCoverHi(key, original);
-      return hiUrl(key);
-    })();
-    hiPending.set(scope, job);
-    try {
-      const url = await job;
-      return url || preview;
-    } finally {
-      hiPending.delete(scope);
-    }
-  } catch (e) {
-    console.warn('[Tags] ensureCoverHi:', track && track.name, e && e.message);
-    return preview;
-  }
-}
+/** Оригинал обложки для большого экрана плеера (tags/coverHi.js). */
+export function ensureCoverHi(track) { return hi.ensureHi(track); }
 
-/** Оригинал обложки из файла (без даунскейла). */
-export async function readCoverBlob(track) {
-  if (!track) return null;
-  try {
-    if (track.source === 'native' && track.uri) {
-      const SS = capPlugin('ScopedStorage');
-      if (SS && typeof SS.getMetadata === 'function') {
-        try {
-          const m = await SS.getMetadata({ uri: track.uri, picture: true });
-          if (m && m.picture) return b64ToBlob(m.picture, m.pictureMime);
-        } catch (e) { console.warn('[Tags] readCoverBlob native:', e && e.message); }
-      }
-    }
-    let pic = null;
-    try {
-      const head = await fileService.readBytes(track, { head: TAG_HEAD_BYTES });
-      if (head && head.length) pic = await pictureOf(new Blob([head]));
-    } catch (_) { /* головы не хватило — читаем целиком */ }
-    if (!pic) {
-      const full = await fileService.readBytes(track);
-      if (full && full.length) pic = await pictureOf(new Blob([full]));
-    }
-    if (pic && pic.data && pic.data.length) {
-      return new Blob([new Uint8Array(pic.data)], { type: pic.format || 'image/jpeg' });
-    }
-    return null;
-  } catch (e) {
-    console.warn('[Tags] readCoverBlob:', track.name, e && e.message);
-    return null;
-  }
-}
+/** Оригинал обложки из файла — реэкспорт стратегии (триммер). */
+export { readCoverBlob };
 
 export async function coverUrl(track) {
   try { return await cacheCoverUrl(track); }
@@ -277,11 +129,9 @@ export async function coverUrl(track) {
 }
 
 /** Явный сброс отказов HI (например, после замены обложки трека). */
-export function forgetHi(id) {
-  if (!id) return;
-  for (const scope of [...hiFailed]) if (scope.startsWith(id + ':')) hiFailed.delete(scope);
-  for (const scope of [...hiPending.keys()]) if (scope.startsWith(id + ':')) hiPending.delete(scope);
-}
+export function forgetHi(id) { hi.forget(id); }
+
+console.log('[Tags] фасад coverService собран: coverExtract/coverHi + SD-оркестрация');
 
 // TODO: Future Enhancement — батч-извлечение обложек одним вызовом моста.
 export default { ensureCover, ensureCoverHi, readCoverBlob, coverUrl, forgetHi };

@@ -10,6 +10,33 @@ searchbar и его dropdown, range, toggle,
 ИЗМЕНЕНО (рефакторинг настроек): добавлен стилизованный select
 (.ctl-select*) поверх components/dropdown.js — нативный системный
 пикер больше не появляется в настройках.
+ИЗМЕНЕНО (партия W2): ядро селекта переехало в components/select.js
+и стало общим — те же классы теперь рисуют формат в триммере и
+«Отображаемое имя» в mergeDialog. Добавлено правило
+.ctl-select-trigger[disabled] (busy-состояние кнопки-триггера).
+НОВОЕ: ЕДИНАЯ технология «живого кончика» ползунка (.onyx-tip*).
+Прежде она жила ТРЕМЯ копиями: .mini-progress-head/.mph-* в
+shell.css (хотбар), .pv-seek-soft/trail/spill/halo/cap и
+.pv-vol-soft/cap в player-controls.css. Теперь один владелец:
+разметку и правило гейта даёт components/sliderTip.js, кожа —
+здесь. Потребители (хотбар, перемотка, громкость) только
+отображают свои переменные на канонические:
+--tip-h (высота дорожки), --tip-p (доля), --tip-in (гейт),
+--tip-heat (энергия), --tip-trail/spill/halo (габариты).
+Громкость получила ПОЛНЫЙ кончик (хвост/сход/ореол), а не только
+колпачок — все три ползунка выглядят и ведут себя одинаково.
+ИЗМЕНЕНО (ФИКС «линия хотбара превращается в жирную рассеянную»):
+геометрия кончика больше не выводится ЖЁСТКО из --tip-h. Прежде
+клип был всегда 6×--tip-h, хвост 2×--tip-h, а колпачок равен
+высоте дорожки. На перемотке (4–6px) это верно, но на хотбаре
+(2px) давало полосу свечения 12px — ВШЕСТЕРО толще самой линии,
+плюс невидимый колпачок 2px при ореоле 34px. Теперь три габарита
+вынесены в ТОКЕНЫ с прежними дефолтами (плеер не изменился):
+  --tip-clip    высота клипа свечения   (дефолт 6 × --tip-h)
+  --tip-trail-h толщина кометного хвоста (дефолт 2 × --tip-h)
+  --tip-cap     диаметр колпачка        (дефолт --tip-h)
+Хотбар задаёт их соразмерно своей волосяной линии (shell.css),
+поэтому кончик читается как живой блик, а не как размытая клякса.
 ============================================================ */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--tap); padding: 0 var(--space-4);
 border-radius: var(--radius-m); font-weight: 700; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-1);
@@ -127,9 +154,12 @@ display: flex; align-items: center; justify-content: center; gap: 5px; padding: 
 .segmented button svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
 .segmented .seg-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .segmented button.is-active { background: var(--accent); color: var(--on-accent); box-shadow: var(--glow-accent); }
-/* --- Стилизованный select (настройки) поверх dropdown.js ---
+/* --- Стилизованный select (настройки, триммер, mergeDialog) ---
+Ядро — components/select.js поверх dropdown.js.
 Триггер повторяет язык поля .input/.select; меню — язык search-dd.
-Скроллбар меню в палитре приложения (не браузерный). */
+Скроллбар меню в палитре приложения (не браузерный).
+Портальное меню получает position/left/width/top/bottom инлайн
+из JS: остальные свойства (фон, рамка, тень) — отсюда. */
 .ctl-select { position: relative; min-width: 0; }
 .ctl-select-trigger { display: flex; align-items: center; gap: var(--space-2); width: 100%; height: var(--field-h);
 padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--surface-1); border: 1px solid var(--border);
@@ -137,6 +167,8 @@ color: var(--text-1); font-size: var(--fs-s); font-weight: 600; text-align: left
 transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background var(--motion-fast); }
 .ctl-select-trigger:hover { border-color: var(--border-strong); background: var(--surface-2); }
 .ctl-select-trigger:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Busy-состояние: раньше его давал нативный select, теперь явно. */
+.ctl-select-trigger[disabled] { opacity: 0.45; pointer-events: none; }
 .ctl-select.is-open .ctl-select-trigger { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .ctl-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-select-caret { flex: none; display: flex; color: var(--text-3); }
@@ -158,3 +190,125 @@ color: var(--text-1); transition: background var(--motion-fast); }
 .ctl-select-opt-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-select-check { flex: none; width: var(--icon-s); display: flex; color: var(--accent); }
 .ctl-select-check svg { width: var(--icon-s); height: var(--icon-s); }
+/* ============================================================
+ЖИВОЙ КОНЧИК ПОЛЗУНКА · единая технология (.onyx-tip*)
+Владелец разметки и правила гейта — components/sliderTip.js.
+Потребители: хотбар (miniProgress), перемотка и громкость
+(player/progress + player/transport). Своих копий кожи у них
+больше нет — только отображение переменных и габариты.
+Слои:
+· .onyx-tip          носитель переменных, высота = дорожка;
+· .onyx-tip-clip     клип по краям дорожки (свечение наружу не
+                     выходит), высота = --tip-clip;
+· .onyx-tip-glow     ЖАР: opacity=--tip-heat с transition —
+                     пауза/mute остывают плавно;
+· .onyx-tip-carrier  едет translateX(--tip-p * 100%);
+· trail/spill/halo   НАЛИЧИЕ: opacity=--tip-in БЕЗ transition —
+                     свет идёт за пальцем без задержки
+                     (вложенные opacity перемножаются, поэтому
+                     два канала независимы по времени);
+· .onyx-tip-cap-carrier + .onyx-tip-cap — ФОРМА конца.
+ФИКС КВАДРАТНОГО КРАЯ НА МАКСИМУМЕ: колпачок вне клипа, а его
+носитель инсетнут на радиус (--tip-cap/2) с обеих сторон, поэтому
+центр едет r → W−r и круг всегда целиком внутри пилюли, касаясь
+скруглённого конца. Прежде центр доходил до самой кромки и клип
+срезал половину круга — правый край читался плоским.
+ФИКС «ЖИРНАЯ РАССЕЯННАЯ ЛИНИЯ»: клип, толщина хвоста и диаметр
+колпачка — ТОКЕНЫ (--tip-clip / --tip-trail-h / --tip-cap), а не
+жёсткие производные высоты дорожки. Дефолты ниже повторяют
+прежнее поведение плеера 1:1; хотбар переопределяет их под свою
+волосяную линию 2px (css/components/shell.css).
+============================================================ */
+.onyx-tip {
+--tip-h: 4px;
+--tip-p: 0;
+--tip-in: 0;
+--tip-heat: 1;
+--tip-trail: 56px;
+--tip-spill: 22px;
+--tip-halo: 34px;
+/* Габариты, соразмерные дорожке. Потребитель вправе переопределить. */
+--tip-clip: calc(var(--tip-h) * 6);
+--tip-trail-h: calc(var(--tip-h) * 2);
+--tip-cap: var(--tip-h);
+position: absolute;
+left: 0;
+right: 0;
+top: 50%;
+height: var(--tip-h);
+transform: translateY(-50%);
+pointer-events: none;
+}
+.onyx-tip-clip { position: absolute; left: 0; right: 0; top: 50%; height: var(--tip-clip); transform: translateY(-50%); overflow: hidden; }
+.onyx-tip-glow { position: absolute; inset: 0; opacity: var(--tip-heat); transition: opacity var(--motion-slow) var(--ease); }
+.onyx-tip-carrier { position: absolute; inset: 0; transform: translateX(calc(var(--tip-p) * 100%)); }
+.onyx-tip-carrier > i, .onyx-tip-cap { position: absolute; top: 50%; pointer-events: none; }
+/* Кометный хвост позади кончика; якорь масштаба — своя правая кромка. */
+.onyx-tip-trail {
+right: 100%;
+width: var(--tip-trail);
+height: var(--tip-trail-h);
+transform-origin: 100% 50%;
+transform: translateY(-50%) scaleX(calc(0.72 + 0.28 * var(--tip-heat)));
+border-radius: 999px;
+background: linear-gradient(90deg, transparent, var(--accent-glow));
+opacity: calc(0.6 * var(--tip-in));
+transition: transform var(--motion-slow) var(--ease);
+}
+/* Сход вперёд: начинается цветом полосы — стык без ступеньки. */
+.onyx-tip-spill {
+left: 0;
+width: var(--tip-spill);
+height: var(--tip-h);
+transform-origin: 0 50%;
+transform: translateY(-50%) scaleX(calc(0.7 + 0.3 * var(--tip-heat)));
+border-radius: 0 999px 999px 0;
+background: linear-gradient(90deg, var(--accent), var(--accent-glow) 25%, transparent);
+opacity: var(--tip-in);
+transition: transform var(--motion-slow) var(--ease);
+}
+.onyx-tip-halo {
+left: 0;
+width: var(--tip-halo);
+height: calc(var(--tip-halo) * 0.6);
+transform: translate(-50%, -50%) scale(calc(0.88 + 0.12 * var(--tip-heat)));
+border-radius: 50%;
+background: radial-gradient(closest-side, var(--accent-glow), transparent 72%);
+opacity: var(--tip-in);
+transition: transform var(--motion-slow) var(--ease);
+}
+/* Форма конца: вне клипа + инсет на радиус → всегда круглый. */
+.onyx-tip-cap-carrier {
+position: absolute;
+top: 50%;
+left: calc(var(--tip-cap) / 2);
+right: calc(var(--tip-cap) / 2);
+height: 0;
+transform: translateX(calc(var(--tip-p) * 100%));
+}
+.onyx-tip-cap {
+left: 0;
+width: var(--tip-cap);
+height: var(--tip-cap);
+margin-left: calc(var(--tip-cap) / -2);
+transform: translateY(-50%);
+border-radius: 50%;
+background: var(--accent);
+opacity: clamp(0, calc(var(--tip-p) * 200), 1);
+}
+/* Остывание по классу (хотбар). Перемотка/громкость задают жар
+каскадом от .is-playing / .is-muted — правило кожи одно и то же. */
+.onyx-tip.is-cool { --tip-heat: 0.5; }
+/* Экономный тир: декор долой, форма конца остаётся. */
+[data-perf="low"] .onyx-tip-trail,
+[data-perf="low"] .onyx-tip-spill,
+[data-perf="low"] .onyx-tip-halo { display: none; }
+[data-perf="low"] .onyx-tip-glow,
+[data-perf="low"] .onyx-tip-trail,
+[data-perf="low"] .onyx-tip-spill,
+[data-perf="low"] .onyx-tip-halo { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+.onyx-tip-glow, .onyx-tip-trail, .onyx-tip-spill, .onyx-tip-halo { transition: none; }
+.onyx-tip-trail, .onyx-tip-spill { transform: translateY(-50%); }
+.onyx-tip-halo { transform: translate(-50%, -50%); }
+}

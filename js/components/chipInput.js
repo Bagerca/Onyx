@@ -8,32 +8,34 @@ ONYX · Единый чип-инпут (авторы / фиты / альбомы
 · Backspace по пустому полю — снять последний чип;
 · Paste «A, B; C» — разбить на несколько тегов;
 · blur коммитит набранное МОЛЧА и никогда не открывает меню.
-
 НОВОЕ: ВЫБРАННЫЕ ЧИПЫ БОЛЬШЕ НЕ «ГОЛЫЙ ТЕКСТ».
 Раньше аватарку получала только подсказка в меню, а после выбора
 чип оставался плоской подписью — визуальная связь с артистом/
 альбомом терялась. Теперь каждый чип несёт тот же арт:
 · слот .edc-chip-cover резолвится тем же avatar(item), что и меню,
-  и тем же кэшем coverCache (имя → url|null), поэтому подсказка и
-  чип не грузят картинку дважды;
+и тем же кэшем coverCache (имя → url|null), поэтому подсказка и
+чип не грузят картинку дважды;
 · до загрузки / если арта нет — кружок с avatarIcon (user/disc):
-  чип всегда сохраняет форму и не «прыгает» при докраске;
+чип всегда сохраняет форму и не «прыгает» при докраске;
 · запись результата ищет слот по ТЕКУЩЕМУ индексу имени, а не по
-  индексу на момент запроса — удаление соседнего чипа не красит
-  чужой слот; параллельные запросы одного имени дедуплицируются.
-
+индексу на момент запроса — удаление соседнего чипа не красит
+чужой слот; параллельные запросы одного имени дедуплицируются.
 НОВОЕ: ТАП ПО ЧИПУ КОПИРУЕТ ИМЯ.
 Чип разделён на две настоящие кнопки: .edc-chip-main (копировать)
 и .edc-chip-rm (убрать, data-rm прежний). Копирование — общим
 helpers.copyText (clipboard API → execCommand fallback), тост +
 галочка-вспышка на самом чипе. Клик по чипу НЕ открывает меню и
 не уводит фокус в поле — этим владеет stopPropagation.
+ИЗМЕНЕНО (партия U1b): локальный Set таймеров вспышки заменён
+ОБЩИМ utils/timers.js (гейт alive передан как isAlive); destroy
+гасит вспышки одним clear(). Поведение и классы 1:1.
 ============================================================ */
 import { icon } from '../utils/icons.js';
 import { esc, copyText } from '../utils/helpers.js';
 import { toast } from './modal.js';
 import { t } from '../utils/strings.js';
 import { createDropdown } from './dropdown.js';
+import { createTimers } from '../utils/timers.js';
 
 const COPIED_FLASH_MS = 1000;
 
@@ -52,7 +54,6 @@ export function chipInput({
   el.innerHTML = `<div class="edc-box" data-box></div><div class="edc-menu hidden" data-menu role="listbox" aria-label="${esc(label || placeholder)}"></div>`;
   const box = el.querySelector('[data-box]');
   const menu = el.querySelector('[data-menu]');
-
   const input = document.createElement('input');
   input.className = 'edc-input';
   input.type = 'text';
@@ -68,7 +69,8 @@ export function chipInput({
   let paintToken = 0;
   const coverCache = new Map();   // name → url | null (нет аватара)
   const coverPending = new Set(); // name → запрос в полёте (дедуп)
-  const timers = new Set();
+  /* Единый реестр таймеров вспышки копирования. */
+  const timers = createTimers({ label: 'ChipInput', isAlive: () => alive });
 
   const dd = createDropdown({
     root: el,
@@ -123,12 +125,10 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
         return null;
       });
   }
-
   function setChipArt(slot, url) {
     slot.innerHTML = `<img src="${url}" alt="">`;
     slot.classList.add('has-art');
   }
-
   /* Докраска чипов: пишем в слот ТЕКУЩЕГО индекса этого имени. */
   function paintChipCovers() {
     if (!avatar || !alive) return;
@@ -175,7 +175,6 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
     catch (e) { console.error('[ChipInput] suggest', e); list = []; }
     dd.setItems(list, { active: -1 });
   }
-
   function commit(name) {
     const n = String(name || '').replace(/\s+/g, ' ').trim();
     input.value = '';
@@ -187,7 +186,6 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
     emit();
     return true;
   }
-
   function removeAt(i) {
     if (i < 0 || i >= vals.length) return;
     vals.splice(i, 1);
@@ -206,11 +204,9 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
     console.log('[ChipInput] копирование имени:', name, ok ? 'ok' : 'fail');
     if (!ok || !btn) return;
     btn.classList.add('is-copied');
-    const id = setTimeout(() => {
-      timers.delete(id);
+    timers.later(() => {
       try { btn.classList.remove('is-copied'); } catch (_) { /* noop */ }
     }, COPIED_FLASH_MS);
-    timers.add(id);
   }
 
   box.addEventListener('click', e => {
@@ -221,7 +217,6 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
     input.focus();
     refresh();           // клик по полю открывает топ даже без текста
   });
-
   input.addEventListener('input', refresh);
   input.addEventListener('focus', refresh);
   input.addEventListener('click', refresh);
@@ -259,13 +254,11 @@ ${m.isNew ? '<span class="edc-opt-new">новый</span>' : `<span class="edc-op
     destroy() {
       alive = false;
       paintToken++;
-      for (const id of timers) clearTimeout(id);
       timers.clear();
       coverPending.clear();
       dd.destroy();
     },
   };
 }
-
 // TODO: Future Enhancement — drag-to-reorder чипов (порядок = вклад авторов).
 export default { chipInput };

@@ -5,8 +5,16 @@ ONYX · Фасад тегов, обложек и фона.
 вызова: порядок инициализации и циклические импорты безопасны,
 форма экспорта подмодулей (default/named) не важна.
 ensureCover   → превью COVER_SIZE (единый размер из tags/coverCache.js;
-                раньше в комментарии стояло устаревшее «300px»)
+раньше в комментарии стояло устаревшее «300px»)
 ensureCoverHi → оригинал из файла (большой экран плеера)
+ИЗМЕНЕНО (партия U3): УДАЛЁН мёртвый экспорт creditsPatch.
+Он был не только без потребителей, но и СЛОМАН: обёртка звала
+R().creditsPatch([track]), а реальная сигнатура подмодуля —
+creditsPatch(patch, track) (патч первым аргументом). Вызов вернул
+бы undefined вместо патча. Настоящий разбор авторства живёт в
+tags/tagReader.creditsPatch и вызывается оттуда же (readTagsFromBlob,
+patchFromNative) — он НЕ тронут. Публичная поверхность фасада
+сузилась на один заведомо нерабочий метод; остальные обёртки 1:1.
 ============================================================ */
 import db from '../utils/db.js';
 import { playerBackdrop } from '../utils/backdrop.js';
@@ -34,26 +42,21 @@ function call(mod, name, args, fallback) {
 export function ensureCover(track) {
   return call(C(), 'ensureCover', [track], () => call(K(), 'coverUrl', [track]));
 }
-
 /** Оригинал для плеера; при недоступности — превью, а не пустота. */
 export function ensureCoverHi(track) {
   return call(C(), 'ensureCoverHi', [track], () => ensureCover(track));
 }
-
 export function coverUrl(track) {
   return call(K(), 'coverUrl', [track]);
 }
-
 export function readCoverBlob(track) {
   return call(C(), 'readCoverBlob', [track]);
 }
-
 export function invalidateCovers() {
   const k = K();
   if (typeof k.invalidateCovers === 'function') return k.invalidateCovers();
   return null;
 }
-
 export function backdropUrl(track) {
   return playerBackdrop(track, { ensureCover, covers: db.covers });
 }
@@ -62,24 +65,17 @@ export function backdropUrl(track) {
 export function ensureLib() {
   return call(R(), 'ensureLib', [], () => Promise.resolve(null));
 }
-
 export function readOne(track) {
   return call(R(), 'readOne', [track]);
 }
-
 export function readPic(blob) {
   return call(R(), 'readPic', [blob]);
-}
-
-export function creditsPatch(track) {
-  return call(R(), 'creditsPatch', [track], () => Promise.resolve(null));
 }
 
 /* ---------- запись ---------- */
 export function writeTags(...args) {
   return call(W(), 'writeTags', args);
 }
-
 export function commitCover(...args) {
   return call(W(), 'commitCover', args, () => Promise.resolve({}));
 }
@@ -88,14 +84,12 @@ export function commitCover(...args) {
 export function startQueue(...args) {
   return call(Q(), 'startQueue', args);
 }
-
 export function stopQueue() {
   const q = Q();
   if (typeof q.stopQueue === 'function') return q.stopQueue();
   if (typeof q.cancelQueue === 'function') return q.cancelQueue();
   return null;
 }
-
 export function cancelQueue() { return stopQueue(); }
 
 /* ---------- ключи ---------- */
@@ -108,5 +102,5 @@ export function coverKeyOf(track, mtime) {
 export default {
   ensureLib, coverUrl, ensureCover, ensureCoverHi, readCoverBlob, backdropUrl, invalidateCovers,
   startQueue, stopQueue, cancelQueue, writeTags, commitCover,
-  readOne, readPic, creditsPatch, coverKeyOf,
+  readOne, readPic, coverKeyOf,
 };

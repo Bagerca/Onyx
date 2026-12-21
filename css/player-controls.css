@@ -12,35 +12,31 @@ border-radius: на 6% трека от 2px радиуса остаётся 0.12p
 из двух несжимаемых частей:
 · дорожка = пилюля (border-radius:999px) с overflow:hidden —
 она сама скругляет НАЧАЛО заполнения и правый край на 100%;
-· у головки — круглый колпачок (.pv-seek-cap / .pv-vol-cap)
-диаметром в высоту дорожки: он едет translateX и не сжимается,
-поэтому ведущий конец всегда круглый. У громкости раньше
-конца не было вовсе — теперь тот же колпачок.
-СВЕЧЕНИЕ НЕ ВЫХОДИТ ЗА ПОЛОСУ.
-Хвост .pv-seek-trail уходит на 56px ВЛЕВО от головки, и на малой
-позиции он вылезал за левый край дорожки — это и был видимый
-«ореол слева вне прогрессбара». Гейт по opacity этого не лечил:
-он лишь делал ореол тусклее, но не убирал за край. Теперь весь
-мягкий слой (.pv-seek-soft: хвост, сход, ореол, колпачок) лежит
-в клипе, чьи left/right совпадают с дорожкой ПИКСЕЛЬ В ПИКСЕЛЬ,
-а высота — шесть дорожек, чтобы вертикальный блум не резался.
-Ни один пиксель свечения не может оказаться левее начала или
-правее конца полосы. Замер ширины в JS больше не нужен.
-Бусина (.pv-seek-thumb) живёт отдельно и НЕ клипуется — она
-обязана выступать за дорожку, как у любого слайдера.
+· у головки — круглый колпачок диаметром в высоту дорожки.
+ИЗМЕНЕНО: КОЖА КОНЧИКА ВЫНЕСЕНА В ОБЩУЮ ТЕХНОЛОГИЮ.
+Блоки .pv-seek-soft / -soft-carrier / -trail / -spill / -halo /
+-cap и .pv-vol-soft / -soft-carrier / -cap УДАЛЕНЫ: это были две
+копии одной технологии (третья жила в shell.css для хотбара).
+Теперь разметку даёт components/sliderTip.js (tipMarkup), кожа и
+геометрия — css/components/controls.css (.onyx-tip*). Здесь
+осталось только ОТОБРАЖЕНИЕ переменных экрана на канонические:
+--pv-track-h → --tip-h, --pv-p/--pv-v → --tip-p,
+--pv-tip/--pv-vtip → --tip-in, состояние → --tip-heat.
+ГРОМКОСТЬ ПОЛУЧИЛА ПОЛНЫЙ КОНЧИК (хвост/сход/ореол), а не только
+колпачок: все три ползунка приложения выглядят одинаково.
+ФИКС «НА МАКСИМУМЕ ПРАВЫЙ КРАЙ КВАДРАТНЫЙ»: колпачок больше не
+клипуется и его носитель инсетнут на радиус (см. .onyx-tip-cap*),
+поэтому круг всегда целиком внутри пилюли. Бусина перемотки
+инсетнута так же — центр бусины и центр колпачка совпадают на
+любой позиции, включая 0% и 100%.
+СВЕЧЕНИЕ НЕ ВЫХОДИТ ЗА ПОЛОСУ: клип .onyx-tip-clip совпадает с
+дорожкой пиксель в пиксель, запас по высоте — шесть дорожек.
 ИЗМЕНЕНО: КНОПКА ГРОМКОСТИ КРАСНЕЕТ В MUTE.
-Состояние mute уже несёт aria-pressed="true" (ставит
-player/transport.js), поэтому цвет меняется одним селектором:
-было var(--accent) → стало var(--danger). Токен семантический,
-его НЕ переопределяет адаптивный акцент трека (accentPalette
-пишет только пять --accent*-переменных), поэтому красный
-остаётся красным в обоих скинах, обоих режимах и на любом
-цветном треке. Сами три состояния иконки (mute / volumeLow /
-volume) выбирает transport.js — здесь только цвет.
-ПК (≥1024px): правая половина центрируется ВНУТРИ себя —
-инфо/чипы/транспорт по центру своей колонки, действия —
-центрованной группой, а не прижаты к левому краю половины.
-Контролы крупнее и просторнее, дорожки толще (--pv-track-h).
+Состояние mute несёт aria-pressed="true" (ставит transport.js),
+поэтому цвет меняется одним селектором: var(--danger) — токен
+семантический, адаптивный акцент его не переопределяет.
+ПК (≥1024px): правая половина центрируется ВНУТРИ себя, контролы
+крупнее, дорожки толще (--pv-track-h), хвост/ореол длиннее.
 ============================================================ */
 /* - Прогресс - */
 .pv-progress { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -48,7 +44,15 @@ volume) выбирает transport.js — здесь только цвет.
 --pv-track-h: 4px;
 position: relative;
 height: var(--tap-s);
+/* Карта на канонический кончик: позиция — тот же вар, что красит
+   fill (рассинхрон невозможен), гейт пишет player/progress.js. */
+--tip-h: var(--pv-track-h);
+--tip-p: var(--pv-p, 0);
+--tip-in: var(--pv-tip, 0);
+--tip-heat: 0.5;
 }
+/* Жар от состояния плеера: пауза остывает плавно (opacity glow). */
+.pv-root.is-playing .pv-seek-wrap { --tip-heat: 1; }
 /* Дорожка-пилюля клипует заполнение: начало всегда круглое. */
 .pv-seek-track {
 position: absolute;
@@ -70,78 +74,12 @@ transform-origin: left center;
 transform: scaleX(var(--pv-p, 0));
 will-change: transform;
 }
-/* Мягкий слой: клип по краям дорожки, запас по высоте под блум. */
-.pv-seek-soft {
-position: absolute;
-left: 0;
-right: 0;
-top: 50%;
-height: calc(var(--pv-track-h) * 6);
-transform: translateY(-50%);
-overflow: hidden;
-pointer-events: none;
-}
-.pv-seek-soft-carrier {
-position: absolute;
-inset: 0;
-transform: translateX(calc(var(--pv-p, 0) * 100%));
-will-change: transform;
-}
-/* Ореол-хвост позади головки: right:100% ставит его правый край
-ровно в кончик; левый излишек срезает клип .pv-seek-soft. */
-.pv-seek-trail {
-position: absolute;
-right: 100%;
-top: 50%;
-width: 56px;
-height: calc(var(--pv-track-h) * 2);
-transform: translateY(-50%);
-border-radius: 999px;
-background: linear-gradient(90deg, transparent, var(--accent-glow));
-opacity: calc(0.6 * var(--pv-tip, 0) * var(--pv-heat, 0.55));
-}
-/* Сход ВПЕРЁД: начинается цветом полосы (стык без ступеньки). */
-.pv-seek-spill {
-position: absolute;
-left: 0;
-top: 50%;
-width: 22px;
-height: var(--pv-track-h);
-transform: translateY(-50%);
-border-radius: 0 999px 999px 0;
-background: linear-gradient(90deg, var(--accent), var(--accent-glow) 25%, transparent);
-opacity: var(--pv-tip, 0);
-}
-.pv-seek-halo {
-position: absolute;
-left: 0;
-top: 50%;
-width: 34px;
-height: 20px;
-transform: translate(-50%, -50%);
-border-radius: 50%;
-background: radial-gradient(closest-side, var(--accent-glow), transparent 72%);
-opacity: calc(var(--pv-tip, 0) * var(--pv-heat, 0.55));
-transition: width var(--motion-fast) var(--ease), height var(--motion-fast) var(--ease);
-}
-/* Несжимаемый круглый конец заполнения. */
-.pv-seek-cap {
-position: absolute;
-left: 0;
-top: 50%;
-width: var(--pv-track-h);
-height: var(--pv-track-h);
-margin-left: calc(var(--pv-track-h) / -2);
-transform: translateY(-50%);
-border-radius: 50%;
-background: var(--accent);
-opacity: clamp(0, calc(var(--pv-p, 0) * 200), 1);
-}
-/* Бусина вне клипа: как у любого слайдера, выступает за дорожку. */
+/* Бусина вне клипа: как у любого слайдера, выступает за дорожку.
+   Инсет на радиус — центр совпадает с центром колпачка кончика. */
 .pv-seek-thumb-carrier {
 position: absolute;
-left: 0;
-right: 0;
+left: calc(var(--pv-track-h) / 2);
+right: calc(var(--pv-track-h) / 2);
 top: 50%;
 height: 0;
 pointer-events: none;
@@ -160,9 +98,7 @@ transform: translate(-50%, -50%);
 box-shadow: 0 0 0 1px var(--accent-soft), 0 0 12px var(--accent-glow);
 transition: width var(--motion-fast) var(--ease), height var(--motion-fast) var(--ease);
 }
-.pv-root.is-playing { --pv-heat: 1; }
 .pv-seek-wrap.is-dragging .pv-seek-thumb { width: 20px; height: 20px; }
-.pv-seek-wrap.is-dragging .pv-seek-halo { width: 44px; height: 24px; }
 .pv-seek {
 position: absolute;
 inset: 0;
@@ -316,7 +252,14 @@ position: relative;
 flex: 1;
 height: var(--tap-s);
 min-width: 0;
+/* Та же карта, что у перемотки: кончик один и тот же. */
+--tip-h: var(--pv-track-h);
+--tip-p: var(--pv-v, 0.5);
+--tip-in: var(--pv-vtip, 0);
+--tip-heat: 1;
 }
+/* Mute остужает свечение (opacity glow анимируется в коже). */
+.pv-vol-wrap.is-muted { --tip-heat: 0.35; }
 .pv-vol-track {
 position: absolute;
 left: 0;
@@ -336,34 +279,6 @@ background: var(--accent);
 transform-origin: left center;
 transform: scaleX(var(--pv-v, 0.5));
 will-change: transform;
-}
-.pv-vol-soft {
-position: absolute;
-left: 0;
-right: 0;
-top: 50%;
-height: calc(var(--pv-track-h) * 6);
-transform: translateY(-50%);
-overflow: hidden;
-pointer-events: none;
-}
-.pv-vol-soft-carrier {
-position: absolute;
-inset: 0;
-transform: translateX(calc(var(--pv-v, 0.5) * 100%));
-will-change: transform;
-}
-.pv-vol-cap {
-position: absolute;
-left: 0;
-top: 50%;
-width: var(--pv-track-h);
-height: var(--pv-track-h);
-margin-left: calc(var(--pv-track-h) / -2);
-transform: translateY(-50%);
-border-radius: 50%;
-background: var(--accent);
-opacity: clamp(0, calc(var(--pv-v, 0.5) * 200), 1);
 }
 .pv-vol {
 position: absolute;
@@ -424,10 +339,6 @@ border-color var(--motion-fast) var(--ease);
 [data-perf="low"] .pv-tbtn--play { box-shadow: none; }
 [data-perf="low"] .pv-root.is-playing .pv-tbtn--play::before { animation: none; opacity: 0; }
 [data-perf="low"] .pv-seek-thumb { box-shadow: none; }
-/* Декор гасим, форму конца полосы (.pv-*-cap) сохраняем. */
-[data-perf="low"] .pv-seek-halo,
-[data-perf="low"] .pv-seek-trail,
-[data-perf="low"] .pv-seek-spill { display: none; }
 [data-perf="low"] .pv-times,
 [data-perf="low"] .pv-vol-pct { text-shadow: none; }
 [data-perf="low"] .pv-vol-btn { filter: none; }
@@ -435,7 +346,7 @@ border-color var(--motion-fast) var(--ease);
 [data-perf="low"] .pv-vol-track { box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
 .pv-root.is-playing .pv-tbtn--play::before { animation: none; }
-.pv-seek-halo, .pv-seek-thumb { transition: none; }
+.pv-seek-thumb { transition: none; }
 }
 @media (min-width: 760px) {
 .pv-transport { justify-content: flex-start; }
@@ -444,16 +355,12 @@ border-color var(--motion-fast) var(--ease);
 /* - ПК (≥1024px): правая половина центрируется ВНУТРИ себя - */
 @media (min-width: 1024px) {
 .pv-transport { justify-content: center; gap: var(--space-4); padding: var(--space-2) 0; }
-.pv-seek-wrap { --pv-track-h: 6px; height: var(--tap); }
+.pv-seek-wrap { --pv-track-h: 6px; height: var(--tap); --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
 .pv-seek-thumb { width: 16px; height: 16px; }
 .pv-seek-wrap.is-dragging .pv-seek-thumb { width: 22px; height: 22px; }
-.pv-seek-halo { width: 40px; height: 24px; }
-.pv-seek-wrap.is-dragging .pv-seek-halo { width: 52px; height: 30px; }
-.pv-seek-trail { width: 68px; }
-.pv-seek-spill { width: 26px; }
 .pv-times { font-size: var(--fs-m); }
 .pv-volume { gap: var(--space-3); }
-.pv-vol-wrap { --pv-track-h: 6px; height: var(--tap); }
+.pv-vol-wrap { --pv-track-h: 6px; height: var(--tap); --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
 .pv-vol-pct { font-size: var(--fs-m); }
 .pv-actions {
 gap: var(--space-3);

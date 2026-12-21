@@ -14,10 +14,19 @@ CSS-правило .set-row + .set-row (разделители между стр
 поверх components/dropdown.js (реестр «одно открытое»,
 клавиатура, клик-вне, позиционирование вверх/вниз внутри
 скролл-контейнера). Контракт {nodes,set} прежний + destroy().
+ИЗМЕНЕНО (партия W2): ядро select ВЫНЕСЕНО в components/select.js
+и стало общим с триммером (формат) и mergeDialog (имя). Здесь
+осталась только обвязка строки настроек: .set-row + label +
+селект с классом set-control. Разметка триггера/меню, клавиатура,
+покраска значения и destroy больше не дублируются.
+Поведение настроек 1:1: boundary '.view-scroll', inline-меню
+(портал не нужен — boundary совпадает с клипом скролла).
+Прямой импорт dropdown.js отсюда убран: он был нужен только
+селекту и после выноса стал бы мёртвой зависимостью.
 ============================================================ */
 import { icon } from '../utils/icons.js';
 import { esc, paintRange } from '../utils/helpers.js';
-import { createDropdown } from './dropdown.js';
+import { createSelect } from './select.js';
 /* Карточка-секция. add() принимает DOM-узлы и контролы ({nodes}). */
 export function sectionCard(title, iconName = null) {
 const el = document.createElement('section');
@@ -90,78 +99,24 @@ try { onChange(b.dataset.v); } catch (err) { console.error('[Controls] segmented
 });
 return { nodes: [row, seg], set };
 }
-/* Select-строка: стилизованное меню поверх dropdown.js (не нативный select). */
+/* Select-строка: обвязка общего ядра components/select.js. */
 export function selectRow({ name, desc = '', options = [], value, onChange = () => {}, boundary = '.view-scroll' }) {
 const el = document.createElement('div');
 el.className = 'set-row';
 el.appendChild(rowMain(name, desc));
-const wrap = document.createElement('div');
-wrap.className = 'ctl-select set-control';
-const trigger = document.createElement('button');
-trigger.type = 'button';
-trigger.className = 'ctl-select-trigger';
-trigger.setAttribute('aria-haspopup', 'listbox');
-trigger.setAttribute('aria-expanded', 'false');
-trigger.setAttribute('aria-label', name);
-trigger.innerHTML = `<span class="ctl-select-value"></span><span class="ctl-select-caret" aria-hidden="true">${icon('chevronRight')}</span>`;
-const menu = document.createElement('div');
-menu.className = 'ctl-select-menu hidden';
-menu.setAttribute('role', 'listbox');
-menu.setAttribute('aria-label', name);
-const list = document.createElement('div');
-list.className = 'ctl-select-list';
-menu.appendChild(list);
-wrap.appendChild(trigger);
-wrap.appendChild(menu);
-el.appendChild(wrap);
-const valueEl = trigger.querySelector('.ctl-select-value');
-const opts = Array.isArray(options) ? options : [];
-let cur = value;
-let alive = true;
-function labelOf(v) {
-const o = opts.find(x => x.value === v);
-return o ? o.label : String(v ?? '');
-}
-function paint() { valueEl.textContent = labelOf(cur); }
-const dd = createDropdown({
-root: wrap,
-anchor: wrap,
-menu,
-list,
+const sel = createSelect({
+options,
+value,
+onChange,
+label: name,
 boundary,
-minH: 132,
-maxH: 264,
-renderItem: (o, active) => `
-<button type="button" class="ctl-select-opt${o.value === cur ? ' is-selected' : ''}${active ? ' is-active' : ''}" role="option" aria-selected="${o.value === cur}">
-<span class="ctl-select-opt-label">${esc(o.label)}</span>
-<span class="ctl-select-check" aria-hidden="true">${o.value === cur ? icon('check') : ''}</span>
-</button>`,
-onPick: o => {
-cur = o.value;
-paint();
-trigger.focus();
-try { onChange(o.value); } catch (e) { console.error('[Controls] select onChange', e); }
-},
-canOpen: () => alive,
-onOpen: () => { trigger.setAttribute('aria-expanded', 'true'); wrap.classList.add('is-open'); },
-onClose: () => { trigger.setAttribute('aria-expanded', 'false'); wrap.classList.remove('is-open'); },
+className: 'set-control',
 });
-function open() {
-if (!alive || !opts.length) return;
-const idx = opts.findIndex(o => o.value === cur);
-dd.setItems(opts, { active: idx >= 0 ? idx : 0 });
-}
-trigger.addEventListener('click', () => {
-if (dd.isOpen()) dd.close(); else open();
-});
-trigger.addEventListener('keydown', e => {
-if (dd.handleKey(e, open)) e.preventDefault();
-});
-paint();
+el.appendChild(sel.el);
 return {
 nodes: [el],
-set(v) { cur = v; paint(); if (dd.isOpen()) open(); },
-destroy() { alive = false; dd.destroy(); },
+set(v) { sel.set(v); },
+destroy() { sel.destroy(); },
 };
 }
 /* Слайдер 0..1 с живым процентом. Внешний set() игнорируется,

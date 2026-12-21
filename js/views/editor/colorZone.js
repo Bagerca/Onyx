@@ -21,6 +21,9 @@ ONYX · Карточка «Цвет трека» в редакторе (адап
 Поведение сервиса не менялось: manual вечен, auto инвалидируется
 по coverKey, цвет коммитится сразу в JSON-сайдкар и НЕ участвует
 в dirty/save-flow аудио. Контракт { refresh, destroy } прежний.
+ИЗМЕНЕНО (партия U1b-3): локальный mode() удалён — единое чтение
+режима документа themes.currentMode() (превью красится тем же
+правилом, что экран плеера и общий контроллер акцента).
 ============================================================ */
 import trackColorService from '../../services/trackColorService.js';
 import { openColorPicker } from '../../components/colorPicker.js';
@@ -31,6 +34,7 @@ import { t } from '../../utils/strings.js';
 import { normalizeHex, rgbToHex, buildPalette, applyAccentVars } from '../../utils/accentPalette.js';
 import { parseColor, lighten, darken } from '../../utils/color.js';
 import { creditsHtml } from '../../utils/credits.js';
+import { currentMode } from '../../themes.js';
 
 /* Ступени ленты: две тени, базовый, два света. */
 const TONE_STEPS = [-0.32, -0.16, 0, 0.18, 0.36];
@@ -44,49 +48,46 @@ export function createColorZone({ root, getTrack, getCoverUrl }) {
     console.warn('[ColorZone] root не передан — карточка цвета не смонтирована');
     return { refresh() {}, destroy() {} };
   }
-
   let alive = true;
   let busy = false;
   let token = 0;
   let previewSig = '';
   let creditSig = '';
-
   root.innerHTML = `
 <div class="tcz" data-shell>
-<div class="tcz-hero">
-<button type="button" class="tcz-swatch is-empty" data-swatch aria-label="${esc(t('editor.color.swatchPick'))}">
-<span class="tcz-swatch-ic" aria-hidden="true">${icon('palette')}</span>
-</button>
-<div class="tcz-meta">
-<div class="tcz-line">
-<b class="tcz-hex" data-hex>—</b>
-<span class="tcz-src" data-src>${esc(t('editor.color.src.none'))}</span>
-</div>
-<div class="tcz-preview" data-preview>
-<span class="tcz-preview-play" aria-hidden="true">${icon('play')}</span>
-<span class="tcz-preview-bar" aria-hidden="true"><i></i></span>
-<span class="tcz-preview-credits" data-preview-credits></span>
-</div>
-<span class="tcz-preview-cap">${esc(t('editor.color.preview'))}</span>
-</div>
-</div>
-<div class="tcz-tones hidden" data-tones>
-<span class="tcz-tones-label">${esc(t('editor.color.tones'))}</span>
-<div class="tcz-tones-row" data-tones-row></div>
-</div>
-<div class="tcz-actions">
-<button type="button" class="btn btn-s" data-auto>${icon('sparkle')}<span>${esc(t('editor.color.auto'))}</span></button>
-<button type="button" class="btn btn-s" data-pick>${icon('eyedropper')}<span>${esc(t('editor.color.pick'))}</span></button>
-<button type="button" class="btn btn-s btn-ghost hidden" data-reset>${icon('refresh')}<span>${esc(t('editor.color.reset'))}</span></button>
-</div>
-<div class="tcz-field" data-field>
-<input class="tcz-input" data-hex-input type="text" maxlength="7" autocomplete="off" spellcheck="false"
-placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.hexLabel'))}">
-<button type="button" class="tcz-apply" data-apply aria-label="${esc(t('editor.color.apply'))}" title="${esc(t('editor.color.apply'))}">${icon('check')}</button>
-</div>
-<p class="tcz-note hidden" data-note>${icon('info')}<span>${esc(t('editor.color.noCover'))}</span></p>
+  <div class="tcz-hero">
+    <button type="button" class="tcz-swatch is-empty" data-swatch aria-label="${esc(t('editor.color.swatchPick'))}">
+      <span class="tcz-swatch-ic" aria-hidden="true">${icon('palette')}</span>
+    </button>
+    <div class="tcz-meta">
+      <div class="tcz-line">
+        <b class="tcz-hex" data-hex>—</b>
+        <span class="tcz-src" data-src>${esc(t('editor.color.src.none'))}</span>
+      </div>
+      <div class="tcz-preview" data-preview>
+        <span class="tcz-preview-play" aria-hidden="true">${icon('play')}</span>
+        <span class="tcz-preview-bar" aria-hidden="true"><i></i></span>
+        <span class="tcz-preview-credits" data-preview-credits></span>
+      </div>
+      <span class="tcz-preview-cap">${esc(t('editor.color.preview'))}</span>
+    </div>
+  </div>
+  <div class="tcz-tones hidden" data-tones>
+    <span class="tcz-tones-label">${esc(t('editor.color.tones'))}</span>
+    <div class="tcz-tones-row" data-tones-row></div>
+  </div>
+  <div class="tcz-actions">
+    <button type="button" class="btn btn-s" data-auto>${icon('sparkle')}<span>${esc(t('editor.color.auto'))}</span></button>
+    <button type="button" class="btn btn-s" data-pick>${icon('eyedropper')}<span>${esc(t('editor.color.pick'))}</span></button>
+    <button type="button" class="btn btn-s btn-ghost hidden" data-reset>${icon('refresh')}<span>${esc(t('editor.color.reset'))}</span></button>
+  </div>
+  <div class="tcz-field" data-field>
+    <input class="tcz-input" data-hex-input type="text" maxlength="7" autocomplete="off" spellcheck="false"
+      placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.hexLabel'))}">
+    <button type="button" class="tcz-apply" data-apply aria-label="${esc(t('editor.color.apply'))}" title="${esc(t('editor.color.apply'))}">${icon('check')}</button>
+  </div>
+  <p class="tcz-note hidden" data-note>${icon('info')}<span>${esc(t('editor.color.noCover'))}</span></p>
 </div>`;
-
   const shell = root.querySelector('[data-shell]');
   const swatch = root.querySelector('[data-swatch]');
   const hexEl = root.querySelector('[data-hex]');
@@ -102,8 +103,6 @@ placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.
   const hexInput = root.querySelector('[data-hex-input]');
   const applyBtn = root.querySelector('[data-apply]');
   const note = root.querySelector('[data-note]');
-
-  const mode = () => (document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
   const storedHex = () => {
     const tr = getTrack();
     return tr ? trackColorService.getColor(tr) : null;
@@ -113,13 +112,12 @@ placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.
 
   /* ---------- живое превью в скоупе акцента ---------- */
   function paintPreview(hex) {
-    const sig = (hex || '') + '|' + mode();
+    const sig = (hex || '') + '|' + currentMode();
     if (sig === previewSig) return;
     previewSig = sig;
-    applyAccentVars(previewEl, hex ? buildPalette(hex, mode()) : null);
+    applyAccentVars(previewEl, hex ? buildPalette(hex, currentMode()) : null);
     previewEl.classList.toggle('is-tinted', !!hex);
   }
-
   function paintCredits() {
     const tr = getTrack();
     const sig = tr ? tr.id + '|' + (tr.artist || '') : 'none';
@@ -127,7 +125,6 @@ placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.
     creditSig = sig;
     previewCredits.innerHTML = tr ? creditsHtml(tr) : '';
   }
-
   /* ---------- лента оттенков ---------- */
   function renderTones(hex, stored) {
     const c = hex ? parseColor(hex, null) : null;
@@ -141,11 +138,10 @@ placeholder="${esc(t('editor.color.hexPh'))}" aria-label="${esc(t('editor.color.
       const h = rgbToHex(v);
       const label = t('editor.color.toneApply', { hex: h });
       return `<button type="button" class="tcz-tone${h === stored ? ' is-active' : ''}" data-tone="${esc(h)}"
-style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></button>`;
+        style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></button>`;
     }).join('');
     tonesBox.classList.remove('hidden');
   }
-
   /* ---------- отрисовка состояния ---------- */
   function paint() {
     if (!alive) return;
@@ -153,7 +149,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     const stored = tr ? trackColorService.getColor(tr) : null;
     const src = tr ? trackColorService.sourceOf(tr) : null;
     const cand = candidateHex(stored);
-
     swatch.classList.toggle('is-empty', !cand);
     swatch.style.background = cand || '';
     hexEl.textContent = cand || '—';
@@ -163,18 +158,15 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     srcEl.classList.toggle('is-manual', src === 'manual');
     resetBtn.classList.toggle('hidden', src !== 'manual');
     shell.classList.toggle('is-draft', !!cand && cand !== stored);
-
     paintCredits();
     renderTones(cand, stored);
     paintPreview(cand);
-
     /* Не перетираем текст, пока пользователь печатает. */
     if (document.activeElement !== hexInput) {
       hexInput.value = stored || '';
       field.classList.remove('is-invalid');
     }
   }
-
   function syncCover() {
     if (!alive) return;
     const tr = getTrack();
@@ -187,7 +179,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     swatch.setAttribute('aria-label', preview ? t('editor.color.swatchPick') : t('editor.color.hexLabel'));
     note.classList.toggle('hidden', hasCover);
   }
-
   /** Синхронная покраска + ленивый авто-расчёт (сервис сам дедупит). */
   async function refresh() {
     if (!alive) return;
@@ -206,7 +197,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
       console.warn('[ColorZone] ensureColor:', e && e.message);
     }
   }
-
   /* ---------- действия ---------- */
   async function onAuto() {
     const tr = getTrack();
@@ -225,7 +215,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
       if (alive) { paint(); syncCover(); }
     }
   }
-
   async function commitManual(hex) {
     const tr = getTrack();
     if (!tr || !alive) return;
@@ -245,7 +234,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
       if (alive) toast(t('editor.color.invalid'), 'error');
     }
   }
-
   async function onPick() {
     const tr = getTrack();
     const url = getCoverUrl();
@@ -254,7 +242,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     if (!alive || !hex) return;
     await commitManual(hex);
   }
-
   function onApply() {
     if (busy || !alive) return;
     const hex = normalizeHex(hexInput.value);
@@ -267,7 +254,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     hexInput.value = hex;
     commitManual(hex);
   }
-
   async function onReset() {
     const tr = getTrack();
     if (busy || !alive || !tr) return;
@@ -281,7 +267,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
       console.warn('[ColorZone] reset:', e && e.message);
     }
   }
-
   /* Свотч: с артом — пипетка, без арта — фокус в HEX (не мёртвая кнопка). */
   function onSwatch() {
     if (busy || !alive) return;
@@ -289,7 +274,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     hexInput.focus();
     hexInput.select();
   }
-
   const onToneClick = e => {
     const b = e.target.closest('[data-tone]');
     if (!b || busy || !alive) return;
@@ -300,7 +284,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     paint();                       // свотч/превью/оттенки следуют за вводом
   };
   const onHexKey = e => { if (e.key === 'Enter') { e.preventDefault(); onApply(); } };
-
   swatch.addEventListener('click', onSwatch);
   autoBtn.addEventListener('click', onAuto);
   pickBtn.addEventListener('click', onPick);
@@ -309,7 +292,6 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
   tonesRow.addEventListener('click', onToneClick);
   hexInput.addEventListener('input', onHexInput);
   hexInput.addEventListener('keydown', onHexKey);
-
   /* Сервис шлёт точечное событие при смене цвета (bulk/rename/reload). */
   const onColorEvent = e => {
     if (!alive) return;
@@ -319,10 +301,8 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     if (tr && id === tr.id) paint();
   };
   window.addEventListener('onyx:trackcolor', onColorEvent);
-
   refresh();
   console.log('[ColorZone] карточка цвета v2 смонтирована (живое превью + оттенки)');
-
   return {
     refresh,
     destroy() {
@@ -342,6 +322,5 @@ style="background:${esc(h)}" title="${esc(label)}" aria-label="${esc(label)}"></
     },
   };
 }
-
 // TODO: Future Enhancement — пресеты недавних цветов и палитра из 2–3 доминант.
 export default { createColorZone };

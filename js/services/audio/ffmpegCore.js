@@ -1,23 +1,23 @@
 // js/services/audio/ffmpegCore.js
 /* ============================================================
-ONYX · Ядро FFmpeg (wasm, single-thread) — v5.
+ONYX · Ядро FFmpeg (wasm, single-thread) — v5.1.
 v3: обёртка и ядро ищутся НЕЗАВИСИМО (npm run vendor кладёт их
 в js/vendor/ffmpeg и assets/ffmpeg — единственная раскладка,
 доезжающая до APK через build-web).
 v4: настоящая отмена (эпоха + мгновенный разрыв гонки, мёртвый
 воркер больше не вешает очередь на deleteFile).
-v5: ТИХИЙ PREFLIGHT.
-· порядок баз — сначала раскладка npm run vendor, потом корень;
-· база проверяется ОДНИМ индикатором (index.js / ffmpeg-core.js),
-  остальные файлы трогаем только если индикатор на месте;
-· все пробы — HEAD (GET только при 405/501), тела не качаем;
-· удачная раскладка запоминается в localStorage и на следующем
-  старте подтверждается двумя запросами.
-Итог: в рабочей раскладке — ноль 404 в консоли вместо трёх.
+v5: тихий preflight (HEAD-пробы, индикаторы, hint в localStorage).
+ИЗМЕНЕНО (v5.1, рефакторинг, партия A): ВЕСЬ preflight переехал
+в audio/ffmpegLayout.js — bases/индикаторы/probe/hint/pickLayout
+и кэш раскладки живут там. Здесь осталось исполнение: очередь,
+ensure/attempt, watchdog, отмена, idle-unload. ensure() зовёт
+pickLayout() из соседнего модуля; кэш раскладки переживает
+unload() автоматически (модуль-синглтон), поведение 1:1.
 Контракт прежний: run() НЕ бросает, а возвращает
 {ok:true,bytes,ms} | {ok:false,reason,detail}.
 ============================================================ */
 import { audit } from '../../utils/audit.js';
+import { pickLayout } from './ffmpegLayout.js';
 
 export const MAX_BYTES = 96 * 1024 * 1024;
 const LOAD_TIMEOUT_MS = 30000;
@@ -26,29 +26,11 @@ const STALL_MS = 25000;
 const IDLE_UNLOAD_MS = 30000;
 const PROGRESS_THROTTLE_MS = 80;
 const DELETE_TIMEOUT_MS = 2000;
-const LAYOUT_KEY = 'onyx.ffmpeg.layout';
-
-const WRAPPER_INDICATOR = 'index.js';
-const WRAPPER_REST = ['classes.js', 'const.js', 'errors.js', 'utils.js', 'types.js', 'worker.js'];
-const CORE_INDICATOR = 'ffmpeg-core.js';
-const CORE_REST = ['ffmpeg-core.wasm'];
-
-/* Порядок = приоритет. Первая раскладка — та, что делает npm run vendor. */
-const WRAPPER_BASES = [
-  new URL('../../vendor/ffmpeg/', import.meta.url),     // js/vendor/ffmpeg
-  new URL('../../../vendor/ffmpeg/', import.meta.url),  // <корень>/vendor/ffmpeg
-];
-const CORE_BASES = [
-  new URL('../../../assets/ffmpeg/', import.meta.url),  // assets/ffmpeg
-  new URL('../../vendor/ffmpeg/', import.meta.url),
-  new URL('../../../vendor/ffmpeg/', import.meta.url),
-];
 
 const CRASHISH = /terminate|RuntimeError|memory access out of bounds|abort|ffmpegStalled|ffmpegExecTimeout/i;
 
 let ff = null;
 let loading = null;
-let layout = null;
 let jobs = 0;
 let idleTimer = 0;
 let queue = Promise.resolve();
@@ -78,110 +60,12 @@ function withTimeout(promise, ms, reason) {
   });
 }
 
-/* HEAD-first: existence-проба без скачивания тела. */
-async function probe(url) {
-  try {
-    const h = await fetch(url, { method: 'HEAD', cache: 'force-cache' });
-    if (h.ok) return true;
-    if (h.status !== 405 && h.status !== 501) return false;
-  } catch (_) { /* сервер без HEAD — пробуем GET */ }
-  try {
-    const r = await fetch(url, { cache: 'force-cache' });
-    if (r.ok) {
-      try { if (r.body) r.body.cancel(); } catch (_) { /* noop */ }
-      return true;
-    }
-  } catch (_) { /* noop */ }
-  return false;
-}
-
-function readLayoutHint() {
-  try {
-    const v = JSON.parse(localStorage.getItem(LAYOUT_KEY));
-    if (v && typeof v.wrapper === 'string' && typeof v.core === 'string') return v;
-  } catch (_) { /* noop */ }
-  return null;
-}
-
-function saveLayoutHint(l) {
-  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch (_) { /* noop */ }
-}
-
-/** База годна, если на месте индикатор и все остальные файлы. */
-async function checkBase(href, indicator, rest, report) {
-  if (!(await probe(href + indicator))) {
-    console.debug('[FF] базы нет:', href);
-    return false;
-  }
-  const missing = [];
-  for (const name of rest) {
-    if (!(await probe(href + name))) missing.push(name);
-  }
-  if (missing.length) {
-    report.push(href + ' → нет ' + missing.join(', '));
-    console.debug('[FF] база неполная:', href, missing.join(', '));
-    return false;
-  }
-  return true;
-}
-
-async function pickLayout() {
-  if (layout) return layout;
-
-  /* Быстрый путь: подтверждённая раскладка из прошлой сессии. */
-  const hint = readLayoutHint();
-  if (hint) {
-    const [w, c] = await Promise.all([
-      probe(hint.wrapper + WRAPPER_INDICATOR),
-      probe(hint.core + CORE_INDICATOR),
-    ]);
-    if (w && c) {
-      layout = { wrapper: hint.wrapper, core: hint.core };
-      console.log('[FF] раскладка из памяти:', layout.wrapper, '·', layout.core);
-      return layout;
-    }
-    console.debug('[FF] сохранённая раскладка устарела — ищу заново');
-  }
-
-  const report = [];
-  let wrapper = null;
-  for (const base of WRAPPER_BASES) {
-    if (await checkBase(base.href, WRAPPER_INDICATOR, WRAPPER_REST, report)) { wrapper = base.href; break; }
-  }
-
-  let core = null;
-  if (wrapper) {
-    const candidates = [wrapper];
-    for (const u of CORE_BASES) if (!candidates.includes(u.href)) candidates.push(u.href);
-    for (const href of candidates) {
-      if (await checkBase(href, CORE_INDICATOR, CORE_REST, report)) { core = href; break; }
-    }
-  }
-
-  if (!wrapper || !core) {
-    const detail = report.join(' | ') || 'ни одна база не найдена';
-    console.error('[FF] FFmpeg-ассеты не найдены. Выполни: npm run vendor, затем npm run build:web');
-    try { audit('ffmpeg.assets.missing', { report }); } catch (_) { /* noop */ }
-    const e = new Error('ffmpegAssetsMissing');
-    e.reason = 'ffmpegAssetsMissing';
-    e.detail = detail;
-    throw e;
-  }
-
-  layout = { wrapper, core };
-  saveLayoutHint(layout);
-  console.log('[FF] обёртка:', wrapper, '· ядро:', core);
-  return layout;
-}
-
 export function ensure() {
   if (ff) return Promise.resolve(ff);
   if (loading) return loading;
-
   loading = (async () => {
     const t0 = performance.now();
     const { wrapper, core } = await pickLayout();
-
     const mod = await import(wrapper + 'index.js');
     const FFmpeg = mod.FFmpeg || (mod.default && mod.default.FFmpeg);
     if (!FFmpeg) {
@@ -190,7 +74,6 @@ export function ensure() {
       throw e;
     }
     console.log('[FF] FFmpeg class загружен:', wrapper + 'index.js');
-
     const inst = new FFmpeg();
     inst.on('log', ({ type, message }) => {
       lastLogAt = performance.now();
@@ -198,7 +81,6 @@ export function ensure() {
         console.warn('[FF:core]', message);
       }
     });
-
     try {
       await withTimeout(inst.load({
         classWorkerURL: wrapper + 'worker.js',
@@ -209,19 +91,16 @@ export function ensure() {
       try { inst.terminate(); } catch (_) { /* noop */ }
       throw e;
     }
-
     ff = inst;
     const ms = Math.round(performance.now() - t0);
     console.log('[FF] ядро загружено за', ms, 'мс');
     try { audit('ffmpeg.load.ok', { ms, wrapper, core }); } catch (_) { /* noop */ }
     return ff;
   })();
-
   loading.catch((e) => {
     console.error('[FF] загрузка ядра не удалась:', e && (e.reason || e.message), e && e.detail ? '· ' + e.detail : '');
     try { audit('ffmpeg.load.fail', { reason: e && (e.reason || e.message) }); } catch (_) { /* noop */ }
   }).finally(() => { loading = null; });
-
   return loading;
 }
 
@@ -245,7 +124,6 @@ async function safeDelete(inst, name) {
 
 async function attempt({ inputs, args, outName, onProgress, retry, epoch }) {
   if (epoch !== cancelEpoch) return { ok: false, reason: 'cancelled' };
-
   let inst;
   try {
     inst = await ensure();
@@ -262,7 +140,6 @@ async function attempt({ inputs, args, outName, onProgress, retry, epoch }) {
   const written = [];
   let lastProgressAt = performance.now();
   let lastSent = 0;
-
   const progressHandler = ({ progress }) => {
     lastProgressAt = performance.now();
     if (!onProgress) return;
@@ -300,13 +177,11 @@ async function attempt({ inputs, args, outName, onProgress, retry, epoch }) {
       console.error('[FF] exec вернул код', code);
       return { ok: false, reason: 'ffmpegExit', detail: 'exit code ' + code };
     }
-
     const bytes = await inst.readFile(outName);
     if (!(bytes instanceof Uint8Array) || !bytes.length) {
       console.error('[FF] результат пуст:', outName);
       return { ok: false, reason: 'ffmpegEmpty', detail: outName };
     }
-
     if (onProgress) { try { onProgress(1); } catch (_) { /* noop */ } }
     const ms = Math.round(performance.now() - t0);
     console.log('[FF] exec ok:', outName, bytes.byteLength, 'Б,', ms, 'мс');
@@ -398,7 +273,7 @@ function scheduleIdleUnload() {
 export function unload() {
   cancelIdleUnload();
   const inst = ff;
-  ff = null; // layout остаётся — preflight не повторяем
+  ff = null; // раскладка живёт в ffmpegLayout.js — preflight не повторяем
   if (inst) { try { inst.terminate(); } catch (_) { /* noop */ } }
 }
 

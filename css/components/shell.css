@@ -4,24 +4,26 @@ ONYX · Компоненты / 5 · Оболочка приложения.
 (только иконки, ноль подсветки при удержании) и мини-плеер
 (overlay + кроссфейд при свайпе). Прогресс мини ведёт
 miniProgress.js через transform — здесь только геометрия.
-
 СПЛЭШ В ЦВЕТ ТЕМЫ.
-Знак и лоадер больше не берут отдельный «брендовый» неон:
-они красятся --accent / --accent-glow / --text-1 АКТИВНОГО скина,
-поэтому загрузочный экран графитовый в Onyx Adaptive и неоновый
-в Onyx Green, в светлом режиме — тёмный знак на светлом поле.
-Тему до первой покраски ставит инлайн-бутстрап в index.html.
-Композиция: аура темы (два радиальных стопа разных токенов) →
-два расходящихся кольца → знак с дыханием → вордмарк по буквам
-→ лоадер. Только transform/opacity; тиры и reduced-motion
-гасят движение ЯВНО (animation:none), иначе глобальное
-animation-duration:0.01ms превратило бы бесконечные циклы
-в мельтешение.
-
+Знак и лоадер красятся --accent / --accent-glow / --text-1
+АКТИВНОГО скина: загрузочный экран графитовый в Onyx Adaptive и
+неоновый в Onyx Green, в светлом режиме — тёмный знак на светлом
+поле. Тему до первой покраски ставит инлайн-бутстрап index.html.
+Композиция: аура темы → два расходящихся кольца → знак с дыханием
+→ вордмарк по буквам → лоадер. Только transform/opacity; тиры и
+reduced-motion гасят движение ЯВНО (animation:none).
 ХОТБАР ПОДНИМАЕТСЯ НАД ПАНЕЛЬЮ ДЕЙСТВИЙ ЭКРАНА:
 bottom учитывает --taskbar-h (владелец — components/miniPlayer.js,
 панель помечается data-taskbar). Порядок снизу вверх:
 таб-бар → панель действий → хотбар → контент.
+ИЗМЕНЕНО: блок .mini-progress-head / .mph-* УДАЛЁН — кожа кончика
+полосы переехала в ЕДИНУЮ технологию .onyx-tip*
+(css/components/controls.css + components/sliderTip.js). Прежде
+она была скопирована здесь и дважды в player-controls.css.
+Здесь осталось только РАЗМЕЩЕНИЕ кончика в хотбаре (полоса лежит
+на верхней кромке, а не по центру) и его габариты по data-mode:
+adopt 2px (легаси .mini-progress), own 3px (.mini-smooth).
+Кончик гаснет при свайпе вместе с полосой (общая группа ниже).
 ============================================================ */
 .scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3); }
 .scan-banner-top { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-s); font-weight: 700; min-width: 0; }
@@ -130,7 +132,8 @@ border-radius: var(--radius-s); border: 1px solid var(--danger); background: var
 transition: background var(--motion-fast), color var(--motion-fast); }
 .mini-dismiss-ic svg { width: var(--icon-s); height: var(--icon-s); }
 .miniplayer.is-armed .mini-dismiss-ic { background: var(--danger); color: var(--bg); }
-.mini-cover, .mini-meta, .miniplayer .icon-btn, .mini-progress { opacity: clamp(0, calc(1 - var(--swipe, 0) * 1.7), 1); transition: opacity 120ms linear; }
+/* Кончик полосы гаснет при свайпе так же, как сама полоса. */
+.mini-cover, .mini-meta, .miniplayer .icon-btn, .mini-progress, .miniplayer .onyx-tip { opacity: clamp(0, calc(1 - var(--swipe, 0) * 1.7), 1); transition: opacity 120ms linear; }
 .mini-progress { position: absolute; top: 0; left: 0; height: 2px; width: 100%; transform: scaleX(0); transform-origin: left;
 background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); z-index: 2; will-change: transform; }
 .mini-cover { width: var(--cover-s); height: var(--cover-s); border-radius: var(--radius-m); background: var(--surface-3); overflow: hidden; flex: none;
@@ -141,3 +144,15 @@ display: flex; align-items: center; justify-content: center; color: var(--text-3
 .mini-title { font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-artist { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .miniplayer .icon-btn { position: relative; z-index: 1; }
+/* --- Кончик полосы хотбара: только РАЗМЕЩЕНИЕ и габариты ---
+Кожа и геометрия — общие .onyx-tip* (controls.css). Полоса лежит
+на верхней кромке хотбара, поэтому центр кончика = половина
+высоты дорожки, а не середина карточки. z-index 2 — как у полосы
+(ниже .mini-dismiss с z3). Габарит по data-mode: adopt 2px
+(легаси .mini-progress), own 3px (.mini-smooth). */
+.miniplayer .onyx-tip { --tip-h: 2px; top: calc(var(--tip-h) / 2); z-index: 2; }
+.miniplayer .onyx-tip[data-mode="own"] { --tip-h: 3px; }
+/* Крупный экран: хотбар шире — хвост и ореол чуть длиннее. */
+@media (min-width: 720px) {
+.miniplayer .onyx-tip { --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
+}
