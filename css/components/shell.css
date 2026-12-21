@@ -21,9 +21,29 @@ bottom учитывает --taskbar-h (владелец — components/miniPlaye
 (css/components/controls.css + components/sliderTip.js). Прежде
 она была скопирована здесь и дважды в player-controls.css.
 Здесь осталось только РАЗМЕЩЕНИЕ кончика в хотбаре (полоса лежит
-на верхней кромке, а не по центру) и его габариты по data-mode:
-adopt 2px (легаси .mini-progress), own 3px (.mini-smooth).
+на верхней кромке, а не по центру) и его габариты по data-mode.
 Кончик гаснет при свайпе вместе с полосой (общая группа ниже).
+ИЗМЕНЕНО (ФИКС «иконка/линия хотбара ломается — линия становится
+жирной и рассеянной»). Три независимые причины, все устранены:
+1) РАСТЕРИЗАЦИЯ. .miniplayer носил ПОСТОЯННЫЙ will-change:
+   transform,opacity. Карточка стоит на дробных координатах
+   (left/right = --space-3 = clamp(9px,2.6vw,12px) → напр. 10.4px),
+   поэтому промоутнутый слой растеризовался на полупикселях:
+   волосяная линия 2px и SVG-иконки мылились и «толстели».
+   Теперь слой поднимается ТОЛЬКО на время жеста
+   (.is-dragging / .is-armed) и опускается после — в покое
+   линия и иконки рисуются crisply, как обычный контент.
+2) BOX-SHADOW НА МАСШТАБИРУЕМОМ ЭЛЕМЕНТЕ. .mini-progress — это
+   scaleX(f)-полоса; её box-shadow 0 0 8px масштабировался ВМЕСТЕ
+   с ней и на малом прогрессе сжимался в яркий рассеянный мазок.
+   Свечение снято с полосы совсем: свет даёт кончик (.onyx-tip),
+   а сама линия получила градиент — живая, но всегда чёткая.
+3) ГЕОМЕТРИЯ КОНЧИКА. Клип свечения был 6 × высота дорожки, то
+   есть 12px на линии 2px — вшестеро толще самой линии, плюс
+   ореол 34px. Хотбар теперь задаёт СВОИ соразмерные токены
+   (--tip-clip/--tip-trail-h/--tip-cap/--tip-trail/--tip-spill),
+   ореол отключён: на волосяной линии он читался как клякса.
+   Колпачок при этом стал ВИДИМЫМ (3px на линии 2px).
 ============================================================ */
 .scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3); }
 .scan-banner-top { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-s); font-weight: 700; min-width: 0; }
@@ -112,13 +132,17 @@ transition: opacity var(--motion-med) var(--ease), transform var(--motion-med) v
 .nav-item:hover, .nav-item:active, .nav-item:focus { background: transparent; box-shadow: none; outline: none; }
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius-s); }
 [data-perf="low"] .nav-item::after { display: none; }
-/* --- Мини-плеер: overlay + чистый кроссфейд при свайпе --- */
+/* --- Мини-плеер: overlay + чистый кроссфейд при свайпе ---
+will-change НЕ постоянный: карточка стоит на дробных координатах,
+и вечно промоутнутый слой мылил волосяную линию и SVG-иконки.
+Слой поднимается только на время жеста/вылета. */
 .miniplayer { position: absolute; left: var(--space-3); right: var(--space-3);
 bottom: calc(var(--nav-h) + var(--safe-b) + var(--space-2) + var(--taskbar-h, 0px));
 height: var(--mini-h); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-l);
 display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1) 0 var(--space-2); cursor: pointer; overflow: hidden; z-index: 30;
-box-shadow: var(--shadow-2); animation: mini-in var(--motion-med) var(--ease); touch-action: none; will-change: transform, opacity; min-width: 0;
+box-shadow: var(--shadow-2); animation: mini-in var(--motion-med) var(--ease); touch-action: none; min-width: 0;
 transition: bottom var(--motion-med) var(--ease); }
+.miniplayer.is-dragging, .miniplayer.is-armed { will-change: transform, opacity; }
 .miniplayer.is-dragging { cursor: grabbing; }
 .miniplayer.is-armed { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger), var(--shadow-2); }
 @keyframes mini-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
@@ -134,8 +158,11 @@ transition: background var(--motion-fast), color var(--motion-fast); }
 .miniplayer.is-armed .mini-dismiss-ic { background: var(--danger); color: var(--bg); }
 /* Кончик полосы гаснет при свайпе так же, как сама полоса. */
 .mini-cover, .mini-meta, .miniplayer .icon-btn, .mini-progress, .miniplayer .onyx-tip { opacity: clamp(0, calc(1 - var(--swipe, 0) * 1.7), 1); transition: opacity 120ms linear; }
+/* Полоса — ЧИСТЫЙ масштабируемый прямоугольник: без box-shadow.
+Тень масштабировалась вместе scaleX(f) и на малом прогрессе
+сжималась в яркий рассеянный мазок. Свет теперь даёт кончик. */
 .mini-progress { position: absolute; top: 0; left: 0; height: 2px; width: 100%; transform: scaleX(0); transform-origin: left;
-background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); z-index: 2; will-change: transform; }
+background: linear-gradient(90deg, var(--accent-soft), var(--accent)); z-index: 2; will-change: transform; }
 .mini-cover { width: var(--cover-s); height: var(--cover-s); border-radius: var(--radius-m); background: var(--surface-3); overflow: hidden; flex: none;
 display: flex; align-items: center; justify-content: center; color: var(--text-3); position: relative; z-index: 1; }
 .mini-cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -144,15 +171,37 @@ display: flex; align-items: center; justify-content: center; color: var(--text-3
 .mini-title { font-weight: 700; font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-artist { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .miniplayer .icon-btn { position: relative; z-index: 1; }
-/* --- Кончик полосы хотбара: только РАЗМЕЩЕНИЕ и габариты ---
-Кожа и геометрия — общие .onyx-tip* (controls.css). Полоса лежит
+/* --- Кончик полосы хотбара: РАЗМЕЩЕНИЕ + СВОИ ГАБАРИТЫ ---
+Кожа и структура — общие .onyx-tip* (controls.css). Полоса лежит
 на верхней кромке хотбара, поэтому центр кончика = половина
 высоты дорожки, а не середина карточки. z-index 2 — как у полосы
-(ниже .mini-dismiss с z3). Габарит по data-mode: adopt 2px
-(легаси .mini-progress), own 3px (.mini-smooth). */
-.miniplayer .onyx-tip { --tip-h: 2px; top: calc(var(--tip-h) / 2); z-index: 2; }
-.miniplayer .onyx-tip[data-mode="own"] { --tip-h: 3px; }
-/* Крупный экран: хотбар шире — хвост и ореол чуть длиннее. */
+(ниже .mini-dismiss с z3).
+ГАБАРИТЫ СОРАЗМЕРНЫ ЛИНИИ: клип 6px (а не 12px), хвост толщиной
+с саму линию, ореол выключен — на волосяной линии 2px он читался
+как жирная рассеянная клякса. Колпачок 3px — видимый блик конца.
+data-mode: adopt 2px (легаси .mini-progress), own 3px (.mini-smooth). */
+.miniplayer .onyx-tip {
+--tip-h: 2px;
+--tip-cap: 3px;
+--tip-clip: 6px;
+--tip-trail: 30px;
+--tip-trail-h: 2px;
+--tip-spill: 11px;
+--tip-halo: 0px;
+top: calc(var(--tip-h) / 2);
+z-index: 2;
+}
+.miniplayer .onyx-tip[data-mode="own"] {
+--tip-h: 3px;
+--tip-cap: 4px;
+--tip-clip: 8px;
+--tip-trail-h: 3px;
+--tip-spill: 13px;
+}
+/* Ореол на хотбаре не нужен ни в одном режиме. */
+.miniplayer .onyx-tip-halo { display: none; }
+/* Крупный экран: хотбар шире — хвост и сход чуть длиннее,
+но толщина и клип остаются соразмерными линии. */
 @media (min-width: 720px) {
-.miniplayer .onyx-tip { --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
+.miniplayer .onyx-tip { --tip-trail: 42px; --tip-spill: 15px; }
 }
