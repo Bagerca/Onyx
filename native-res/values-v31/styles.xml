@@ -1,26 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ONYX · Android 12 и новее: системный SplashScreen.
-     Начиная с API 31 сплэш рисует ОС ещё до старта процесса, читая
-     ПЛАТФОРМЕННЫЕ атрибуты темы активности. Compat библиотека их
-     прокидывает, но здесь они заданы явно: так цвет и знак гарантированы
+     Начиная с API 31 стартовое окно рисует ОС, читая ПЛАТФОРМЕННЫЕ
+     атрибуты темы активности. Compat библиотека их прокидывает, но
+     здесь они заданы явно: так цвет и отсутствие знака гарантированы
      даже если версия core-splashscreen изменится.
 
      Квалифицированная версия ПЕРЕКРЫВАЕТ стиль целиком, поэтому все
      нужные пункты продублированы, а не только новые.
-     Иконка = adaptive foreground: его геометрия уже вписана в safe zone
-     66 из 108, круглая маска системного сплэша ничего не срезает. -->
+
+     Иконка прозрачная (drawable/onyx_splash_blank), фон равен bg:
+     системное окно — ровное тёмное поле, идентичное фону нашего
+     сплэша. Единственный бренд-экран загрузки — веб-сплэш. -->
 <resources>
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:windowSplashScreenBackground">@color/onyx_bg</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_onyx_launcher_fg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/onyx_splash_blank</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/onyx_bg</item>
-        <item name="android:windowSplashScreenAnimationDuration">420</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="windowSplashScreenBackground">@color/onyx_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_onyx_launcher_fg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/onyx_splash_blank</item>
         <item name="windowSplashScreenIconBackgroundColor">@color/onyx_bg</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
-        <item name="android:windowBackground">@drawable/onyx_splash</item>
+        <item name="android:windowBackground">@color/onyx_bg</item>
         <item name="android:colorBackground">@color/onyx_bg</item>
         <item name="android:statusBarColor">@color/onyx_bg</item>
         <item name="android:navigationBarColor">@color/onyx_bg</item>

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ONYX · Нативная палитра стартового экрана.
+<!-- ONYX · Нативная палитра стартового окна.
      Значения повторяют токены css/variables.css (bg, surface, text-1,
-     accent, семантика) один в один: системный сплэш, окно до первой
-     покраски WebView и наш собственный сплэш в index.html обязаны
-     быть одного цвета, иначе между ними виден белый шов.
+     accent, семантика) один в один: системное стартовое окно, окно до
+     первой покраски WebView и наш собственный сплэш в index.html
+     обязаны быть одного цвета, иначе между ними виден шов.
      ColorPrimary и родственные имена оставлены намеренно: шаблон
      Capacitor объявляет их в своём values/colors.xml, который этот
      файл перекрывает при копировании. Если их не объявить, любая
@@ -19,6 +19,7 @@
     <color name="onyx_warning">#FFFFB020</color>
     <color name="onyx_info">#FF4DA3FF</color>
     <color name="onyx_success">#FF2EE59D</color>
+    <color name="onyx_transparent">#00000000</color>
 
     <color name="colorPrimary">#FF1A1A1F</color>
     <color name="colorPrimaryDark">#FF0A0A0B</color>

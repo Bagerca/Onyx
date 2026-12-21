@@ -2,22 +2,22 @@
 ONYX · Подготовка Android-проекта в CI.
 1) разрешения в манифесте приложения;
 2) миграция старых Capacitor-плагинов под AGP 8;
-3) НОВОЕ: тёмная тема запуска (манифест + core-splashscreen);
+3) ровное стартовое окно (тема активности + core-splashscreen);
 4) СТРАХОВКА: локальные Kotlin-плагины обязаны быть подключены.
 С флагом --require-plugins отсутствие = FAIL сборки, чтобы
 битый APK больше никогда не уезжал в релиз.
 Идемпотентно. Запуск: node scripts/ci-prepare-android.mjs
 
-ЗАЧЕМ ПУНКТ 3: пользователь видит перед нашим сплэшем белую системную
-загрузку с логотипом Capacitor. Её рисует тема активности
-AppTheme.NoActionBarLaunch. Сами темы и цвета лежат в native-res и
-приезжают через npm run native, но здесь мы ГАРАНТИРУЕМ две вещи,
-без которых они не заработают:
+ЗАЧЕМ ПУНКТ 3: пользователь видел ДВА бренд-экрана загрузки —
+системный со знаком и следом наш веб-сплэш. Стартовое окно сводится
+к ровному полю цвета bg с прозрачной иконкой (ресурсы лежат в
+native-res и приезжают через npm run native), но здесь мы
+ГАРАНТИРУЕМ две вещи, без которых они не применятся:
 · MainActivity реально ссылается на AppTheme.NoActionBarLaunch, а
   application на AppTheme (шаблон это делает, но правка не должна
   молча теряться при регенерации платформы);
 · в app/build.gradle есть androidx.core:core-splashscreen — родитель
-  Theme.SplashScreen и атрибуты windowSplashScreen* живут в нём.
+  Theme.SplashScreen и атрибуты windowSplashScreen живут в нём.
   Версия литералом: переменная coreSplashScreenVersion объявлена не
   во всех шаблонах, ссылка на неё уронила бы Gradle.
 ============================================================ */
@@ -65,10 +65,7 @@ function setTheme(tag, style) {
   return tag.replace(/<(activity|application)\b/, `<$1 android:theme="${style}"`);
 }
 
-/**
- * MainActivity → AppTheme.NoActionBarLaunch, application → AppTheme.
- * Без этого тёмные темы из native-res просто не применяются.
- */
+/** MainActivity → AppTheme.NoActionBarLaunch, application → AppTheme. */
 function ensureLaunchTheme() {
   if (!fs.existsSync(MANIFEST)) {
     console.warn('[ci-android] манифест не найден — тема запуска пропущена');

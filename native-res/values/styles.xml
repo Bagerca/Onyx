@@ -2,16 +2,21 @@
 <!-- ONYX · Темы окна Android. Источник правды, перекрывает шаблон
      Capacitor при npm run native (scripts/native-assets.mjs).
 
-     ЗАЧЕМ: до первой покраски WebView окно рисует СИСТЕМА. Шаблон
-     Capacitor ставит AppTheme.NoActionBarLaunch с фоном
-     @drawable/splash, а это белая картинка с логотипом Capacitor.
-     Отсюда «сначала какая-то белая системная загрузка с чужим
-     логотипом, потом наша». Правим три вещи:
-     1) фон окна и фон системного сплэша = onyx_bg (токен bg);
-     2) иконка системного сплэша = наш знак (adaptive foreground,
-        у него уже есть safe zone 66/108, маска его не режет);
-     3) AppTheme и AppTheme.NoActionBar тоже тёмные, иначе между
-        сплэшем и WebView вспыхивает светлая тема AppCompat.
+     ОДИН ЭКРАН ЗАГРУЗКИ.
+     Начиная с Android 12 стартовое окно рисует ОС до старта процесса,
+     убрать его нельзя. Прежняя правка сделала его тёмным со знаком
+     Onyx, и получилось ДВА бренд-экрана подряд: системный, затем наш
+     веб-сплэш. Теперь системное окно сведено к ПЛОСКОМУ ПОЛЮ цвета bg
+     без знака и без вордмарка:
+       windowSplashScreenAnimatedIcon = прозрачный drawable
+       windowSplashScreenBackground   = onyx_bg
+       android:windowBackground       = onyx_bg
+     Оно неотличимо от фона нашего сплэша, поэтому бренд-экран ровно
+     один — тот, что в index.html. Передача кадра от системы к WebView
+     не показывает ни второго логотипа, ни повторной анимации.
+
+     AppTheme и AppTheme.NoActionBar тоже тёмные: иначе между
+     стартовым окном и WebView вспыхивает светлая тема AppCompat.
 
      Пары дефисов внутри XML комментария запрещены парсером, поэтому
      имена атрибутов здесь пишутся обычным текстом без префиксов. -->
@@ -45,19 +50,21 @@
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
-    <!-- Тема запуска._compat атрибуты windowSplashScreen* приходят из
+    <!-- Тема запуска. Compat атрибуты windowSplashScreen приходят из
          androidx.core:core-splashscreen (его подключает шаблон Capacitor
          и страховочно scripts/ci-prepare-android.mjs). Они работают на
          всех API: на Android 12 и новее библиотека прокидывает их в
          системный SplashScreen, на старых рисует совместимый сплэш.
-         android:windowBackground нужен для окна ДО первого кадра. -->
+         Иконка прозрачная, поэтому видно только ровное поле.
+         Длительность 0: системное окно уходит сразу, как только WebView
+         отрисовал первый кадр нашего сплэша. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/onyx_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_onyx_launcher_fg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/onyx_splash_blank</item>
         <item name="windowSplashScreenIconBackgroundColor">@color/onyx_bg</item>
-        <item name="windowSplashScreenAnimationDuration">420</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
-        <item name="android:windowBackground">@drawable/onyx_splash</item>
+        <item name="android:windowBackground">@color/onyx_bg</item>
         <item name="android:colorBackground">@color/onyx_bg</item>
         <item name="android:statusBarColor">@color/onyx_bg</item>
         <item name="android:navigationBarColor">@color/onyx_bg</item>

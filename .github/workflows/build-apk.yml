@@ -49,7 +49,7 @@ jobs:
       - name: Prepare manifest, launch theme and legacy plugins
         run: node scripts/ci-prepare-android.mjs
 
-      - name: Copy native resources (dark splash, notification icon, service check)
+      - name: Copy native resources (flat launch window, notification icon, service check)
         run: npm run native
 
       - name: Sync Capacitor
@@ -64,12 +64,12 @@ jobs:
       - name: Debug — capacitor.settings.gradle
         run: cat android/capacitor.settings.gradle || true
 
-      - name: Debug — launch theme resources
+      - name: Debug — launch window resources
         run: |
           echo "--- styles ---"; cat android/app/src/main/res/values/styles.xml || true
           echo "--- v31 styles ---"; cat android/app/src/main/res/values-v31/styles.xml || true
           echo "--- legacy splash leftovers (must be empty) ---"
-          find android/app/src/main/res -iname 'splash.*' || true
+          find android/app/src/main/res -iname 'splash.*' -o -iname 'onyx_splash_aura.xml' -o -iname 'onyx_splash.xml' || true
 
       - name: Assemble debug APK
         run: |

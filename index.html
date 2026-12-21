@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="onyx-adaptive" data-mode="dark" data-density="auto" data-perf="high">
+<html lang="ru" data-theme="onyx-adaptive" data-mode="dark" data-density="auto" data-perf="high" data-splash="web">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -7,64 +7,89 @@
 <meta name="description" content="Onyx — музыкальный плеер с редактором тегов и обрезкой аудио">
 <title>Onyx — музыкальный плеер</title>
 <!-- Статический favicon — НЕЙТРАЛЬНЫЙ знак (графит), а не зелёный:
-до первого кадра тема ещё не применена. js/utils/brandIcon.js
-перекрашивает его в --accent активной темы сразу при applyTheme. -->
+     до первого кадра тема ещё не применена. js/utils/brandIcon.js
+     перекрашивает его в --accent активной темы сразу при applyTheme. -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%23D6D6DC'/%3E%3Crect x='9' y='9' width='6' height='6' rx='2' fill='%230A0A0B'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/variables.css">
 <!-- ОБА скина грузятся статически (~5 КБ вместе). Селекторы скинов
-селекторятся по data-theme, поэтому активен ровно один; переключение
-темы больше не ждёт подгрузки листа и не мигает чужой палитрой.
-data-skin обязателен: applyTheme ищет лист по нему и не плодит дубль. -->
+     селекторятся по data-theme, поэтому активен ровно один; переключение
+     темы больше не ждёт подгрузки листа и не мигает чужой палитрой.
+     data-skin обязателен: applyTheme ищет лист по нему и не плодит дубль. -->
 <link rel="stylesheet" data-skin="onyx-adaptive" href="css/themes/onyx-adaptive.css">
 <link rel="stylesheet" data-skin="onyx-green" href="css/themes/onyx-green.css">
 <script>
 /* ============================================================
-ONYX · ТЕМА ДО ПЕРВОЙ ПОКРАСКИ.
-Сплэш — статическая разметка: он рисуется раньше, чем стартует
-модуль app.js и вызовет applyTheme. Без этого шага первый кадр
-всегда был в теме, зашитой в атрибуты html (зелёной), независимо
-от выбора пользователя, и только потом перекрашивался.
-Здесь: читаем настройки, ставим data-theme/data-mode/data-density
-и theme-color. Значение --bg берётся из уже подключённых токенов —
-палитра не дублируется ни одним литералом.
-ПРАВИЛО МИГРАЦИИ живёт ТОЛЬКО ЗДЕСЬ (единый источник): прежний
-дефолт 'onyx-green' без явного выбора поднимаем до адаптивной.
-store.js читает готовый результат из window.__ONYX_BOOT_THEME__.
-Скрипт намеренно классический и синхронный: type=module отложен
-и выполнился бы уже после первой покраски.
-============================================================ */
+   ONYX · ТЕМА И РЕЖИМ СПЛЭША ДО ПЕРВОЙ ПОКРАСКИ.
+   Сплэш — статическая разметка: он рисуется раньше, чем стартует
+   модуль app.js и вызовет applyTheme. Без этого шага первый кадр
+   всегда был в теме, зашитой в атрибуты html (зелёной), независимо
+   от выбора пользователя, и только потом перекрашивался.
+   Здесь: читаем настройки, ставим data-theme/data-mode/data-density
+   и theme-color. Значение --bg берётся из уже подключённых токенов —
+   палитра не дублируется ни одним литералом.
+   ПРАВИЛО МИГРАЦИИ живёт ТОЛЬКО ЗДЕСЬ (единый источник): прежний
+   дефолт 'onyx-green' без явного выбора поднимаем до адаптивной.
+   store.js читает готовый результат из window.__ONYX_BOOT_THEME__.
+   НОВОЕ: data-splash="native" | "web".
+   В APK системный стартовый экран теперь — ПЛОСКОЕ поле цвета bg
+   без знака и без вордмарка (native-res/values/styles.xml). Он
+   неотличим от фона нашего сплэша, поэтому бренд-экран ровно ОДИН:
+   наш. Чтобы он не «перезапускался» на глазах, в native-режиме
+   буквы не выезжают по одной и знак не pops — весь контент
+   проявляется один раз коротким фейдом, а живёт дальше уже как
+   обычное состояние. Флаг ставится ЗДЕСЬ, а не в app.js: модуль
+   type=module отложен, и стаггер букв успел бы стартовать.
+   Скрипт намеренно классический и синхронный.
+   ============================================================ */
 (function () {
-try {
-var root = document.documentElement;
-var s = {};
-try { s = JSON.parse(localStorage.getItem('onyx.settings') || '{}') || {}; } catch (e) { s = {}; }
-var ADAPTIVE = 'onyx-adaptive', LEGACY = 'onyx-green';
-var theme = (s.themeChosen === true || (s.theme && s.theme !== LEGACY)) ? s.theme : ADAPTIVE;
-if (theme !== ADAPTIVE && theme !== LEGACY) theme = ADAPTIVE;
-var mode = (s.mode === 'light' || s.mode === 'dark')
-? s.mode
-: (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-var density = (s.density === 'compact' || s.density === 'comfortable') ? s.density : 'auto';
-root.dataset.theme = theme;
-root.dataset.mode = mode;
-root.dataset.density = density;
-window.__ONYX_BOOT_THEME__ = {
-theme: theme, mode: mode, density: density,
-migrated: s.theme === LEGACY && s.themeChosen !== true
-};
-var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
-if (bg) {
-var meta = document.querySelector('meta[name="theme-color"]');
-if (meta) meta.setAttribute('content', bg);
-}
-} catch (e) { /* остаётся дефолт атрибутов html — приложение照常 стартует */ }
+  try {
+    var root = document.documentElement;
+    var s = {};
+    try { s = JSON.parse(localStorage.getItem('onyx.settings') || '{}') || {}; } catch (e) { s = {}; }
+
+    var ADAPTIVE = 'onyx-adaptive', LEGACY = 'onyx-green';
+    var theme = (s.themeChosen === true || (s.theme && s.theme !== LEGACY)) ? s.theme : ADAPTIVE;
+    if (theme !== ADAPTIVE && theme !== LEGACY) theme = ADAPTIVE;
+
+    var mode = (s.mode === 'light' || s.mode === 'dark')
+      ? s.mode
+      : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    var density = (s.density === 'compact' || s.density === 'comfortable') ? s.density : 'auto';
+
+    root.dataset.theme = theme;
+    root.dataset.mode = mode;
+    root.dataset.density = density;
+
+    window.__ONYX_BOOT_THEME__ = {
+      theme: theme, mode: mode, density: density,
+      migrated: s.theme === LEGACY && s.themeChosen !== true
+    };
+
+    /* Режим сплэша: мост Capacitor внедряется до загрузки документа,
+       но если он ещё не поднялся — адрес https://localhost выдаёт APK. */
+    var native = false;
+    try {
+      native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    } catch (e) { native = false; }
+    if (!native) {
+      try { native = location.protocol === 'https:' && location.hostname === 'localhost'; }
+      catch (e) { native = false; }
+    }
+    root.dataset.splash = native ? 'native' : 'web';
+
+    var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+    if (bg) {
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', bg);
+    }
+  } catch (e) { /* остаётся дефолт атрибутов html — приложение照常 стартует */ }
 })();
 </script>
 <!-- Компоненты: семь файлов в порядке каскада бывшего components.css -->
 <link rel="stylesheet" href="css/components/base.css">
 <link rel="stylesheet" href="css/components/controls.css">
 <!-- Настройки: шапка, шапки карточек с иконкой, инспектор иконок.
-После controls.css, чтобы .card-head/.ctl-select* перекрывали базу. -->
+     После controls.css, чтобы .card-head/.ctl-select* перекрывали базу. -->
 <link rel="stylesheet" href="css/settings.css">
 <link rel="stylesheet" href="css/components/list.css">
 <link rel="stylesheet" href="css/components/empty.css">
@@ -73,8 +98,8 @@ if (meta) meta.setAttribute('content', bg);
 <link rel="stylesheet" href="css/components/utilities.css">
 <link rel="stylesheet" href="css/player.css">
 <!-- Экран плеера: листы грузятся ВМЕСТЕ с документом, а не в момент
-монтирования. id совпадают с CSS_FILES в player/dom.js: он видит их
-и больше не переподключает. Порядок = каскад. -->
+     монтирования. id совпадают с CSS_FILES в player/dom.js: он видит их
+     и больше не переподключает. Порядок = каскад. -->
 <link rel="stylesheet" id="onyx-pv-screen-css" href="css/player-screen.css">
 <link rel="stylesheet" id="onyx-pv-cover-css" href="css/player-cover.css">
 <link rel="stylesheet" id="onyx-pv-info-css" href="css/player-info.css">
@@ -101,33 +126,47 @@ if (meta) meta.setAttribute('content', bg);
 <link rel="modulepreload" href="js/views/libraryView.js">
 <script type="importmap">
 {
-"imports": {
-"tslib": "./js/vendor/tslib.es6.mjs",
-"@capacitor/core": "./js/vendor/capacitor/core/index.js",
-"@capacitor/app": "./js/vendor/capacitor/app/index.js",
-"@capacitor/synapse": "./js/vendor/capacitor/synapse/index.js",
-"@capacitor/filesystem": "./js/vendor/capacitor/filesystem/index.js",
-"@capacitor/share": "./js/vendor/capacitor/share/index.js",
-"@capawesome/capacitor-file-picker": "./js/vendor/capacitor/file-picker/index.js"
-}
+  "imports": {
+    "tslib": "./js/vendor/tslib.es6.mjs",
+    "@capacitor/core": "./js/vendor/capacitor/core/index.js",
+    "@capacitor/app": "./js/vendor/capacitor/app/index.js",
+    "@capacitor/synapse": "./js/vendor/capacitor/synapse/index.js",
+    "@capacitor/filesystem": "./js/vendor/capacitor/filesystem/index.js",
+    "@capacitor/share": "./js/vendor/capacitor/share/index.js",
+    "@capawesome/capacitor-file-picker": "./js/vendor/capacitor/file-picker/index.js"
+  }
 }
 </script>
 </head>
 <body>
 <div class="ambient" aria-hidden="true"><div class="ambient-glow"></div><div class="ambient-grain"></div></div>
 <div id="app">
-<!-- Сплэш целиком в токенах темы: аура, кольца, знак и буквы
-красятся --accent/--accent-glow/--text-1 активного скина. -->
-<div id="splash" class="splash" aria-hidden="true">
-<div class="splash-aura"></div>
-<div class="splash-badge">
-<i class="splash-ring"></i>
-<i class="splash-ring splash-ring-2"></i>
-<div class="splash-mark"></div>
-</div>
-<div class="splash-word"><span>O</span><span>N</span><span>Y</span><span>X</span></div>
-<div class="loader-squares"><i></i><i></i><i></i></div>
-</div>
+  <!-- СПЛЭШ — ЕДИНСТВЕННЫЙ бренд-экран загрузки.
+       Системный стартовый экран в APK — плоское поле того же цвета
+       без знака (native-res), поэтому перехода «чужой экран → наш»
+       больше нет: поле непрерывно, контент проявляется один раз.
+       Фон собран из КРУГЛЫХ световых тел фиксированной пропорции
+       (.splash-orb): размер в vmin, ширина = высота, дрейф в px.
+       Прежний .splash-aura с inset:-25% и процентными радиалами
+       на вытянутых экранах телефонов сплющивался в полосу и
+       «схлопывался» при scale — теперь геометрия не зависит от
+       соотношения сторон вьюпорта. -->
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-field">
+      <i class="splash-orb splash-orb-a"></i>
+      <i class="splash-orb splash-orb-b"></i>
+      <i class="splash-orb splash-orb-c"></i>
+      <i class="splash-grain"></i>
+      <i class="splash-vignette"></i>
+    </div>
+    <div class="splash-badge">
+      <i class="splash-ring"></i>
+      <i class="splash-ring splash-ring-2"></i>
+      <div class="splash-mark"></div>
+    </div>
+    <div class="splash-word"><span>O</span><span>N</span><span>Y</span><span>X</span></div>
+    <div class="loader-squares"><i></i><i></i><i></i></div>
+  </div>
 </div>
 <noscript><p style="padding:24px;font-family:sans-serif">Для работы Onyx необходим JavaScript.</p></noscript>
 <script type="module" src="js/app.js"></script>

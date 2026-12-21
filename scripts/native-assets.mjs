@@ -2,28 +2,29 @@
 ONYX · Нативные ресурсы. Папка android/ в .gitignore, поэтому
 всё, что кладётся в res/, хранится в native-res/ и копируется
 сюда после каждой регенерации платформы.
-
 Заодно проверяет, что у сервиса воспроизведения объявлен
 foregroundServiceType="mediaPlayback" (обязателен с Android 14).
 Источник проверки — манифест нашего Kotlin-плагина OnyxPlayer.
 
-НОВОЕ: СТАРТОВЫЙ ЭКРАН БЕЗ БЕЛОЙ ЗАГЛУШКИ CAPACITOR.
-Шаблон Capacitor кладёт в res/drawable*///splash.png белую картинку
-//с логотипом Capacitor и ставит её фоном AppTheme.NoActionBarLaunch.
-//Именно её пользователь видит ДО нашего сплэша. Копирование наших
-//ресурсов само по себе её не убирает: файл называется splash.png,
-//а наш слой называется onyx_splash.xml, и старая картинка осталась
-//бы в проекте (а в drawable-land/port она ещё и победила бы по
-//квалификатору). Поэтому здесь три шага:
-//  1) валидация XML комментариев в native-res (пара дефисов ломает aapt);
-//  2) ЧИСТКА legacy splash.* во всех drawable* каталогах платформы;
-//  3) копирование native-res → res и проверка, что тёмная тема запуска,
-//     цвета, аура и слой фона действительно на месте.
-//Скрипт идемпотентен: повторный запуск (в CI он идёт до и после
-//cap sync) ничего не ломает и ничего не дублирует.
+ЧТО ДЕЛАЕТ СКРИПТ (порядок важен):
+1) валидация XML комментариев в native-res: пара дефисов внутри
+   комментария ломает aapt/SAX на этапе packageDebugResources;
+2) ЧИСТКА чужих и устаревших стартовых картинок во всех drawable*
+   каталогах платформы:
+   · splash.* — белая заглушка шаблона Capacitor с её логотипом
+     (в drawable-land/port она ещё и побеждает по квалификатору);
+   · onyx_splash*.xml КРОМЕ onyx_splash_blank.xml — следы прежней
+     итерации, когда системное окно рисовало знак и ауру. Именно
+     они давали второй бренд-экран перед нашим сплэшем;
+3) копирование native-res → res;
+4) проверка, что тёмное стартовое окно на месте: цвета, обе темы,
+   прозрачная иконка, и что styles.xml больше не ссылается на
+   @drawable/splash.
+Скрипт идемпотентен: повторный запуск (в CI он идёт до и после
+cap sync) ничего не ломает и ничего не дублирует.
 
-//Запуск: npm run native
-//============================================================ */
+Запуск: npm run native
+============================================================ */
 import fs from 'fs';
 import path from 'path';
 
@@ -32,15 +33,18 @@ const src = path.join(root, 'native-res');
 const androidDir = path.join(root, 'android');
 const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
 
-/* Ресурсы, без которых тёмный запуск не работает. Проверяем после копии. */
+/* Ресурсы, без которых ровное стартовое окно не работает. */
 const REQUIRED = [
   'values/colors.xml',
   'values/styles.xml',
   'values-v31/styles.xml',
-  'drawable/onyx_splash.xml',
-  'drawable/onyx_splash_aura.xml',
-  'drawable/ic_onyx_launcher_fg.xml',
+  'drawable/onyx_splash_blank.xml',
 ];
+
+/* Белая заглушка Capacitor. */
+const CAPACITOR_SPLASH = /^splash(\.9)?\.(png|jpg|jpeg|webp|xml)$/i;
+/* Наша прежняя итерация со знаком/аурой; blank — актуальная, её не трогаем. */
+const LEGACY_ONYX_SPLASH = /^onyx_splash(?!_blank\.xml$).*\.xml$/i;
 
 /** Файлы native-res, где комментарий содержит запрещённую пару дефисов. */
 function badXmlComments(dir) {
@@ -66,51 +70,47 @@ function badXmlComments(dir) {
   return bad;
 }
 
-/**
- * Убирает стартовые заглушки шаблона Capacitor.
- * Ищем во ВСЕХ drawable* каталогах: в drawable-land-hdpi и drawable-port-hdpi
- * лежит своя splash.png, и по квалификатору она перебила бы наш слой.
- * @returns {string[]} относительные пути удалённых файлов
- */
-function purgeLegacySplash(res) {
-  const removed = [];
-  let dirs;
-  try { dirs = fs.readdirSync(res, { withFileTypes: true }); }
-  catch (e) { console.warn('[native] res не прочитан:', res, e && e.message); return removed; }
-
-  for (const d of dirs) {
-    if (!d.isDirectory()) continue;
-    if (!/^drawable/i.test(d.name)) continue;
+/** Каталог drawable* → список файлов (пустой при отказе чтения). */
+function drawableDirs(res) {
+  const out = [];
+  let entries;
+  try { entries = fs.readdirSync(res, { withFileTypes: true }); }
+  catch (e) { console.warn('[native] res не прочитан:', res, e && e.message); return out; }
+  for (const d of entries) {
+    if (!d.isDirectory() || !/^drawable/i.test(d.name)) continue;
     const dir = path.join(res, d.name);
     let files;
     try { files = fs.readdirSync(dir); }
     catch (e) { console.warn('[native] каталог не прочитан:', dir, e && e.message); continue; }
+    out.push({ name: d.name, dir, files });
+  }
+  return out;
+}
+
+/** Убирает чужие и устаревшие стартовые картинки. */
+function purgeLegacySplash(res) {
+  const removed = [];
+  for (const { dir, files } of drawableDirs(res)) {
     for (const f of files) {
-      /* Только basename splash: наши onyx_splash* не трогаем. */
-      if (!/^splash(\.9)?\.(png|jpg|jpeg|webp|xml)$/i.test(f)) continue;
+      if (!CAPACITOR_SPLASH.test(f) && !LEGACY_ONYX_SPLASH.test(f)) continue;
       const p = path.join(dir, f);
       try {
         fs.rmSync(p, { force: true });
         removed.push(path.relative(root, p));
       } catch (e) {
-        console.warn('[native] не удалось убрать заглушку:', p, e && e.message);
+        console.warn('[native] не удалось убрать стартовую картинку:', p, e && e.message);
       }
     }
   }
   return removed;
 }
 
-/** Остатки заглушки после копии (не должно быть ни одного). */
+/** Остатки после копии (не должно быть ни одного). */
 function legacySplashLeft(res) {
   const left = [];
-  let dirs;
-  try { dirs = fs.readdirSync(res, { withFileTypes: true }); } catch (_) { return left; }
-  for (const d of dirs) {
-    if (!d.isDirectory() || !/^drawable/i.test(d.name)) continue;
-    let files;
-    try { files = fs.readdirSync(path.join(res, d.name)); } catch (_) { continue; }
+  for (const { name, files } of drawableDirs(res)) {
     for (const f of files) {
-      if (/^splash(\.9)?\.(png|jpg|jpeg|webp|xml)$/i.test(f)) left.push(d.name + '/' + f);
+      if (CAPACITOR_SPLASH.test(f) || LEGACY_ONYX_SPLASH.test(f)) left.push(name + '/' + f);
     }
   }
   return left;
@@ -134,15 +134,12 @@ if (!fs.existsSync(src)) {
     try {
       fs.mkdirSync(resDir, { recursive: true });
 
-      /* ---------- 2. Чистка белой заглушки Capacitor ---------- */
+      /* ---------- 2. Чистка ---------- */
       const removed = purgeLegacySplash(resDir);
-      if (removed.length) {
-        removed.forEach(f => console.log('[native] − убрана заглушка запуска:', f));
-      } else {
-        console.log('[native] заглушек splash.* не найдено (уже чисто)');
-      }
+      if (removed.length) removed.forEach(f => console.log('[native] − убрана стартовая картинка:', f));
+      else console.log('[native] чужих стартовых картинок не найдено (уже чисто)');
 
-      /* ---------- 3. Копирование наших ресурсов ---------- */
+      /* ---------- 3. Копирование ---------- */
       fs.cpSync(src, resDir, { recursive: true });
       const files = [];
       (function walk(dir, prefix) {
@@ -153,21 +150,33 @@ if (!fs.existsSync(src)) {
       })(src, '');
       files.forEach(f => console.log('[native] ✓ res/' + f));
 
-      /* ---------- 4. Проверка тёмного запуска ---------- */
+      /* ---------- 4. Проверка стартового окна ---------- */
       const missing = REQUIRED.filter(rel => !fs.existsSync(path.join(resDir, rel)));
       if (missing.length) {
-        console.error('[native] FAIL: не хватает ресурсов тёмного стартового экрана:');
+        console.error('[native] FAIL: не хватает ресурсов ровного стартового окна:');
         missing.forEach(m => console.error('[native]   ' + m));
         console.error('[native] Проверьте, что native-res/values и native-res/values-v31 закоммичены.');
         process.exit(1);
       }
       const left = legacySplashLeft(resDir);
       if (left.length) {
-        console.error('[native] FAIL: белая заглушка запуска вернулась после копирования:');
+        console.error('[native] FAIL: стартовая картинка вернулась после копирования:');
         left.forEach(f => console.error('[native]   ' + f));
         process.exit(1);
       }
-      console.log('[native] ✓ стартовый экран: фон onyx_bg, знак Onyx, заглушка Capacitor удалена');
+      for (const rel of ['values/styles.xml', 'values-v31/styles.xml']) {
+        const p = path.join(resDir, rel);
+        const xml = fs.readFileSync(p, 'utf8');
+        if (/@drawable\/splash\b/.test(xml)) {
+          console.error('[native] FAIL: ' + rel + ' всё ещё ссылается на @drawable/splash (белая заглушка).');
+          process.exit(1);
+        }
+        if (!/onyx_splash_blank/.test(xml)) {
+          console.error('[native] FAIL: ' + rel + ' не задаёт прозрачную иконку onyx_splash_blank.');
+          process.exit(1);
+        }
+      }
+      console.log('[native] ✓ стартовое окно: ровное поле onyx_bg без знака — бренд-экран один (наш сплэш)');
     } catch (e) {
       console.error('[native] копирование ресурсов не удалось:', e && e.message);
       process.exit(1);
