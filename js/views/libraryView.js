@@ -1,43 +1,28 @@
 // js/views/libraryView.js
 /* ============================================================
 ONYX · Библиотека.
-УНИФИКАЦИЯ:
-· разметка строки и подсказки поиска → components/trackCard.js;
-· клик/клавиатура/is-current/eq/битые обложки → components/trackList.js;
-· меню трека и модалка «Подробнее» → components/trackMenu.js;
-· пустые состояния (нет результатов / ошибка / нет папки) →
-components/emptyState.js;
-· прогресс скана и деривация статуса → components/progressBar.js;
-· сортировка → utils/sorters.js, поиск → utils/search.js;
-· ленивые обложки → components/coverLoader.js (ключ=coverKey, retry).
-Своей логики списка, меню и empty здесь больше нет.
-Пустая библиотека — purely graphical: маяк + одна неоновая
-иконка-кнопка «Выбрать папку» (iconOnly, без подписи и заголовка).
-Поиск/ошибка сохраняют свои пояснения.
-ИЗМЕНЕНО: дублирующий чип активного поиска (.filter-chip) удалён.
-Запрос всегда виден в самом поле и очищается его крестиком;
-отдельная строка-дубль под шапкой больше не выводится.
-Провайдер «найти играющий трек» для кнопки мини-плеера
-(services/locateService). Если трек скрыт поиском — фильтр
-сбрасывается и строка показывается; отложенный запрос из чужого
-плейлиста принимается после монтирования.
-ИЗМЕНЕНО (сортировка):
-· в шторке больше нет «По альбому» и «По дате добавления»
-(состав пунктов задаёт utils/sorters.trackSortOptions);
-· добавлено «Вперемешку»: сид перестановки живёт в ui.sortSeed и
-меняется ТОЛЬКО по тапу пользователя. Поэтому батч тегов, тик
-плеера и возврат на экран не перетасовывают список под пальцем;
-повторный тап по «Вперемешку» = новая перестановка;
-· сид передаётся в makeSort пятым аргументом и добавлен в селектор
-подписки — иначе смена перестановки не перерисовывала бы список;
-· при новой перестановке прокрутка сбрасывается в начало:
-восстановленный offset показывал бы случайную середину.
-ИЗМЕНЕНО (иконки): кнопка сортировки — icon('filter') (воронка)
-вместо icon('settings'); шестерёнка осталась только у вкладки
-«Настройки». Классы, data-атрибуты и обработчик не менялись.
-ИЗМЕНЕНО (партия U1b-2): оба селектора по id (обложки списка и
-подсказки поиска) экранируются ОБЩИМ cssEscape из helpers —
-fallback для старых WebView без CSS.escape, поведение 1:1.
+УНИФИКАЦИЯ: разметка строки — trackCard; поведение — trackList;
+меню — trackMenu; пустые состояния — emptyState; прогресс —
+progressBar; сортировка/поиск — utils/sorters, utils/search;
+ленивые обложки — coverLoader.
+ИЗМЕНЕНО (ФИКС «выбор папки на телефоне выглядит как зависание»).
+Прежде баннер показывал только фазы 'scanning' и 'reading', которые
+начинаются ПОСЛЕ полного обхода папки. На Android обход SAF — это
+сотни IPC-вызовов и десятки секунд, всё это время библиотека была
+пуста, баннер скрыт, scanline скрыт — ни одного признака работы.
+Теперь:
+· баннер поднимается СРАЗУ после выбора папки (фаза 'walking'):
+  заголовок «Поиск файлов в папке», справа живой счётчик найденного,
+  полоса в неопределённом режиме (бегущий сегмент);
+· треки появляются в списке по мере обхода (стриминг из file/scan),
+  а не одним куском в конце; уже прочитанные теги сохраняются;
+· пока не найдено ни одного трека, вместо пустого «Выбрать папку»
+  показывается маяк ожидания — экран честно говорит «работаю»,
+  а не предлагает выбрать папку заново;
+· селектор подписки дополнен scan.found, иначе счётчик не обновлялся
+  бы между публикациями треков.
+Провайдер «найти играющий трек» (locateService), детерминированное
+«Вперемешку», поиск и сортировка — без изменений.
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
@@ -60,7 +45,7 @@ import { TRACK_CMP, makeSort, trackSortOptions, SHUFFLE_KEY } from '../utils/sor
 import { newShuffleSeed } from '../utils/shuffle.js';
 import { TRACK_RULES, rankSearch, matchesQuery } from '../utils/search.js';
 import { icon } from '../utils/icons.js';
-import { $, esc, debounce, fmtTime, cssEscape } from '../utils/helpers.js';
+import { $, esc, debounce, cssEscape } from '../utils/helpers.js';
 import { t } from '../utils/strings.js';
 
 export function mount(outlet) {
@@ -68,6 +53,7 @@ export function mount(outlet) {
   const lib = () => store.get().library;
   const pl = () => store.get().player;
   let alive = true;
+
   const view = document.createElement('section');
   view.className = 'view';
   view.innerHTML = `
@@ -81,14 +67,15 @@ export function mount(outlet) {
 <div class="vlist" data-list></div>
 <div class="empty hidden" data-empty></div>`;
   outlet.appendChild(view);
+
   const listEl = $('[data-list]', view), emptyEl = $('[data-empty]', view);
   const bannerBar = createProgressBar($('[data-banner-bar]', view), { mode: 'width' });
+
   $('[data-sort]', view).addEventListener('click', () => {
     openSortSheet({
       title: t('sort.title'), options: trackSortOptions(), value: ui().sort, dir: ui().sortDir,
       onChange: ({ key, dir }) => {
         const patch = { sort: key, sortDir: dir };
-        /* «Вперемешку»: каждый тап просит новую перестановку. */
         if (key === SHUFFLE_KEY) {
           patch.sortSeed = newShuffleSeed();
           try { listEl.scrollTop = 0; } catch (e) { console.warn('[Library] scrollTop', e && e.message); }
@@ -100,6 +87,7 @@ export function mount(outlet) {
       }
     });
   });
+
   const sb = createSearchBar({
     placeholder: t('library.search'),
     value: ui().search,
@@ -121,6 +109,7 @@ export function mount(outlet) {
     onPick: tr => { player.setQueue([tr.id], tr.id); router.navigate('/track/' + tr.id); }
   });
   $('[data-libtop]', view).prepend(sb.el);
+
   let visible = [];
   function compute() {
     const { search, sort, sortDir, sortSeed } = ui();
@@ -128,6 +117,7 @@ export function mount(outlet) {
     if (search.trim()) tracks = tracks.filter(tr => matchesQuery(search, tr.title, tr.artist, tr.album));
     visible = tracks.slice().sort(makeSort(TRACK_CMP, sort, sortDir, 'title', sortSeed));
   }
+
   /* ---------- ленивые обложки (единый конвейер) ---------- */
   const covers = createCoverLoader({
     onPaint: (tr, url) => {
@@ -140,6 +130,7 @@ export function mount(outlet) {
     return trackRow(tr, { url: covers.urlFor(tr), current: p.currentId === tr.id, playing: p.playing });
   }, { keyOf: tr => tr.id });
   vlist.onPaint = items => covers.load(items);
+
   /* ---------- поведение списка (единый контроллер) ---------- */
   const list = createTrackList(listEl, {
     onActivate: id => {
@@ -152,7 +143,6 @@ export function mount(outlet) {
       if (tr) openTrackMenu(tr);
     },
     playing: { mode: 'inline', beforeSel: '.track-dur' },
-    /* Само-лечение отозванного/битого objectURL. */
     onCoverError: id => {
       const tr = store.findTrack(id);
       if (!tr) return false;
@@ -161,18 +151,28 @@ export function mount(outlet) {
       return ok;
     },
   });
+
+  /* ---------- баннер: обход папки / индексация / чтение тегов ---------- */
   let lastBanner = '';
   function updateBanner() {
     const sp = scanProgress(lib().scan);
-    const sig = `${sp.active}|${sp.status}|${sp.done}|${sp.total}`;
+    const sig = `${sp.active}|${sp.status}|${sp.done}|${sp.total}|${sp.found}`;
     if (sig === lastBanner) return;
     lastBanner = sig;
-    $('[data-banner]', view).classList.toggle('hidden', !sp.active);
+    const banner = $('[data-banner]', view);
+    banner.classList.toggle('hidden', !sp.active);
+    banner.classList.toggle('is-walking', sp.walking);
+    bannerBar.setIndeterminate(sp.indeterminate);
     if (!sp.active) return;
-    $('[data-banner-label]', view).textContent = t(sp.status === 'reading' ? 'library.scan.reading' : 'library.scan.scanning');
-    $('[data-banner-num]', view).textContent = `${sp.done}/${sp.total}`;
+    $('[data-banner-label]', view).textContent = sp.walking
+      ? t('library.scan.walking')
+      : t(sp.status === 'reading' ? 'library.scan.reading' : 'library.scan.scanning');
+    $('[data-banner-num]', view).textContent = sp.walking
+      ? t('library.scan.foundCount', { n: sp.found })
+      : `${sp.done}/${sp.total}`;
     bannerBar.set(sp.ratio);
   }
+
   let lastEmptySig = '';
   function refresh() {
     if (!alive) return;
@@ -181,13 +181,18 @@ export function mount(outlet) {
     const sp = scanProgress(lib().scan);
     sb.setValue(search);
     vlist.setItems(visible);
-    const showEmpty = visible.length === 0 && !sp.active;
+
+    const showEmpty = visible.length === 0;
     listEl.classList.toggle('hidden', showEmpty);
     emptyEl.classList.toggle('hidden', !showEmpty);
-    const sig = showEmpty ? `${total}|${search}|${sp.status}` : '';
+
+    const sig = showEmpty ? `${total}|${search}|${sp.status}|${sp.active}` : '';
     if (showEmpty && sig !== lastEmptySig) {
       lastEmptySig = sig;
-      if (total || search) {
+      if (sp.active) {
+        /* Идёт обход/чтение: маяк ожидания вместо «выбрать папку». */
+        renderEmpty(emptyEl, { icon: 'folder', beacon: true });
+      } else if (total || search) {
         renderEmpty(emptyEl, {
           icon: 'search',
           title: t('library.noResults'),
@@ -201,7 +206,6 @@ export function mount(outlet) {
           actions: [{ label: t('common.retry'), icon: 'refresh', kind: 'primary', onClick: () => fileService.pickAndScan() }],
         });
       } else {
-        /* Пустая библиотека: маяк + иконка-действие, без текста. */
         renderEmpty(emptyEl, {
           icon: 'folder',
           beacon: true,
@@ -209,17 +213,18 @@ export function mount(outlet) {
         });
       }
     } else if (!showEmpty) lastEmptySig = '';
+
     updateBanner();
     list.syncPlaying(pl());
   }
   const refreshDebounced = debounce(refresh, 120);
+
   /* ---------- «Найти играющий трек» (кнопка мини-плеера) ---------- */
   function locate(id) {
     if (!id || !alive) return false;
     if (!lib().tracks.some(tr => tr.id === id)) return false;
     let idx = visible.findIndex(tr => tr.id === id);
     if (idx < 0) {
-      /* Трек есть в библиотеке, но скрыт поиском — сбрасываем фильтр. */
       if (!ui().search) return false;
       console.log('[Library] играющий трек скрыт поиском — сбрасываю фильтр:', id);
       store.setUi({ search: '' });
@@ -231,11 +236,13 @@ export function mount(outlet) {
     return locateService.revealInList({ listEl, vlist, index: idx, id });
   }
   const unLocate = locateService.registerProvider(locate);
+
   const un1 = store.subscribe(['library', 'ui'], refreshDebounced,
-    s => [s.library.tracks, s.library.scan.status, s.library.scan.done,
+    s => [s.library.tracks, s.library.scan.status, s.library.scan.done, s.library.scan.total, s.library.scan.found,
       s.ui.search, s.ui.sort, s.ui.sortDir, s.ui.sortSeed]);
+
   refresh();
-  /* Отложенный запрос: пришли из плейлиста, где трека не было. */
+
   const pendingLocate = locateService.consumePending();
   if (pendingLocate) {
     requestAnimationFrame(() => {
@@ -243,6 +250,7 @@ export function mount(outlet) {
       if (!locate(pendingLocate)) toast(t('player.locateNotFound'), 'warning');
     });
   }
+
   return () => {
     alive = false;
     unLocate();
@@ -254,5 +262,6 @@ export function mount(outlet) {
     bannerBar.destroy();
   };
 }
+
 // TODO: Future Enhancement — режим множественного выбора (пакетные теги/коллекции).
 export default { mount };

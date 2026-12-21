@@ -4,57 +4,68 @@ ONYX · Компоненты / 5 · Оболочка приложения.
 (только иконки, ноль подсветки при удержании) и мини-плеер
 (overlay + кроссфейд при свайпе). Прогресс мини ведёт
 miniProgress.js через transform — здесь только геометрия.
-
 СПЛЭШ — ЕДИНСТВЕННЫЙ ЭКРАН ЗАГРУЗКИ.
-В APK системный стартовый экран рисует ОС до старта процесса;
-убрать его нельзя, но можно сделать НЕВИДИМЫМ: native-res/values
-задаёт ему плоский фон цвета bg и прозрачную иконку. Наш сплэш
-лежит на том же поле, поэтому бренд-экран один — этот.
-data-splash="native" (ставит инлайн-бутстрап index.html) выключает
-стаггер букв и вход знака: контент проявляется одним коротким
-фейдом и дальше живёт как обычное состояние — при передаче кадра
-от системы к WebView ничего не «перезапускается».
-
-ФИКС «БЛИКИ НА ТЕЛЕФОНАХ СХЛОПЫВАЮТСЯ»:
-прежний .splash-aura был одним слоем inset:-25% с радиалами
-вида radial-gradient(38% 30% at 50% 40%). Проценты резолвятся
-от БОКСА, а бокс на вытянутом экране вдвое выше своей ширины —
-«круг» становился вертикальным эллипсом, две остановки накладывались
-друг на друга, а scale(0.94→1.06) на таком огромном боксе читался
-как сжатие/схлопывание всей подсветки.
-Теперь фон собран из отдельных СВЕТОВЫХ ТЕЛ (.splash-orb):
-· ширина И высота заданы одним токеном в vmin — тело всегда
-  квадратное, значит radial-gradient(closest-side) всегда КРУГ,
-  а scale никогда не искажает форму;
-· дрейф задан в px (±10…16px), а не в процентах бокса — амплитуда
-  одинакова на любом экране;
-· позиции в % отвечают только за размещение, не за форму;
-· поле, зерно и виньетка — отдельные слои, каждый со своей задачей.
-Тиры [data-perf] и prefers-reduced-motion гасят движение ЯВНО.
-
-ХОТБАР ПОДНИМАЕТСЯ НАД ПАНЕЛЬЮ ДЕЙСТВИЙ ЭКРАНА:
-bottom учитывает --taskbar-h (владелец — components/miniPlayer.js,
-панель помечается data-taskbar). Порядок снизу вверх:
-таб-бар → панель действий → хотбар → контент.
-Блок .mini-progress-head / .mph-* удалён — кожа кончика полосы
-живёт в единой технологии .onyx-tip* (controls.css + sliderTip.js).
-Кончик гаснет при свайпе вместе с полосой (общая группа ниже).
-Полоса — чистый масштабируемый прямоугольник БЕЗ box-shadow:
-тень масштабировалась вместе scaleX(f) и на малом прогрессе
-сжималась в рассеянный мазок. will-change поднимается только на
-время жеста — постоянный слой мыл волосяную линию и SVG-иконки
-на дробных координатах карточки.
+Системное стартовое окно APK сведено к плоскому полю цвета bg
+(native-res), поэтому бренд-экран один — этот. data-splash="native"
+выключает стаггер букв: контент проявляется одним коротким фейдом.
+БЛИКИ: световые тела (.splash-orb) квадратные, размер в vmin,
+дрейф в px — на вытянутых экранах телефонов они не сплющиваются.
+НОВОЕ: НЕОПРЕДЕЛЁННЫЙ ПРОГРЕСС ОБХОДА ПАПКИ.
+На телефоне обход SAF занимает десятки секунд и общий объём ещё
+не известен: доля 0/0 и пустая полоса читались как зависание.
+Класс .is-indeterminate (ставит progressBar.setIndeterminate)
+переводит полосу в бегущий сегмент — только transform, композитор.
+Работает и у верхней scanline, и у полосы баннера библиотеки.
+Счётчик найденного в баннере подсвечен акцентом и не дёргает
+раскладку (tabular-nums + фиксированный слот).
+Тиры [data-perf] и prefers-reduced-motion гасят движение ЯВНО:
+вместо бега — спокойная пульсация opacity статичного сегмента.
+ХОТБАР: bottom учитывает --taskbar-h; полоса — чистый
+масштабируемый прямоугольник БЕЗ box-shadow (тень ехала вместе
+scaleX и превращала линию в рассеянный мазок); will-change
+поднимается только на время жеста, иначе вечный композиторный
+слой мыл волосяную линию и SVG-иконки на дробных координатах.
 ============================================================ */
-.scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3); }
+.scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3);
+transition: border-color var(--motion-med) var(--ease); }
+.scan-banner.is-walking { border-color: var(--accent); }
 .scan-banner-top { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-s); font-weight: 700; min-width: 0; }
 .scan-banner-top span:not(.loader-squares):not(.num) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scan-banner-top .num { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
-.scan-bar { height: 4px; border-radius: 2px; background: var(--surface-3); margin-top: var(--space-2); overflow: hidden; }
+/* Обход: объём неизвестен, показываем живой счётчик найденного. */
+.scan-banner.is-walking .num { color: var(--accent); }
+.scan-bar { height: 4px; border-radius: 2px; background: var(--surface-3); margin-top: var(--space-2); overflow: hidden; position: relative; }
 .scan-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; box-shadow: 0 0 8px var(--accent-glow); transition: width var(--motion-med) var(--ease); }
 .loader-squares { display: flex; gap: 5px; flex: none; }
 .loader-squares i { width: 8px; height: 8px; border-radius: 3px; background: var(--accent); animation: lsq 0.9s var(--ease) infinite; }
 .loader-squares i:nth-child(2) { animation-delay: 0.15s; } .loader-squares i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes lsq { 0%, 100% { transform: translateY(0); opacity: 0.4; } 50% { transform: translateY(-7px); opacity: 1; } }
+
+/* --- Бегущий сегмент: объём работы ещё не известен ---
+   Инлайн transform/width снимает progressBar, иначе они бы
+   перебили keyframes и полоса снова замерла бы на нуле. */
+@keyframes onyx-sweep {
+0%   { transform: translateX(-38%) scaleX(0.30); }
+100% { transform: translateX(138%) scaleX(0.30); }
+}
+@keyframes onyx-breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+.scanline.is-indeterminate,
+.scan-bar i.is-indeterminate {
+transform-origin: left center;
+animation: onyx-sweep 1.15s var(--ease) infinite;
+will-change: transform;
+}
+.scan-bar i.is-indeterminate { width: 100% !important; transition: none; }
+[data-perf="low"] .scanline.is-indeterminate,
+[data-perf="low"] .scan-bar i.is-indeterminate {
+animation: onyx-breathe 1.6s ease-in-out infinite;
+transform: scaleX(1);
+will-change: opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+.scanline.is-indeterminate,
+.scan-bar i.is-indeterminate { animation: onyx-breathe 2s ease-in-out infinite; transform: scaleX(1); }
+}
 
 /* ============================================================
    СПЛЭШ · поле → световые тела → зерно → виньетка → контент
@@ -63,13 +74,9 @@ bottom учитывает --taskbar-h (владелец — components/miniPlaye
 display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5);
 transition: opacity var(--motion-slow) var(--ease); }
 .splash.is-done { opacity: 0; pointer-events: none; }
-
-/* --- поле: единственный фейд всего фона --- */
 .splash-field { position: absolute; inset: 0; overflow: hidden; pointer-events: none;
 opacity: 0; animation: splash-field-in 520ms var(--ease) forwards; }
 @keyframes splash-field-in { from { opacity: 0; } to { opacity: 1; } }
-
-/* --- световые тела: квадрат + closest-side = всегда круг --- */
 .splash-orb { position: absolute; width: var(--orb-size); height: var(--orb-size);
 border-radius: 50%; background: radial-gradient(closest-side, var(--orb-ink), transparent 72%);
 transform: translate(-50%, -50%); will-change: transform;
@@ -78,30 +85,22 @@ animation: splash-orb-drift var(--orb-dur) var(--ease) infinite alternate; }
 from { transform: translate(-50%, -50%) translate3d(calc(-1 * var(--orb-dx)), calc(-1 * var(--orb-dy)), 0) scale(0.95); }
 to   { transform: translate(-50%, -50%) translate3d(var(--orb-dx), var(--orb-dy), 0) scale(1.05); }
 }
-/* Главный блик — за знаком, в цвете активного скина. */
 .splash-orb-a { left: 50%; top: 36%;
 --orb-size: clamp(280px, 88vmin, 660px);
 --orb-ink: var(--accent-glow);
 --orb-dx: 12px; --orb-dy: -14px; --orb-dur: 13s; }
-/* Холодный контрапункт снизу-слева: палитра берёт info-тон. */
 .splash-orb-b { left: 16%; top: 76%;
 --orb-size: clamp(200px, 58vmin, 460px);
 --orb-ink: color-mix(in srgb, var(--info) 26%, transparent);
 --orb-dx: -15px; --orb-dy: 11px; --orb-dur: 17s; }
-/* Третий, самый лёгкий — тёплый неон скина справа. */
 .splash-orb-c { left: 86%; top: 58%;
 --orb-size: clamp(170px, 46vmin, 380px);
 --orb-ink: color-mix(in srgb, var(--accent-neon) 20%, transparent);
 --orb-dx: 10px; --orb-dy: 13px; --orb-dur: 21s; }
-
 .splash-grain { position: absolute; inset: 0; opacity: 0.05; mix-blend-mode: overlay;
 background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
-/* Виньетка следует вьюпорту осознанно: она сажает композицию в поле
-   и не анимируется, поэтому вытянутость экрана ей не вредит. */
 .splash-vignette { position: absolute; inset: 0;
 background: radial-gradient(130% 100% at 50% 42%, transparent 36%, var(--bg) 100%); }
-
-/* --- знак и кольца --- */
 .splash-badge { position: relative; display: grid; place-items: center; }
 .splash-ring { position: absolute; inset: -12px; border-radius: calc(var(--radius-l) + 10px);
 border: 1px solid var(--accent); opacity: 0; pointer-events: none;
@@ -112,10 +111,8 @@ animation: splash-ring 2.6s var(--ease) infinite; will-change: transform, opacit
 background: linear-gradient(150deg, var(--accent-neon), var(--accent) 62%);
 box-shadow: 0 0 50px var(--accent-glow), inset 0 1px 0 color-mix(in srgb, var(--text-1) 26%, transparent);
 animation: splash-pulse 1.4s var(--ease) infinite; }
-/* Вырез = 1/3 стороны, как у знака бренда (icons/logo: 6 из 18). */
 .splash-mark::after { content: ''; position: absolute; inset: 21px; border-radius: var(--radius-s); background: var(--bg); }
 @keyframes splash-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
-
 .splash-word { position: relative; display: flex; font-family: var(--font-display); font-weight: 900;
 font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; color: var(--text-1); }
 .splash-word span { animation: splash-letter 0.55s var(--ease) backwards; }
@@ -124,18 +121,12 @@ font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; color: var(
 .splash-word span:nth-child(3) { animation-delay: 0.20s; }
 .splash-word span:nth-child(4) { animation-delay: 0.28s; }
 @keyframes splash-letter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-
-/* --- APK: контент проявляется ОДИН раз, без стаггера и pops ---
-   Системный кадр уже показал ровное поле; повторный «въезд» букв
-   читался бы как второй экран загрузки. */
 @keyframes splash-content-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 [data-splash="native"] .splash-badge,
 [data-splash="native"] .splash-word,
 [data-splash="native"] .loader-squares { animation: splash-content-in 380ms var(--ease) backwards; }
 [data-splash="native"] .splash-word span { animation: none; }
 [data-splash="native"] .splash-field { animation-duration: 300ms; }
-
-/* --- тиры и reduced-motion: движение гасится ЯВНО --- */
 [data-perf="low"] .splash-orb,
 [data-perf="low"] .splash-ring,
 [data-perf="low"] .splash-mark,
@@ -160,9 +151,7 @@ font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; color: var(
 
 /* ============================================================
 НИЖНЯЯ НАВИГАЦИЯ · только иконки.
-Ни тап-хайлайта, ни выделения текста, ни callout при удержании:
-фон/рамка/тень не меняются ни в :hover, ни в :active, ни в :focus.
-Обратная связь — только смена активного таба (цвет + индикатор).
+Ни тап-хайлайта, ни выделения текста, ни callout при удержании.
 ============================================================ */
 .bottom-nav { flex: none; display: flex; align-items: stretch; background: var(--surface-1); border-top: 1px solid var(--border);
 padding-bottom: var(--safe-b); position: relative; z-index: 20;
@@ -189,15 +178,13 @@ transition: opacity var(--motion-med) var(--ease), transform var(--motion-med) v
 .nav-item.is-active::before { transform: translateX(-50%) scaleX(1); }
 .nav-item.is-active::after { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .nav-item.is-active svg { transform: translateY(-1px); }
-/* Нажатие и удержание пальцем: ноль визуальной реакции */
 .nav-item:hover, .nav-item:active, .nav-item:focus { background: transparent; box-shadow: none; outline: none; }
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius-s); }
 [data-perf="low"] .nav-item::after { display: none; }
 
 /* --- Мини-плеер: overlay + чистый кроссфейд при свайпе ---
    will-change НЕ постоянный: карточка стоит на дробных координатах,
-   и вечно промоутнутый слой мыл волосяную линию и SVG-иконки.
-   Слой поднимается только на время жеста/вылета. */
+   и вечно промоутнутый слой мыл волосяную линию и SVG-иконки. */
 .miniplayer { position: absolute; left: var(--space-3); right: var(--space-3);
 bottom: calc(var(--nav-h) + var(--safe-b) + var(--space-2) + var(--taskbar-h, 0px));
 height: var(--mini-h); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-l);
@@ -218,11 +205,8 @@ border-radius: var(--radius-s); border: 1px solid var(--danger); background: var
 transition: background var(--motion-fast), color var(--motion-fast); }
 .mini-dismiss-ic svg { width: var(--icon-s); height: var(--icon-s); }
 .miniplayer.is-armed .mini-dismiss-ic { background: var(--danger); color: var(--bg); }
-/* Кончик полосы гаснет при свайпе так же, как сама полоса. */
 .mini-cover, .mini-meta, .miniplayer .icon-btn, .mini-progress, .miniplayer .onyx-tip { opacity: clamp(0, calc(1 - var(--swipe, 0) * 1.7), 1); transition: opacity 120ms linear; }
-/* Полоса — ЧИСТЫЙ масштабируемый прямоугольник: без box-shadow.
-   Тень масштабировалась вместе scaleX(f) и на малом прогрессе
-   сжималась в яркий рассеянный мазок. Свет даёт кончик. */
+/* Полоса — ЧИСТЫЙ масштабируемый прямоугольник: без box-shadow. */
 .mini-progress { position: absolute; top: 0; left: 0; height: 2px; width: 100%; transform: scaleX(0); transform-origin: left;
 background: linear-gradient(90deg, var(--accent-soft), var(--accent)); z-index: 2; will-change: transform; }
 .mini-cover { width: var(--cover-s); height: var(--cover-s); border-radius: var(--radius-m); background: var(--surface-3); overflow: hidden; flex: none;
@@ -234,14 +218,8 @@ display: flex; align-items: center; justify-content: center; color: var(--text-3
 .mini-artist { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .miniplayer .icon-btn { position: relative; z-index: 1; }
 /* --- Кончик полосы хотбара: РАЗМЕЩЕНИЕ + СВОИ ГАБАРИТЫ ---
-   Кожа и структура — общие .onyx-tip* (controls.css). Полоса лежит
-   на верхней кромке хотбара, поэтому центр кончика = половина
-   высоты дорожки, а не середина карточки. z-index 2 — как у полосы
-   (ниже .mini-dismiss с z3).
-   Габариты соразмерны волосяной линии: клип 6px вместо 12px,
-   хвост толщиной с саму линию, ореол выключен — на 2px он читался
-   как жирная рассеянная клякса. Колпачок 3px — видимый блик конца.
-   data-mode: adopt 2px (легаси .mini-progress), own 3px (.mini-smooth). */
+   Кожа — общие .onyx-tip* (controls.css). Габариты соразмерны
+   волосяной линии: клип 6px, хвост толщиной с линию, ореол выключен. */
 .miniplayer .onyx-tip {
 --tip-h: 2px;
 --tip-cap: 3px;
@@ -260,10 +238,7 @@ z-index: 2;
 --tip-trail-h: 3px;
 --tip-spill: 13px;
 }
-/* Ореол на хотбаре не нужен ни в одном режиме. */
 .miniplayer .onyx-tip-halo { display: none; }
-/* Крупный экран: хотбар шире — хвост и сход чуть длиннее,
-   но толщина и клип остаются соразмерными линии. */
 @media (min-width: 720px) {
 .miniplayer .onyx-tip { --tip-trail: 42px; --tip-spill: 15px; }
 }

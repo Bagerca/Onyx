@@ -11,10 +11,17 @@ ONYX · Файловый сервис · ВЫБОР ИСТОЧНИКА (четы
 · inputPick — fallback без FS Access: снимки File живут только
   до перезагрузки, dirHandle нет → сайдкары писать некуда.
 КЛАССИФИКАЦИЯ ДВУХПУТЕВАЯ: helpers.isAudio по нормализованному
-имени, иначе добор по MIME (audioExtFromMime) — файл с невидимым
-мусором в имени больше не теряется молча.
-После успешного выбора — markRestored() (гасит устаревшие обходы)
-и needsRescan=false. Состояние только через S.
+имени, иначе добор по MIME (audioExtFromMime).
+НОВОЕ: ХУКИ ЖИВОГО ОБХОДА.
+pickFolder(hooks) пробрасывает onWalk/onEntries в обходчик и
+дополнительно зовёт hooks.onSource({kind, name}) СРАЗУ после
+того, как источник получен — ДО обхода. Именно этого не хватало:
+прежде статус скана появлялся только в scan(), то есть после
+полного обхода, и на телефоне выбор папки выглядел зависанием.
+Теперь интерфейс узнаёт о начале работы в тот же кадр, когда
+системный пикер закрылся.
+Контракт обратно совместим: pickFolder() без аргументов работает
+как раньше (хуки опциональны, все вызовы обёрнуты в try/catch).
 ============================================================ */
 import { S, IMAGE_CAP } from './state.js';
 import { markRestored } from './access.js';
@@ -23,8 +30,16 @@ import { walkSaf } from './safFs.js';
 import db from '../../utils/db.js';
 import { isAudio, isImage, audioExtFromMime, isNative, capPlugin } from '../../utils/helpers.js';
 
+/** Безопасный вызов хука: ошибка потребителя не роняет пикер. */
+function fire(hooks, name, payload) {
+  const fn = hooks && hooks[name];
+  if (typeof fn !== 'function') return;
+  try { fn(payload); }
+  catch (e) { console.warn('[FS] hook ' + name, e && e.message); }
+}
+
 /** Fallback браузера без File System Access (webkitdirectory). */
-function inputPick() {
+function inputPick(hooks) {
   return new Promise(resolve => {
     const input = document.createElement('input');
     input.type = 'file'; input.multiple = true; input.setAttribute('webkitdirectory', ''); input.style.display = 'none';
@@ -52,7 +67,10 @@ function inputPick() {
       S.scanSkipped = [];
       S.scanIgnored = [];
       S.scanByMime = byMime;
-      input.remove(); resolve({ entries: files, name, kind: 'web' });
+      input.remove();
+      fire(hooks, 'onSource', { kind: 'web', name });
+      fire(hooks, 'onEntries', files);
+      resolve({ entries: files, name, kind: 'web' });
     }, { once: true });
     input.addEventListener('cancel', () => { input.remove(); resolve(null); }, { once: true });
     input.click();
@@ -89,7 +107,7 @@ export async function nativePickFiles() {
   return { entries, name: 'Выбранные файлы', kind: 'native' };
 }
 
-async function nativePickFolder() {
+async function nativePickFolder(hooks) {
   const SS = capPlugin('ScopedStorage');
   if (!SS || typeof SS.openDocumentTree !== 'function') {
     console.error('[FS] ScopedStorage недоступен — выбор папки невозможен');
@@ -105,19 +123,27 @@ async function nativePickFolder() {
   if (!uri) return null;
   S.safTree = uri;
   try { await db.kv.set('safTree', uri); } catch (e) { console.warn('[FS] safTree persist', e); }
-  const entries = await walkSaf(uri);
-  return { entries, name: (res && res.name) || 'Music', kind: 'native' };
+  const name = (res && res.name) || 'Music';
+  /* Источник получен — интерфейс обязан показать работу НЕМЕДЛЕННО,
+     дальше идёт долгий обход каталогов. */
+  fire(hooks, 'onSource', { kind: 'native', name });
+  const entries = await walkSaf(uri, hooks);
+  return { entries, name, kind: 'native' };
 }
 
-/** Единая точка выбора источника (APK → SAF, браузер → FS Access → input). */
-export async function pickFolder() {
-  if (isNative()) return nativePickFolder();
+/**
+ * Единая точка выбора источника (APK → SAF, браузер → FS Access → input).
+ * @param {{onSource?:Function, onWalk?:Function, onEntries?:Function}} hooks
+ */
+export async function pickFolder(hooks = {}) {
+  if (isNative()) return nativePickFolder(hooks);
   if (window.showDirectoryPicker) {
     try {
       const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
       S.dirHandle = handle;
       try { await db.kv.set('dirHandle', handle); } catch (e) { console.warn('[FS] handle persist', e); }
-      const entries = await walkHandle(handle);
+      fire(hooks, 'onSource', { kind: 'web', name: handle.name });
+      const entries = await walkHandle(handle, hooks);
       S.webFiles = new Map(entries.map(e => [e.path, e.file]));
       markRestored(); S.needsRescan = false;
       return { entries, name: handle.name, kind: 'web' };
@@ -126,7 +152,7 @@ export async function pickFolder() {
       console.warn('[FS] fallback', e);
     }
   }
-  const picked = await inputPick(); if (!picked) return null;
+  const picked = await inputPick(hooks); if (!picked) return null;
   S.webFiles = new Map(picked.entries.map(e => [e.path, e.file]));
   markRestored(); S.needsRescan = false;
   return picked;

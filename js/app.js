@@ -1,41 +1,23 @@
 /* ============================================================
 ONYX · Точка входа — только сборка и запуск.
-УНИФИКАЦИЯ:
-· оболочка мини-плеера (разметка + свайп + подписки) вынесена в
-  components/miniPlayer.js; здесь остался только вызов;
-· scanline считает состояние через progressBar.scanProgress и
-  пишет значение через createProgressBar (одна деривация на всё
-  приложение, без ручного сравнения процентов);
-· notFound — через components/emptyState.js.
-НОВОЕ: маршрут /artists/:key — профиль исполнителя (производная
-коллекция), вкладка «Коллекции» подсвечивается и для него.
-НОВОЕ: системная кнопка Back Android — services/backButtonService
-(диалог → dropdown → история роутера → корень → двойной выход);
-инициализируется после старта роутера, в браузере no-op.
-Нижняя навигация: только иконки, без подсветки при удержании.
-Полосу мини-плеера единолично ведёт miniProgress (PlaybackClock).
-НОВОЕ (фикс «треки навсегда с именем файла»): после восстановления
-доступа к папке boot добирает теги у треков без tagsOk (чтение
-было прервано/отменено в прошлой сессии). Полный сброс библиотеки
-для этого больше не нужен; после успешного добора tagsOk
-персистится и повторные запуски ничего не читают.
-ИЗМЕНЕНО: ОДИН ЭКРАН ЗАГРУЗКИ.
-Системный стартовый экран APK теперь плоское поле цвета bg без
-знака (native-res/values/styles.xml), поэтому бренд-экран ровно
-один — наш сплэш. Здесь:
-· режим сплэша подтверждается по isNative() ДО первой покраски
-  контента (инлайн-бутстрап ставит его раньше, это страховка на
-  случай, если мост ещё не был готов в <head>): native выключает
-  стаггер букв, чтобы вход не «перезапускался» после системного
-  кадра;
-· снятие сплэша вынесено в dismissSplash() и вызывается через
-  ДВА кадра rAF: первый — после router.start, второй подтверждает,
-  что первый настоящий кадр интерфейса уже на экране. Иначе на
-  медленных WebView фейд мог начаться раньше, чем отрисован
-  список, и на миг показывалось пустое поле.
-Сплэш остаётся функциональным прикрытием boot (IndexedDB,
-восстановление доступа к папке, очередь тегов) — убирать его
-совсем нельзя: без него был бы виден пустой каркас.
+УНИФИКАЦИЯ: оболочка мини-плеера — components/miniPlayer.js;
+scanline считает состояние через progressBar.scanProgress и пишет
+значение через createProgressBar; notFound — emptyState.
+Маршрут /artists/:key — профиль исполнителя; системная кнопка Back
+— services/backButtonService; дозагрузка тегов у треков без tagsOk.
+ИЗМЕНЕНО: SCANLINE ПОКАЗЫВАЕТ ОБХОД ПАПКИ.
+Прежде полоса на верхней кромке жила только на фазах с известным
+total. На телефоне обход SAF (сотни IPC-вызовов) шёл молча: total
+ещё не известен, ratio=0, полоса невидима. Теперь scanProgress
+отдаёт фазу 'walking' с признаком indeterminate, и scanline
+переходит в режим бегущего сегмента — работа видна с первого кадра
+после закрытия системного пикера. Селектор подписки дополнен
+scan.found, иначе счётчик не двигался бы между публикациями.
+ИЗМЕНЕНО: ОДИН ЭКРАН ЗАГРУЗКИ. Системный стартовый экран APK —
+плоское поле цвета bg без знака (native-res), поэтому бренд-экран
+ровно один — наш сплэш. Режим сплэша подтверждается по isNative()
+до первой покраски контента; снятие — через два кадра rAF, чтобы
+фейд не начинался раньше, чем отрисован список.
 ============================================================ */
 import store from './store.js';
 import router from './router.js';
@@ -74,9 +56,7 @@ const NAV = [
   ['settings', '/settings', 'settings']
 ];
 
-/* Длительность фейда сплэша = --motion-slow активного тира.
-   Значение берётся из токена, а не литералом: экономный тир
-   укорачивает анимации, и снятие узла должно совпадать с ними. */
+/* Длительность фейда сплэша = --motion-slow активного тира. */
 function splashFadeMs() {
   try {
     const raw = getComputedStyle(document.documentElement).getPropertyValue('--motion-slow').trim();
@@ -86,7 +66,6 @@ function splashFadeMs() {
   return 420;
 }
 
-/** Снять сплэш ровно один раз (идемпотентно). */
 let splashDismissed = false;
 function dismissSplash() {
   if (splashDismissed) return;
@@ -152,9 +131,12 @@ function wireScanline(shell) {
   const paint = () => {
     const sp = scanProgress(store.get().library.scan);
     if (sp.active !== lastActive) { line.classList.toggle('hidden', !sp.active); lastActive = sp.active; }
+    /* Обход папки: объём неизвестен — бегущий сегмент вместо доли. */
+    bar.setIndeterminate(sp.indeterminate);
     bar.set(sp.ratio);
   };
-  store.subscribe(['library'], paint, s => [s.library.scan.status, s.library.scan.done, s.library.scan.total]);
+  store.subscribe(['library'], paint,
+    s => [s.library.scan.status, s.library.scan.done, s.library.scan.total, s.library.scan.found]);
   paint();
 }
 
@@ -173,8 +155,7 @@ function notFoundView(outlet) {
   return () => {};
 }
 
-/* Дозагрузка тегов у треков, чьё чтение было прервано/отменено.
-   Ждём восстановления доступа к папке, иначе web-хэндлы ещё пусты. */
+/* Дозагрузка тегов у треков, чьё чтение было прервано/отменено. */
 function healUntagged() {
   fileService.ready().then(() => {
     const untagged = store.get().library.tracks.filter(tr => !tr.tagsOk);
@@ -188,9 +169,6 @@ async function boot() {
   console.log(`[Onyx] boot v${APP_VERSION}, native=${isNative()}`);
   try {
     perf.init();
-
-    /* Режим сплэша подтверждаем здесь: мост уже точно поднят.
-       Инлайн-бутстрап ставит его до первой покраски, это страховка. */
     document.documentElement.dataset.splash = isNative() ? 'native' : 'web';
 
     const s = store.get().settings;
@@ -255,7 +233,6 @@ async function boot() {
     router.start($('#outlet', shell));
     syncNav(router.current());
 
-    /* Системная кнопка Back: роутер уже запущен, App зарегистрирован мостом. */
     initBackButton().catch(e => console.warn('[Onyx] backButton init', e));
 
     let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
@@ -276,8 +253,6 @@ async function boot() {
     window.addEventListener('unhandledrejection', e => report(e.reason && e.reason.message || e.reason));
     window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
 
-    /* Два кадра: первый — интерфейс смонтирован, второй — он реально
-       на экране. Только после этого сплэш начинает уходить. */
     requestAnimationFrame(() => requestAnimationFrame(dismissSplash));
 
     window.__ONYX__ = { store, db, player, router, perf, version: APP_VERSION };

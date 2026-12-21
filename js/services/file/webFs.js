@@ -8,15 +8,24 @@ writeBlobToHandle (abort при сбое), refreshWebFile (лечит устар
 ОБХОД КАТАЛОГА ДВУХФАЗНЫЙ — главная защита от тихой потери файлов:
 во время итерации values() нельзя звать другие async-методы того же
 directory-handle, Chromium теряет записи без исключения. Сначала
-снимок каталога, потом getFile() и рекурсия.
+снимок каталога, потом getFile() и рекурсия. ИНВАРИАНТ НЕ ТРОНУТ.
 getFile() при отказе повторяется через СВЕЖИЙ dir.getFileHandle и
 только затем файл считается пропущенным (запись в S.scanSkipped).
 КЛАССИФИКАЦИЯ ДВУХПУТЕВАЯ: helpers.isAudio по нормализованному
 имени, а если имя нечитаемо (невидимки/нет расширения) — добор по
 MIME (File.type). Аудио без внятного расширения не теряется.
+НОВОЕ: живой прогресс и стриминг, как у SAF-обхода.
+hooks.onWalk({found, visited, dirs, path}) и hooks.onEntries(batch)
+дают интерфейсу счётчик и найденные треки ДО конца обхода.
+В браузере обход и так быстрый (итераторы в процессе), поэтому
+параллелизм здесь НЕ вводится: он нарушил бы двухфазность итерации.
+Контракт прежний: walkHandle(handle) без хуков работает 1:1.
 Состояние берётся и пишется ТОЛЬКО через S (state.js).
 ============================================================ */
-import { S, CAP, IMAGE_CAP, UNKNOWN_PROBE_CAP, IGNORED_REPORT_CAP } from './state.js';
+import {
+  S, CAP, IMAGE_CAP, UNKNOWN_PROBE_CAP, IGNORED_REPORT_CAP,
+  WALK_REPORT_MS, STREAM_BATCH, resetWalk,
+} from './state.js';
 import { isStaleState, pathParts } from './util.js';
 import { isAudio, isImage, audioExtFromMime } from '../../utils/helpers.js';
 
@@ -94,12 +103,42 @@ export async function fileOf(dir, entry, path, skipped) {
   }
 }
 
-/** Обход web-папки: снимок каталога → операции → добор по MIME. */
-export async function walkHandle(handle) {
+/**
+ * Обход web-папки: снимок каталога → операции → добор по MIME.
+ * @param {FileSystemDirectoryHandle} handle
+ * @param {{onWalk?:Function, onEntries?:Function}} hooks
+ */
+export async function walkHandle(handle, hooks = {}) {
   const out = [];
   const skipped = [];
   const unknown = [];
   S.webImages = new Map();
+  resetWalk();
+  const t0 = performance.now();
+
+  const onWalk = typeof hooks.onWalk === 'function' ? hooks.onWalk : null;
+  const onEntries = typeof hooks.onEntries === 'function' ? hooks.onEntries : null;
+  let pending = [];
+  let lastReport = 0;
+  let dirsSeen = 0;
+
+  const report = (force = false) => {
+    S.walk.found = out.length;
+    if (!onWalk) return;
+    const now = performance.now();
+    if (!force && now - lastReport < WALK_REPORT_MS) return;
+    lastReport = now;
+    try { onWalk({ found: out.length, visited: S.walk.visited, dirs: dirsSeen, path: S.walk.path }); }
+    catch (e) { console.warn('[FS] onWalk', e && e.message); }
+  };
+  const flush = (force = false) => {
+    if (!onEntries || !pending.length) return;
+    if (!force && pending.length < STREAM_BATCH) return;
+    const batch = pending;
+    pending = [];
+    try { onEntries(batch); }
+    catch (e) { console.warn('[FS] onEntries', e && e.message); }
+  };
 
   async function walk(dir, prefix) {
     /* Фаза 1: вычитываем итератор ДО КОНЦА, ничего больше не трогая. */
@@ -110,14 +149,17 @@ export async function walkHandle(handle) {
       console.warn('[FS] обход каталога прерван:', prefix || '(корень)', e && e.message);
       skipped.push({ path: prefix || '(каталог)', reason: 'iterate', detail: String(e && e.message || e) });
     }
+    S.walk.visited++;
+    S.walk.path = prefix || '';
+
     /* Фаза 2: только теперь getFile() и рекурсия. */
     for (const entry of snapshot) {
       if (out.length >= CAP) return;
       const path = prefix ? prefix + '/' + entry.name : entry.name;
-      if (entry.kind === 'directory') { await walk(entry, path); continue; }
+      if (entry.kind === 'directory') { dirsSeen++; await walk(entry, path); continue; }
       if (isAudio(entry.name)) {
         const file = await fileOf(dir, entry, path, skipped);
-        if (file) out.push({ path, file });
+        if (file) { const e = { path, file }; out.push(e); pending.push(e); }
         continue;
       }
       if (isImage(entry.name) && S.webImages.size < IMAGE_CAP) {
@@ -127,6 +169,8 @@ export async function walkHandle(handle) {
       }
       unknown.push({ dir, entry, path });
     }
+    flush();
+    report();
   }
 
   await walk(handle, '');
@@ -141,7 +185,9 @@ export async function walkHandle(handle) {
     if (!file) continue;
     const ext = audioExtFromMime(file.type);
     if (ext) {
-      out.push({ path: u.path, file, ext });
+      const e = { path: u.path, file, ext };
+      out.push(e);
+      pending.push(e);
       byMime++;
       console.log('[FS] аудио опознано по MIME:', u.path, '→', file.type, ext);
       continue;
@@ -153,12 +199,17 @@ export async function walkHandle(handle) {
     console.warn('[FS] неопознанных записей больше лимита MIME-пробы:', unknown.length);
   }
 
+  flush(true);
+  report(true);
+
   S.scanSkipped = skipped;
   S.scanIgnored = ignored;
   S.scanByMime = byMime;
   if (skipped.length) console.warn('[FS] пропущено при обходе:', skipped.length, skipped);
   if (ignored.length) console.log('[FS] не аудио (первые ' + ignored.length + '):', ignored);
   if (byMime) console.log('[FS] добрано по MIME:', byMime);
+  console.log(`[FS] web-обход: ${out.length} аудио, ${S.webImages.size} картинок, ` +
+    `${S.walk.visited} каталогов за ${Math.round(performance.now() - t0)} мс`);
   return out;
 }
 
