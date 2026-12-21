@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ONYX · Аура стартового экрана: ступенчатое радиальное свечение.
+     Шесть концентрических сквирклов одного цвета знака с очень малой
+     альфой. В центре они складываются примерно в 11 процентов света,
+     к краю сходят на нет: читается как мягкий ореол под знаком.
+
+     ПОЧЕМУ НЕ ГРАДИЕНТ: inline gradient в VectorDrawable требует API 24,
+     а minSdk проекта 23, и windowBackground инфлейтит САМА платформа
+     (AppCompat тут не помогает). Альфа зашита в ARGB цвета fillColor,
+     который поддерживается с API 21: работает на всех устройствах.
+
+     Цвет знака = токен text-1 тёмной палитры (F4F4F5).
+     Альфа 05 из FF = около 2 процентов на слой. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M50.6,1 H69.4 A49.6,49.6 0 0 1 119,50.6 V69.4 A49.6,49.6 0 0 1 69.4,119 H50.6 A49.6,49.6 0 0 1 1,69.4 V50.6 A49.6,49.6 0 0 1 50.6,1 Z" />
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M52,10 H68 A42,42 0 0 1 110,52 V68 A42,42 0 0 1 68,110 H52 A42,42 0 0 1 10,68 V52 A42,42 0 0 1 52,10 Z" />
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M53.3,18 H66.7 A35.3,35.3 0 0 1 102,53.3 V66.7 A35.3,35.3 0 0 1 66.7,102 H53.3 A35.3,35.3 0 0 1 18,66.7 V53.3 A35.3,35.3 0 0 1 53.3,18 Z" />
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M54.4,25 H65.6 A29.4,29.4 0 0 1 95,54.4 V65.6 A29.4,29.4 0 0 1 65.6,95 H54.4 A29.4,29.4 0 0 1 25,65.6 V54.4 A29.4,29.4 0 0 1 54.4,25 Z" />
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M55.4,31 H64.6 A24.4,24.4 0 0 1 89,55.4 V64.6 A24.4,24.4 0 0 1 64.6,89 H55.4 A24.4,24.4 0 0 1 31,64.6 V55.4 A24.4,24.4 0 0 1 55.4,31 Z" />
+    <path
+        android:fillColor="#05F4F4F5"
+        android:pathData="M56.2,36 H63.8 A20.2,20.2 0 0 1 84,56.2 V63.8 A20.2,20.2 0 0 1 63.8,84 H56.2 A20.2,20.2 0 0 1 36,63.8 V56.2 A20.2,20.2 0 0 1 56.2,36 Z" />
+</vector>

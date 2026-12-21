@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ONYX · Фон окна до первой покраски WebView (windowBackground).
+     Заменяет белую картинку splash.png из шаблона Capacitor.
+
+     Композиция повторяет наш собственный сплэш в index.html:
+     поле цвета bg, мягкая аура, нейтральный знак. Знак переиспользует
+     adaptive foreground (ic_onyx_launcher_fg): внутри него знак занимает
+     44 единицы из 108, поэтому при размере слоя 156dp он выходит ровно
+     64dp, как splash-mark в веб сплэше. Двух источников геометрии нет.
+
+     Оба слоя приподняты на 40dp (нижний отступ 80dp при gravity center),
+     чтобы знак стоял там же, где бейдж веб сплэша, и переход был без
+     скачка. Аура 280dp целиком влезает в ландшафтную высоту 360dp.
+
+     Отступы и размеры у item требуют API 23, это minSdk проекта. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item android:drawable="@color/onyx_bg" />
+
+    <item
+        android:drawable="@drawable/onyx_splash_aura"
+        android:gravity="center"
+        android:width="280dp"
+        android:height="280dp"
+        android:bottom="80dp" />
+
+    <item
+        android:drawable="@drawable/ic_onyx_launcher_fg"
+        android:gravity="center"
+        android:width="156dp"
+        android:height="156dp"
+        android:bottom="80dp" />
+
+</layer-list>

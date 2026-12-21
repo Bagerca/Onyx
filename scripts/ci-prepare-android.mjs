@@ -2,19 +2,35 @@
 ONYX · Подготовка Android-проекта в CI.
 1) разрешения в манифесте приложения;
 2) миграция старых Capacitor-плагинов под AGP 8;
-3) СТРАХОВКА: локальные Kotlin-плагины обязаны быть подключены.
-   С флагом --require-plugins отсутствие = FAIL сборки, чтобы
-   битый APK больше никогда не уезжал в релиз.
+3) НОВОЕ: тёмная тема запуска (манифест + core-splashscreen);
+4) СТРАХОВКА: локальные Kotlin-плагины обязаны быть подключены.
+С флагом --require-plugins отсутствие = FAIL сборки, чтобы
+битый APK больше никогда не уезжал в релиз.
 Идемпотентно. Запуск: node scripts/ci-prepare-android.mjs
+
+ЗАЧЕМ ПУНКТ 3: пользователь видит перед нашим сплэшем белую системную
+загрузку с логотипом Capacitor. Её рисует тема активности
+AppTheme.NoActionBarLaunch. Сами темы и цвета лежат в native-res и
+приезжают через npm run native, но здесь мы ГАРАНТИРУЕМ две вещи,
+без которых они не заработают:
+· MainActivity реально ссылается на AppTheme.NoActionBarLaunch, а
+  application на AppTheme (шаблон это делает, но правка не должна
+  молча теряться при регенерации платформы);
+· в app/build.gradle есть androidx.core:core-splashscreen — родитель
+  Theme.SplashScreen и атрибуты windowSplashScreen* живут в нём.
+  Версия литералом: переменная coreSplashScreenVersion объявлена не
+  во всех шаблонах, ссылка на неё уронила бы Gradle.
 ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
 
 const MANIFEST = 'android/app/src/main/AndroidManifest.xml';
 const SETTINGS = 'android/capacitor.settings.gradle';
+const APP_GRADLE = 'android/app/build.gradle';
 const TARGET_SDK = 35;
 const REQUIRE_PLUGINS = process.argv.includes('--require-plugins');
 const REQUIRED_PLUGINS = ['onyx-player', 'onyx-saf'];
+const SPLASH_DEP = 'androidx.core:core-splashscreen:1.0.1';
 
 const PERMS = [
   ['android.permission.INTERNET', ''],
@@ -41,6 +57,83 @@ function injectPermissions() {
   missing.forEach(([n]) => console.log('[ci-android] + ' + n));
 }
 
+/** Ставит/чинит атрибут android:theme у тега, если он там есть. */
+function setTheme(tag, style) {
+  if (/android:theme\s*=\s*"[^"]*"/.test(tag)) {
+    return tag.replace(/android:theme\s*=\s*"[^"]*"/, `android:theme="${style}"`);
+  }
+  return tag.replace(/<(activity|application)\b/, `<$1 android:theme="${style}"`);
+}
+
+/**
+ * MainActivity → AppTheme.NoActionBarLaunch, application → AppTheme.
+ * Без этого тёмные темы из native-res просто не применяются.
+ */
+function ensureLaunchTheme() {
+  if (!fs.existsSync(MANIFEST)) {
+    console.warn('[ci-android] манифест не найден — тема запуска пропущена');
+    return;
+  }
+  let xml;
+  try { xml = fs.readFileSync(MANIFEST, 'utf8'); }
+  catch (e) { console.error('[ci-android] манифест не прочитан:', e && e.message); process.exit(1); }
+  const before = xml;
+
+  const actRe = /<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>/;
+  const act = xml.match(actRe);
+  if (act) {
+    const next = setTheme(act[0], '@style/AppTheme.NoActionBarLaunch');
+    if (next !== act[0]) {
+      xml = xml.replace(act[0], next);
+      console.log('[ci-android] MainActivity → AppTheme.NoActionBarLaunch');
+    } else {
+      console.log('[ci-android] ✓ тема запуска MainActivity уже верная');
+    }
+  } else {
+    console.warn('[ci-android] ВНИМАНИЕ: activity MainActivity не найдена — тему запуска ставит шаблон');
+  }
+
+  const appRe = /<application\b[^>]*>/;
+  const app = xml.match(appRe);
+  if (app) {
+    const next = setTheme(app[0], '@style/AppTheme');
+    if (next !== app[0]) {
+      xml = xml.replace(app[0], next);
+      console.log('[ci-android] application → AppTheme (тёмное окно до WebView)');
+    }
+  }
+
+  if (xml !== before) {
+    try { fs.writeFileSync(MANIFEST, xml); }
+    catch (e) { console.error('[ci-android] манифест не записан:', e && e.message); process.exit(1); }
+  }
+}
+
+/** Родитель Theme.SplashScreen и его атрибуты обязаны резолвиться. */
+function ensureSplashScreenDep() {
+  if (!fs.existsSync(APP_GRADLE)) {
+    console.warn('[ci-android] app/build.gradle не найден — зависимость splashscreen пропущена');
+    return;
+  }
+  let g;
+  try { g = fs.readFileSync(APP_GRADLE, 'utf8'); }
+  catch (e) { console.warn('[ci-android] app/build.gradle не прочитан:', e && e.message); return; }
+
+  if (/core-splashscreen/.test(g)) {
+    console.log('[ci-android] ✓ androidx.core:core-splashscreen уже подключён');
+    return;
+  }
+  if (!/dependencies\s*\{/.test(g)) {
+    console.error('[ci-android] FAIL: блок dependencies не найден в app/build.gradle.');
+    console.error('[ci-android] Без core-splashscreen тема Theme.SplashScreen не соберётся.');
+    process.exit(1);
+  }
+  g = g.replace(/dependencies\s*\{/, `dependencies {\n    implementation "${SPLASH_DEP}"`);
+  try { fs.writeFileSync(APP_GRADLE, g); }
+  catch (e) { console.error('[ci-android] app/build.gradle не записан:', e && e.message); process.exit(1); }
+  console.log('[ci-android] + ' + SPLASH_DEP);
+}
+
 function patchLegacyPlugins() {
   if (!fs.existsSync(SETTINGS)) { console.warn('[ci-android] capacitor.settings.gradle нет — патч плагинов пропущен'); return; }
   const androidDir = path.resolve('android');
@@ -62,7 +155,7 @@ function patchLegacyPlugins() {
     let g = fs.readFileSync(gradlePath, 'utf8');
     const before = g;
     if (pkg && !/\bnamespace\s*=?\s*['"]/.test(g)) {
-      g = g.replace(/android\s*\{/, `android {\nnamespace "${pkg}"`);
+      g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
     }
     g = g.replace(/jcenter\(\)/g, 'mavenCentral()');
     g = g.replace(/\blintOptions\b/g, 'lint');
@@ -114,5 +207,7 @@ function assertLocalPlugins() {
 
 injectPermissions();
 patchLegacyPlugins();
+ensureLaunchTheme();
+ensureSplashScreenDep();
 assertLocalPlugins();
 console.log('[ci-android] Android-проект готов к сборке' + (REQUIRE_PLUGINS ? ' (плагины подтверждены)' : ''));

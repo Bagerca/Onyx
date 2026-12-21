@@ -1,11 +1,12 @@
 {
-"appId": "com.onyx.player",
-"appName": "Onyx",
-"webDir": "www",
-"server": { "androidScheme": "https" },
-"android": {
-"allowMixedContent": false,
-"backgroundColor": "#0A0A0B",
-"webContentsDebuggingEnabled": true
-}
+  "appId": "com.onyx.player",
+  "appName": "Onyx",
+  "webDir": "www",
+  "backgroundColor": "#0A0A0B",
+  "server": { "androidScheme": "https" },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0A0A0B",
+    "webContentsDebuggingEnabled": true
+  }
 }
