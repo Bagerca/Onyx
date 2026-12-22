@@ -2,24 +2,29 @@
 <!-- ONYX · Темы окна Android. Источник правды, перекрывает шаблон
      Capacitor при npm run native (scripts/native-assets.mjs).
 
-     ОДИН ЭКРАН ЗАГРУЗКИ.
-     Начиная с Android 12 стартовое окно рисует ОС до старта процесса,
-     убрать его нельзя. Прежняя правка сделала его тёмным со знаком
-     Onyx, и получилось ДВА бренд-экрана подряд: системный, затем наш
-     веб-сплэш. Теперь системное окно сведено к ПЛОСКОМУ ПОЛЮ цвета bg
-     без знака и без вордмарка:
-       windowSplashScreenAnimatedIcon = прозрачный drawable
-       windowSplashScreenBackground   = onyx_bg
-       android:windowBackground       = onyx_bg
-     Оно неотличимо от фона нашего сплэша, поэтому бренд-экран ровно
-     один — тот, что в index.html. Передача кадра от системы к WebView
-     не показывает ни второго логотипа, ни повторной анимации.
+     ОДИН ЭКРАН ЗАГРУЗКИ, БЕЗ БИБЛИОТЕКИ SPLASHSCREEN.
+     Прежняя редакция наследовала AppTheme.NoActionBarLaunch от
+     Theme.SplashScreen и задавала атрибуты windowSplashScreen без
+     префикса android. И родитель, и эти атрибуты живут в артефакте
+     androidx.core:core-splashscreen. Если он не подключён к модулю
+     app (или подключён как implementation библиотеки и не виден на
+     этапе линковки ресурсов), aapt2 падает на processDebugResources:
+     resource style/Theme.SplashScreen not found и style attribute
+     attr/windowSplashScreenBackground not found. Это ДЕТЕРМИНИРОВАННЫЙ
+     отказ сборки, а не сетевой сбой, и повтор его не лечит.
+     Теперь тема опирается ТОЛЬКО на AppCompat, который у модуля app
+     есть всегда (шаблон Capacitor + плагин onyx-saf объявляют его явно):
+       AppTheme                     тёмное окно, NoActionBar
+       AppTheme.NoActionBar         рабочая тема активности
+       AppTheme.NoActionBarLaunch   ровное поле цвета bg до первого кадра
+     Знак и вордмарк в нативном окне не рисуются вовсе: единственный
+     бренд-экран загрузки живёт в index.html. Для Android 12 и новее
+     платформенные атрибуты заданы в values-v31 (compileSdk 35), они
+     тоже не требуют никакой библиотеки.
 
-     AppTheme и AppTheme.NoActionBar тоже тёмные: иначе между
-     стартовым окном и WebView вспыхивает светлая тема AppCompat.
-
-     Пары дефисов внутри XML комментария запрещены парсером, поэтому
-     имена атрибутов здесь пишутся обычным текстом без префиксов. -->
+     ВАЖНО: имя AppTheme.NoActionBar менять нельзя. BridgeActivity
+     ищет стиль по ресурсному имени AppTheme_NoActionBar в onCreate.
+     Пара дефисов внутри XML комментария запрещена спецификацией. -->
 <resources>
 
     <!-- Базовая тема приложения. Тёмная независимо от системного режима:
@@ -28,6 +33,8 @@
         <item name="colorPrimary">@color/onyx_surface_2</item>
         <item name="colorPrimaryDark">@color/onyx_bg</item>
         <item name="colorAccent">@color/onyx_accent</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
         <item name="android:windowBackground">@color/onyx_bg</item>
         <item name="android:colorBackground">@color/onyx_bg</item>
         <item name="android:statusBarColor">@color/onyx_bg</item>
@@ -36,10 +43,8 @@
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 
-    <!-- Рабочая тема активности. BridgeActivity переключается на неё
-         по имени AppTheme_NoActionBar в onCreate, поэтому имя класса
-         менять нельзя. Фон остаётся тёмным: WebView красится своим
-         backgroundColor из capacitor.config.json ровно в тот же цвет. -->
+    <!-- Рабочая тема активности: фон остаётся тёмным, WebView красится
+         своим backgroundColor из capacitor.config.json в тот же цвет. -->
     <style name="AppTheme.NoActionBar" parent="AppTheme">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
@@ -50,26 +55,17 @@
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
-    <!-- Тема запуска. Compat атрибуты windowSplashScreen приходят из
-         androidx.core:core-splashscreen (его подключает шаблон Capacitor
-         и страховочно scripts/ci-prepare-android.mjs). Они работают на
-         всех API: на Android 12 и новее библиотека прокидывает их в
-         системный SplashScreen, на старых рисует совместимый сплэш.
-         Иконка прозрачная, поэтому видно только ровное поле.
-         Длительность 0: системное окно уходит сразу, как только WebView
-         отрисовал первый кадр нашего сплэша. -->
-    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/onyx_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/onyx_splash_blank</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/onyx_bg</item>
-        <item name="windowSplashScreenAnimationDuration">0</item>
-        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+    <!-- Тема запуска: ровное поле цвета bg. Ни знака, ни вордмарка,
+         ни библиотечного SplashScreen. Превью окна включено, поэтому
+         до первого кадра WebView виден тот же фон, что у нашего сплэша. -->
+    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">
         <item name="android:windowBackground">@color/onyx_bg</item>
         <item name="android:colorBackground">@color/onyx_bg</item>
+        <item name="android:windowDisablePreview">false</item>
+        <item name="android:windowContentOverlay">@null</item>
         <item name="android:statusBarColor">@color/onyx_bg</item>
         <item name="android:navigationBarColor">@color/onyx_bg</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 
 </resources>

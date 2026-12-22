@@ -2,45 +2,42 @@
 ONYX · Подготовка Android-проекта в CI.
 1) разрешения в манифесте приложения;
 2) миграция старых Capacitor-плагинов под AGP 8;
-3) ровное стартовое окно (тема активности + core-splashscreen);
-4) НОВОЕ: устойчивость загрузки зависимостей и репозитории;
+3) ровное стартовое окно: тема активности в манифесте;
+4) устойчивость загрузки зависимостей и репозитории;
 5) СТРАХОВКА: локальные Kotlin-плагины обязаны быть подключены.
 С флагом --require-plugins отсутствие = FAIL сборки.
 Идемпотентно. Запуск: node scripts/ci-prepare-android.mjs
 
-ЗАЧЕМ ПУНКТ 4 (падение assembleDebug на загрузке артефакта):
-в логе виден только хвост стека HttpResourceAccessor →
-DefaultCacheAwareExternalResourceAccessor → downloadByCoords, то
-есть Gradle не смог СКАЧАТЬ зависимость. Причина此类 отказа бывает
-двух родов, и обе закрываются здесь:
-· СЕТЬ/ТРОТТЛИНГ. Дефолтные таймауты Gradle короткие, а число
-  попыток мало. Прописываем явные таймауты и retry-бюджет
-  (org.gradle.internal.repository.max.tentatives / initial.backoff)
-  в android/gradle.properties под маркером — повторный запуск
-  скрипта блок не дублирует.
-· РЕПОЗИТОРИИ. androidx.* живёт в google(); если в корне остался
-  только mavenCentral(), резолв уходит в 404 и падает. Гарантируем
-  наличие google() + mavenCentral() (добавляем allprojects-блок
-  ТОЛЬКО когда mavenCentral() в корне отсутствует — аддитивно,
-  существующие объявления не переписываем).
-Версия core-splashscreen больше НЕ хардкодится вслепую: если
-android/variables.gradle объявляет coreSplashScreenVersion, берём
-её ($coreSplashScreenVersion) — иначе литерал. Так мы не создаём
-вторую, конфликтующую версию того, что уже подключил Capacitor.
+ИЗМЕНЕНО: ИНЖЕКТ core-splashscreen УДАЛЁН.
+Прежняя версия добавляла implementation androidx.core:core-splashscreen,
+потому что темы наследовали Theme.SplashScreen. Это создавало две
+проблемы сразу: лишнюю зависимость (лишний сетевой резолв в CI) и
+детерминированный отказ линковки ресурсов, если атрибуты/родитель не
+видны модулю app. Теперь native-res/values/styles.xml опирается
+ТОЛЬКО на AppCompat, а Android 12+ обслуживают платформенные атрибуты
+android:windowSplashScreen* в values-v31 (compileSdk 35). Библиотека
+splashscreen не нужна вовсе — inject убран, а native-assets.mjs
+валидирует, что темы на неё не ссылаются.
+
+Пункт 4 закрывает сетевой класс отказов: явные таймауты Gradle и
+retry-бюджет загрузки артефактов, плюс достаточный heap для AGP 8 и
+Kotlin (прежние 1536m вызывали GC-трэшинг на шестиминутной сборке).
+Репозитории: androidx.* живёт в google(); если в корне остался только
+mavenCentral(), резолв уходит в 404. Блок добавляется аддитивно и
+только когда чего-то не хватает.
 ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
 
 const MANIFEST = 'android/app/src/main/AndroidManifest.xml';
 const SETTINGS = 'android/capacitor.settings.gradle';
-const APP_GRADLE = 'android/app/build.gradle';
 const ROOT_GRADLE = 'android/build.gradle';
-const VARIABLES = 'android/variables.gradle';
 const GRADLE_PROPS = 'android/gradle.properties';
 const TARGET_SDK = 35;
 const REQUIRE_PLUGINS = process.argv.includes('--require-plugins');
 const REQUIRED_PLUGINS = ['onyx-player', 'onyx-saf'];
-const NET_MARK = '# onyx:ci-network';
+const ENV_MARK = '# onyx:ci-env';
+const JVM_ARGS = 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8';
 
 const PERMS = [
   ['android.permission.INTERNET', ''],
@@ -56,7 +53,6 @@ function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); }
   catch (e) { console.warn('[ci-android] не прочитан', file, e && e.message); return null; }
 }
-
 function writeText(file, text) {
   try { fs.writeFileSync(file, text); return true; }
   catch (e) { console.error('[ci-android] не записан', file, e && e.message); process.exit(1); }
@@ -77,7 +73,6 @@ function injectPermissions() {
   missing.forEach(([n]) => console.log('[ci-android] + ' + n));
 }
 
-/** Ставит/чинит атрибут android:theme у тега, если он там есть. */
 function setTheme(tag, style) {
   if (/android:theme\s*=\s*"[^"]*"/.test(tag)) {
     return tag.replace(/android:theme\s*=\s*"[^"]*"/, `android:theme="${style}"`);
@@ -112,73 +107,47 @@ function ensureLaunchTheme() {
       console.log('[ci-android] application → AppTheme');
     }
   }
-
   if (xml !== xml0) writeText(MANIFEST, xml);
 }
 
-/** Версия splashscreen: из variables.gradle, иначе безопасный литерал. */
-function splashCoordinate() {
-  const vars = readText(VARIABLES);
-  if (vars && /coreSplashScreenVersion\s*=\s*['"][^'"]+['"]/.test(vars)) {
-    return 'androidx.core:core-splashscreen:$coreSplashScreenVersion';
-  }
-  return 'androidx.core:core-splashscreen:1.0.1';
-}
-
-/** Родитель Theme.SplashScreen и его атрибуты обязаны резолвиться. */
-function ensureSplashScreenDep() {
-  const g0 = readText(APP_GRADLE);
-  if (g0 == null) { console.warn('[ci-android] splashscreen-зависимость пропущена'); return; }
-  if (/core-splashscreen/.test(g0)) {
-    console.log('[ci-android] ✓ androidx.core:core-splashscreen уже подключён');
-    return;
-  }
-  if (!/dependencies\s*\{/.test(g0)) {
-    console.error('[ci-android] FAIL: блок dependencies не найден в app/build.gradle.');
-    process.exit(1);
-  }
-  const coord = splashCoordinate();
-  const g = g0.replace(/dependencies\s*\{/, `dependencies {\n    implementation "${coord}"`);
-  writeText(APP_GRADLE, g);
-  console.log('[ci-android] + ' + coord);
-}
-
-/**
- * Таймауты и retry-бюджет загрузки артефактов.
- * Пишем в gradle.properties проекта под маркером: повторный запуск
- * (в CI скрипт идёт до и после sync) блок не дублирует.
- */
-function ensureGradleNetwork() {
+/** Таймауты, retry-бюджет загрузки и heap. Идемпотентно по маркеру. */
+function ensureGradleEnv() {
   let props = readText(GRADLE_PROPS);
   if (props == null) props = '';
-  if (props.includes(NET_MARK)) {
-    console.log('[ci-android] ✓ сетевые настройки Gradle уже на месте');
+  if (props.includes(ENV_MARK)) {
+    console.log('[ci-android] ✓ окружение Gradle уже настроено');
     return;
+  }
+  /* Прежний jvmargs заменяем, а не дублируем: последний ключ в
+     properties победил бы, но два источника путают диагностику. */
+  if (/^\s*org\.gradle\.jvmargs\s*=.*$/m.test(props)) {
+    props = props.replace(/^\s*org\.gradle\.jvmargs\s*=.*$/m, JVM_ARGS);
+  } else {
+    props = props.replace(/\s*$/, '') + '\n' + JVM_ARGS + '\n';
   }
   const block = [
     '',
-    NET_MARK,
+    ENV_MARK,
     'systemProp.org.gradle.internal.http.connectionTimeout=120000',
     'systemProp.org.gradle.internal.http.socketTimeout=120000',
-    'systemProp.org.gradle.internal.repository.max.tentatives=5',
+    'systemProp.org.gradle.internal.repository.max.tentatives=3',
     'systemProp.org.gradle.internal.repository.initial.backoff=1000',
+    'org.gradle.parallel=true',
+    'org.gradle.caching=true',
     ''
   ].join('\n');
   writeText(GRADLE_PROPS, props.replace(/\s*$/, '') + '\n' + block);
-  console.log('[ci-android] + таймауты 120с и 5 попыток загрузки зависимостей');
+  console.log('[ci-android] + таймауты 120с, 3 попытки загрузки, heap 3g, parallel+caching');
 }
 
 /** google() обязателен: androidx.* не живёт в mavenCentral(). */
 function ensureRepositories() {
   const g0 = readText(ROOT_GRADLE);
   if (g0 == null) { console.warn('[ci-android] корневой build.gradle не прочитан — репозитории пропущены'); return; }
-  const hasGoogle = /\bgoogle\s*\(\s*\)/.test(g0);
-  const hasCentral = /\bmavenCentral\s*\(\s*\)/.test(g0);
-  if (hasGoogle && hasCentral) {
+  if (/\bgoogle\s*\(\s*\)/.test(g0) && /\bmavenCentral\s*\(\s*\)/.test(g0)) {
     console.log('[ci-android] ✓ репозитории google() + mavenCentral() объявлены');
     return;
   }
-  /* Аддитивно: существующие объявления не переписываем. */
   const block = [
     '',
     '// onyx:ci-repositories — androidx.* резолвится из google()',
@@ -239,7 +208,6 @@ function assertLocalPlugins() {
     const pkg = path.join('plugins', p, 'package.json');
     if (!fs.existsSync(gradle) || !fs.existsSync(pkg)) {
       console.error(`[ci-android] FAIL: нет исходников плагина ${p} (${gradle}).`);
-      console.error('[ci-android] Убедитесь, что папка plugins/ закоммичена в репозиторий.');
       process.exit(1);
     }
     console.log('[ci-android] ✓ исходники ' + p);
@@ -255,10 +223,7 @@ function assertLocalPlugins() {
   const settings = fs.readFileSync(SETTINGS, 'utf8');
   const missing = REQUIRED_PLUGINS.filter(p => !settings.includes(`:${p}`));
   if (missing.length) {
-    console.error('[ci-android] FAIL: плагины не подключены в capacitor.settings.gradle: ' + missing.join(', '));
-    console.error('[ci-android] Проверьте file:-зависимости в package.json:');
-    console.error('[ci-android]   "onyx-player": "file:plugins/onyx-player"');
-    console.error('[ci-android]   "onyx-saf": "file:plugins/onyx-saf"');
+    console.error('[ci-android] FAIL: плагины не подключены: ' + missing.join(', '));
     console.error('[ci-android] Текущий settings.gradle:\n' + settings);
     process.exit(1);
   }
@@ -268,8 +233,7 @@ function assertLocalPlugins() {
 injectPermissions();
 patchLegacyPlugins();
 ensureLaunchTheme();
-ensureSplashScreenDep();
-ensureGradleNetwork();
+ensureGradleEnv();
 ensureRepositories();
 assertLocalPlugins();
 console.log('[ci-android] Android-проект готов к сборке' + (REQUIRE_PLUGINS ? ' (плагины подтверждены)' : ''));

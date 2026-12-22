@@ -21,8 +21,6 @@ jobs:
           node-version: '22'
 
       # cache: gradle — ~/.gradle/caches + wrapper между запусками.
-      #Transient-сбой загрузки одного артефакта больше не валит сборку
-      #начисто: следующий запуск поднимает уже скачанное.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -39,7 +37,6 @@ jobs:
         run: |
           echo "--- plugins dir ---"; ls -la plugins || true
           echo "--- file: deps ---"; grep -n "file:plugins" package.json || true
-          echo "--- node_modules links ---"; ls -la node_modules/onyx-player node_modules/onyx-saf || true
 
       - name: Vendor libraries (offline assets)
         run: npm run vendor
@@ -50,10 +47,12 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Prepare manifest, launch theme, network resilience and legacy plugins
+      - name: Prepare manifest, launch theme, Gradle env and legacy plugins
         run: node scripts/ci-prepare-android.mjs
 
-      - name: Copy native resources (flat launch window, notification icon, service check)
+      # Валидирует темы запуска: ссылка на core-splashscreen валит шаг
+      # за секунду, а не через шесть минут Gradle.
+      - name: Copy native resources and validate launch themes
         run: npm run native
 
       - name: Sync Capacitor
@@ -67,23 +66,19 @@ jobs:
       - name: Verify local Kotlin plugins are linked (fail-fast)
         run: node scripts/ci-prepare-android.mjs --require-plugins
 
-      - name: Debug — capacitor.settings.gradle
-        run: cat android/capacitor.settings.gradle || true
-
       - name: Debug — Gradle repositories, properties and launch theme
         run: |
           echo "--- root build.gradle ---"; cat android/build.gradle || true
           echo "--- gradle.properties ---"; cat android/gradle.properties || true
-          echo "--- variables.gradle ---"; cat android/variables.gradle || true
           echo "--- app/build.gradle ---"; cat android/app/build.gradle || true
           echo "--- styles ---"; cat android/app/src/main/res/values/styles.xml || true
           echo "--- v31 styles ---"; cat android/app/src/main/res/values-v31/styles.xml || true
+          echo "--- splashscreen references (must be empty) ---"
+          grep -rn "Theme.SplashScreen\|core-splashscreen" android/app/src/main/res android/app/build.gradle || true
           echo "--- legacy splash leftovers (must be empty) ---"
           find android/app/src/main/res -iname 'splash.*' -o -iname 'onyx_splash_aura.xml' -o -iname 'onyx_splash.xml' || true
 
-      # --console=plain: без ANSI-перерисовки лог читается построчно.
-      # tee + pipefail: полный лог сохраняется, код возврата Gradle не теряется.
-      - name: Assemble debug APK (attempt 1)
+      - name: Assemble debug APK
         id: build1
         continue-on-error: true
         working-directory: android
@@ -92,19 +87,28 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee gradle-build.log
 
-      - name: Assemble debug APK (retry — transient dependency download)
-        id: build2
+      # Причина уходит в аннотацию джоба и в Summary запуска — видно
+      # без раскрытия шагов. Вердикт решает, нужен ли повтор.
+      - name: Diagnose failure
+        id: diag1
         if: steps.build1.outcome == 'failure'
+        run: node scripts/ci-gradle-report.mjs --log android/gradle-build.log
+
+      # Повтор ТОЛЬКО для сетевого отказа: детерминированный (ресурсы,
+      # компиляция, отсутствующая версия) повтор не лечит и жжёт минуты.
+      - name: Assemble debug APK (retry — transient download only)
+        id: build2
+        if: steps.build1.outcome == 'failure' && steps.diag1.outputs.transient == 'true'
         continue-on-error: true
         working-directory: android
         run: |
           set -o pipefail
           ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee gradle-retry.log
 
-      # Печатаем РЕАЛЬНУЮ причину, а не хвост 8000-строчного стека.
-      - name: Report real Gradle failure cause
-        if: steps.build1.outcome == 'failure' && steps.build2.outcome != 'success'
-        run: node scripts/ci-gradle-report.mjs android/gradle-retry.log android/gradle-build.log
+      - name: Diagnose failure (retry)
+        id: diag2
+        if: steps.build2.outcome == 'failure'
+        run: node scripts/ci-gradle-report.mjs --log android/gradle-retry.log
 
       - name: Upload Gradle build log
         if: steps.build1.outcome == 'failure'
@@ -119,7 +123,7 @@ jobs:
       - name: Fail job when APK was not built
         if: steps.build1.outcome == 'failure' && steps.build2.outcome != 'success'
         run: |
-          echo "::error::assembleDebug не собрал APK. Реальная причина — в шаге «Report real Gradle failure cause» и в артефакте gradle-build-log."
+          echo "::error title=APK not built::${{ steps.diag2.outputs.cause || steps.diag1.outputs.cause }}"
           exit 1
 
       - name: Rename APK
