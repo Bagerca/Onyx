@@ -4,8 +4,7 @@ ONYX · Коллекции: список альбомов + исполнител
 Режим — store.ui.colMode ('albums' | 'artists'), переключатель
 segmented над сеткой. Альбомы — персистентные коллекции;
 исполнители — производный индекс collectionService.artists().
-ИЗМЕНЕНО (декомпозиция): файл держал ~14 обязанностей. Теперь
-он только собирает модули и владеет состоянием экрана:
+Модули экрана:
 list/dom.js              разметка + refs (классы 1:1)
 components/collectionCard.js  разметка карточек (канон, как trackCard)
 list/covers.js           pool + кэши обложек + передний/задний арт
@@ -16,14 +15,28 @@ services/artistAvatarService.resolveGroup  общий перебор имён
 Здесь остались: режим, compute() (фильтр+сортировка), paint()
 (сетка + empty-сигнатуры), шторка сортировки с сидами,
 делегирование сетки, подписки и cleanup.
+
+НОВОЕ (МЯГКИЙ УХОД ПОД ПЕРЕКЛЮЧАТЕЛЕМ). Сетка живёт в обычном
+.view-scroll (без виртуализации), и её верхняя кромка под
+segmented «Альбомы / Исполнители» была ЖЁСТКИМ срезом: карточка,
+уезжающая под переключатель, обрезалась ровно пополам — тот же
+дефект, что уже вылечен у строк библиотеки. Теперь скроллер
+получает ОБЩИЙ драйвер components/scrollFade.js: полоса
+растворения пропорциональна прокрутке, на нуле маска снята
+(первая карточка плотная), нижняя кромка гасится тем же правилом
+у хотбара. Владелец правила один на приложение — VirtualList
+использует тот же модуль, второй копии нет.
+Драйвер живёт ровно столько, сколько экран: destroy() в cleanup
+снимает слушатели, наблюдатель, probe и инлайн-переменные.
+
 ПОВЕДЕНИЕ НЕ МЕНЯЛОСЬ:
 · «Вперемешку» детерминировано, сиды альбомов и исполнителей
-  независимы и меняются ТОЛЬКО по тапу; новая перестановка
-  сбрасывает прокрутку в начало;
+независимы и меняются ТОЛЬКО по тапу; новая перестановка
+сбрасывает прокрутку в начало;
 · пустые списки — purely graphical (маяк), поиск сохраняет
-  пояснение; empty перерисовывается только при смене сигнатуры;
+пояснение; empty перерисовывается только при смене сигнатуры;
 · 'onyx:artists-changed' сбрасывает кэш задних обложек и
-  перерисовывает сетку.
+перерисовывает сетку.
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
@@ -32,6 +45,7 @@ import { renderEmpty } from '../../components/emptyState.js';
 import { openSortSheet } from '../../components/sortSheet.js';
 import { openCollectionForm } from '../../components/collectionPicker.js';
 import { albumCardHtml, artistCardHtml } from '../../components/collectionCard.js';
+import { createScrollFade } from '../../components/scrollFade.js';
 import { COLLECTION_CMP, ARTIST_CMP, makeSort, collectionSortOptions, artistSortOptions, SHUFFLE_KEY } from '../../utils/sorters.js';
 import { newShuffleSeed } from '../../utils/shuffle.js';
 import { matchesQuery } from '../../utils/search.js';
@@ -47,12 +61,14 @@ import { openAlbumCardMenu, openArtistCardMenu } from './cardMenus.js';
 export function mountList(outlet) {
   const ui = () => store.get().ui;
   const mode = () => (ui().colMode === 'artists' ? 'artists' : 'albums');
-
   let alive = true;
   let lastEmptySig = '';
 
   const { el: view, refs } = buildListDom();
   outlet.appendChild(view);
+
+  /* Мягкий уход сетки под переключателем и у хотбара (общий модуль). */
+  const fade = createScrollFade(refs.scroll);
 
   /* Новая перестановка — в начало: восстановленный offset показывал бы
      случайную середину нового порядка. */
@@ -64,7 +80,6 @@ export function mountList(outlet) {
 
   /* ---------- обложки и поиск ---------- */
   const covers = createCardCovers({ grid: refs.grid, getMode: mode });
-
   const sb = createCollectionSearch({
     value: ui().colSearch,
     getMode: mode,
@@ -116,7 +131,6 @@ export function mountList(outlet) {
   function paint() {
     if (!alive) return;
     const m = mode();
-
     refs.modes.querySelectorAll('[data-mode]').forEach(b => {
       const on = b.dataset.mode === m;
       b.classList.toggle('is-active', on);
@@ -133,7 +147,6 @@ export function mountList(outlet) {
     const showEmpty = items.length === 0;
     refs.grid.classList.toggle('hidden', showEmpty);
     refs.empty.classList.toggle('hidden', !showEmpty);
-
     const sig = showEmpty ? `${m}|${q || 'empty'}` : '';
     if (showEmpty && sig !== lastEmptySig) {
       lastEmptySig = sig;
@@ -150,6 +163,8 @@ export function mountList(outlet) {
     } else if (!showEmpty) lastEmptySig = '';
 
     covers.paint(items);
+    /* Состав сменился → высота контента другая: пересчитываем полосу. */
+    fade.refresh(true);
   }
   const paintDebounced = debounce(paint, 150);
 
@@ -213,7 +228,6 @@ export function mountList(outlet) {
     const acard = e.target.closest('[data-akey]');
     if (acard) router.navigate('/artists/' + encodeURIComponent(acard.dataset.akey));
   };
-
   const onGridKey = e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     if (e.target.closest('button')) return;
@@ -222,7 +236,6 @@ export function mountList(outlet) {
     const acard = e.target.closest('[data-akey]');
     if (acard) { e.preventDefault(); router.navigate('/artists/' + encodeURIComponent(acard.dataset.akey)); }
   };
-
   refs.grid.addEventListener('click', onGridClick);
   refs.grid.addEventListener('keydown', onGridKey);
 
@@ -235,12 +248,13 @@ export function mountList(outlet) {
   window.addEventListener('onyx:artists-changed', onArtistsChanged);
 
   paint();
-  console.log('[Collections] список открыт (дом/карточки/обложки/поиск/диалоги вынесены)');
+  console.log('[Collections] список открыт (дом/карточки/обложки/поиск/диалоги вынесены; мягкий уход сетки)');
 
   // TODO: Future Enhancement — множественный выбор карточек (пакетные действия).
   return () => {
     alive = false;
     un();
+    fade.destroy();
     sb.destroy();
     covers.destroy();
     window.removeEventListener('onyx:artists-changed', onArtistsChanged);

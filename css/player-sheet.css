@@ -1,12 +1,33 @@
+/* css/player-sheet.css */
 /* ============================================================
 ONYX · Player Sheet — шторка очереди (<dialog>, top-layer).
-Строка очереди = строка библиотеки: те же токены (--row-h,
---cover, --radius-m), обложка + credits + длительность + eq.
-Список виртуализирован (VirtualList), обложки ленивые.
+Очередь — ЯВНЫЙ список ручных добавлений: заигравшие треки
+потребляются плеером и уходят из списка; текущий подсвечен,
+только если ещё стоит в очереди (repeat=all не потребляет).
+Ручка перетаскивания, номер позиции, кнопка строки, индикатор
+места вставки и футер с продолжением источника.
 Скроллбар — в палитре приложения, не браузерный.
+Строка наследует канон библиотеки (--row-h, --cover, --radius-m).
 ЖИВОЙ ИНДИКАТОР: локальное уменьшение .pv-qrow .eq убрано —
 оно сжимало габарит эффекта ниже размера колец и возвращало
 обрезку. Теперь точка берёт общий --pulse-dot, как в библиотеке.
+ИЗМЕНЕНО (ФИКС «ResizeObserver loop completed with undelivered
+notifications»). Список был flex:1 внутри шторки с max-height:
+высоту задавал его КОНТЕНТ, поэтому запись высоты spacer'а
+виртуальным список меняла высоту диалога → высоту списка →
+наблюдатель срабатывал снова в том же кадре. Теперь .pv-qlist
+имеет ОПРЕДЕЛЁННУЮ высоту (flex:none; height задаёт queueSheet.js
+по числу строк и вьюпорту, CSS даёт стартовое значение):
+контент влияет только на прокрутку, не на размер бокса.
+Пустое состояние растянуто и центрировано — при пустой очереди
+список скрыт и высоту не задаёт.
+ИЗМЕНЕНО (ОЧЕРЕДЬ = ТОЛЬКО РУЧНОЕ):常驻 подсказка .pv-qhint
+УДАЛЕНА (разметка и стили) — сценарий объясняют пустое
+состояние и новая primary-кнопка футера .pv-sheet-add
+«Добавить треки» (вход в режим массового выбора). Кнопка
+наследует язык акцентных действий приложения: заливка
+--accent, чернила --on-accent, свечение --glow-accent,
+тач-цель --tap; press-feedback только transform.
 ============================================================ */
 dialog.pv-sheet {
 position: fixed;
@@ -15,7 +36,7 @@ margin: 0;
 padding: 0;
 width: 100%;
 max-width: none;
-max-height: 78dvh;
+max-height: 82dvh;
 border: 0;
 background: transparent;
 color: var(--text-1);
@@ -24,7 +45,7 @@ dialog.pv-sheet::backdrop { background: var(--scrim); }
 .pv-sheet-in {
 display: flex;
 flex-direction: column;
-max-height: 78dvh;
+max-height: 82dvh;
 background: var(--surface-1);
 border-top: 1px solid var(--border-strong);
 border-radius: var(--radius-xl) var(--radius-xl) 0 0;
@@ -41,23 +62,57 @@ align-items: center;
 gap: var(--space-2);
 padding: var(--space-3) var(--space-3) var(--space-2);
 border-bottom: 1px solid var(--border);
+flex: none;
 }
 .pv-sheet-head h2 { flex: 1; font-size: var(--fs-l); font-weight: 700; }
-.pv-sheet-count { color: var(--text-3); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.pv-sheet-count {
+flex: none;
+min-width: 26px;
+text-align: center;
+padding: 2px 8px;
+border-radius: var(--radius-s);
+background: var(--accent-soft);
+color: var(--accent);
+font-size: var(--fs-xs);
+font-weight: 800;
+font-variant-numeric: tabular-nums;
+}
+/* ОПРЕДЕЛЁННАЯ высота: контент не задаёт размер бокса (нет петли RO).
+Точное значение ставит queueSheet.js по числу строк и вьюпорту. */
 .pv-qlist {
 position: relative;
-flex: 1;
+flex: none;
+height: min(46dvh, 420px);
 min-height: 0;
 overflow-y: auto;
 overflow-x: hidden;
 padding: var(--space-2);
+overscroll-behavior: contain;
 scrollbar-width: thin;
 scrollbar-color: var(--accent) var(--surface-2);
 }
 .pv-qlist::-webkit-scrollbar { width: 8px; }
 .pv-qlist::-webkit-scrollbar-track { background: var(--surface-2); border-radius: 8px; }
 .pv-qlist::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 8px; }
-/* Канон строки: метрики библиотеки, hover/is-current как в списке */
+.pv-qlist::-webkit-scrollbar-thumb:hover { background: var(--accent-neon); }
+/* Индикатор места вставки при перетаскивании */
+.pv-qdrop {
+position: absolute;
+left: var(--space-2);
+right: var(--space-2);
+top: 0;
+height: 2px;
+border-radius: 2px;
+background: var(--accent);
+box-shadow: 0 0 10px var(--accent-glow);
+opacity: 0;
+pointer-events: none;
+z-index: 3;
+}
+.pv-qdrop.is-on { opacity: 1; }
+.pv-qlist.is-reordering { cursor: grabbing; }
+.pv-qlist.is-reordering .pv-qrow { transition: none; }
+/* Канон строки: метрики библиотеки + ручка и меню */
 .pv-qrow {
 display: flex;
 align-items: center;
@@ -82,8 +137,108 @@ transition: background-color var(--motion-fast) var(--ease);
 .pv-qrow.is-current { background: var(--accent-soft); }
 .pv-qrow.is-current .track-title { color: var(--accent); }
 .pv-qrow.is-current .credit-sep, .pv-qrow.is-current .credit-ft { text-shadow: 0 0 8px var(--accent-glow); }
+.pv-qhandle {
+flex: none;
+width: var(--tap-s);
+height: var(--tap-s);
+display: grid;
+place-items: center;
+border-radius: var(--radius-s);
+color: var(--text-3);
+touch-action: none;
+-webkit-tap-highlight-color: transparent;
+transition: color var(--motion-fast), background var(--motion-fast);
+}
+.pv-qhandle:hover { color: var(--accent); background: var(--surface-2); }
+.pv-qhandle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pv-qhandle svg { width: var(--icon-s); height: var(--icon-s); }
+.pv-qnum {
+flex: none;
+width: var(--pulse-dot);
+text-align: center;
+font-size: var(--fs-s);
+color: var(--text-3);
+font-variant-numeric: tabular-nums;
+}
+.pv-qmore { flex: none; width: var(--tap-s); height: var(--tap-s); }
+.pv-qmore svg { width: var(--icon-s); height: var(--icon-s); }
+/* Пустая очередь: растягивается и центрируется вместо списка */
+.pv-qempty {
+flex: 1;
+min-height: 0;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+gap: var(--space-3);
+padding: var(--space-6) var(--space-3);
+text-align: center;
+}
+.pv-qempty-art {
+width: clamp(64px, 20vw, 84px);
+height: clamp(64px, 20vw, 84px);
+border-radius: var(--radius-xl);
+display: grid;
+place-items: center;
+background: var(--surface-2);
+border: 1px solid var(--border);
+color: var(--accent);
+box-shadow: var(--glow-accent);
+flex: none;
+}
+.pv-qempty-art svg { width: 40%; height: 40%; }
+.pv-qempty-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); }
+.pv-qempty-text { color: var(--text-2); font-size: var(--fs-s); line-height: 1.6; max-width: 34ch; }
 .pv-qrow-empty { padding: var(--space-4); text-align: center; color: var(--text-3); }
-.pv-sheet-foot { padding: var(--space-2) var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
+/* Футер: продолжение источника + добавление треков + очистка */
+.pv-sheet-foot {
+padding: var(--space-2) var(--space-3) var(--space-3);
+border-top: 1px solid var(--border);
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+flex: none;
+}
+.pv-qnext {
+display: flex;
+align-items: center;
+gap: var(--space-2);
+font-size: var(--fs-xs);
+color: var(--text-2);
+background: var(--surface-2);
+border: 1px solid var(--border);
+border-radius: var(--radius-m);
+padding: var(--space-2) var(--space-3);
+min-width: 0;
+}
+.pv-qnext svg { width: var(--icon-s); height: var(--icon-s); flex: none; color: var(--accent); }
+.pv-qnext span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-qnext b { color: var(--text-1); font-weight: 800; }
+.pv-qnext.is-none svg { color: var(--text-3); }
+/* Primary-кнопка «Добавить треки»: вход в режим массового выбора. */
+.pv-sheet-add {
+display: flex;
+align-items: center;
+justify-content: center;
+gap: var(--space-2);
+width: 100%;
+min-height: var(--tap);
+border-radius: var(--radius-m);
+border: 1px solid transparent;
+background: var(--accent);
+color: var(--on-accent);
+font: inherit;
+font-weight: 700;
+cursor: pointer;
+box-shadow: var(--glow-accent);
+-webkit-tap-highlight-color: transparent;
+touch-action: manipulation;
+transition: transform var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
+}
+.pv-sheet-add svg { width: var(--icon-s); height: var(--icon-s); flex: none; }
+.pv-sheet-add span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-sheet-add:active { transform: scale(0.98); }
+.pv-sheet-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pv-sheet-clear {
 width: 100%;
 min-height: var(--tap);
@@ -97,5 +252,16 @@ cursor: pointer;
 transition: background-color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease);
 }
 .pv-sheet-clear:active { transform: scale(0.98); background: var(--surface-3); }
+.pv-sheet-clear[disabled] { opacity: 0.45; pointer-events: none; }
 [data-perf="low"] .pv-sheet-in { animation: none; }
-@media (prefers-reduced-motion: reduce) { .pv-sheet-in { animation: none; } }
+[data-perf="low"] .pv-qdrop { box-shadow: none; }
+[data-perf="low"] .pv-qempty-art { box-shadow: none; }
+[data-perf="low"] .pv-sheet-add { box-shadow: none; }
+@media (max-width: 380px) {
+.pv-qnum { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+.pv-sheet-in { animation: none; }
+.pv-qrow, .pv-qhandle, .pv-sheet-clear, .pv-sheet-add { transition: none; }
+.pv-sheet-add:active { transform: none; }
+}

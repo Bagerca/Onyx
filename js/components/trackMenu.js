@@ -1,15 +1,28 @@
 // js/components/trackMenu.js
 /* ============================================================
 ONYX · Единое меню трека и модалка «Подробнее».
-Раньше список пунктов и разметка деталей жили внутри libraryView,
-а коллекция собирала свои пункты с нуля — общие действия (играть,
-в очередь, теги, обрезка) дублировались.
-Теперь:
-· trackActions — фабрики отдельных пунктов, их можно мешать с
-  локальными (коллекция добавляет «Выше/Ниже/Убрать»);
-· openTrackMenu(track, {extras}) — канонический порядок пунктов;
-· openTrackDetails(track) — модалка с обложкой и сеткой полей.
-Порядок и формулировки пунктов сохранены 1:1.
+ИЗМЕНЕНО (новая модель очереди):
+· «В очередь» больше НЕ клонирует папку — она добавляет трек в
+  конец явной очереди, а на пустой очереди запускает его первым;
+· playInQueue(tr, ids) сохранён по сигнатуре для экранов альбома
+  и артиста: это запуск ВНУТРИ порядка экрана, поэтому после
+  очереди воспроизведение продолжится именно из этого порядка.
+source передаётся в плеер, чтобы автопродолжение знало контекст.
+
+ИЗМЕНЕНО (СОСТАВ МЕНЮ): убраны три пункта — «Играть сейчас»,
+«Открыть плеер» и «Играть следующим». Они дублировали то, что
+уже делается прямым жестом, и растягивали шторку на весь экран:
+· запуск — тап по строке списка (или обложке в плеере);
+· переход в плеер — тап по хотбару;
+· «следующим» — редкий сценарий, ради которого не стоит держать
+  постоянный пункт в каждом меню.
+Меню стало короче и читается за один взгляд: В очередь ·
+В коллекцию · Редактировать теги · Обрезать аудио · Подробнее.
+Фабрики trackActions НЕ удалены: это конструктор пунктов, из
+него экраны альбома/артиста собирают свои extras (playInQueue),
+а модалка «Подробнее» — кнопку запуска. Подпись запуска в этих
+местах — общее «Играть» (common.play), чтобы формулировка
+«Играть сейчас» не возвращалась в меню обходным путём.
 ============================================================ */
 import router from '../router.js';
 import player from './player.js';
@@ -23,26 +36,29 @@ import { t } from '../utils/strings.js';
 
 export const trackActions = {
   openPlayer: tr => ({ icon: 'play', label: t('menu.openPlayer'), onClick: () => router.navigate('/track/' + tr.id) }),
-  playNext: tr => ({ icon: 'next', label: t('menu.playNext'), onClick: () => player.playNext(tr.id) }),
-  addToQueue: tr => ({ icon: 'queue', label: t('menu.addToQueue'), onClick: () => player.addToQueue(tr.id) }),
+  playNow: (tr, source) => ({ icon: 'play', label: t('menu.playNow'), onClick: () => player.playNow(tr.id, source) }),
+  playNext: (tr, source) => ({ icon: 'next', label: t('menu.playNext'), onClick: () => player.playNext(tr.id, source) }),
+  addToQueue: (tr, source) => ({ icon: 'queue', label: t('menu.addToQueue'), onClick: () => player.addToQueue(tr.id, source) }),
   addToCollection: tr => ({ icon: 'plus', label: t('collections.addTo'), onClick: () => openCollectionPicker([tr.id]) }),
   editTags: tr => ({ icon: 'tag', label: t('menu.editTags'), onClick: () => router.navigate('/editor/' + tr.id) }),
   trim: tr => ({ icon: 'scissors', label: t('menu.trim'), onClick: () => router.navigate('/trim/' + tr.id) }),
   details: tr => ({ icon: 'info', label: t('menu.details'), onClick: () => openTrackDetails(tr) }),
-  /** Играть внутри заданной очереди (деталь коллекции). */
+  /** Запуск трека ВНУТРИ порядка экрана (альбом/артист) + контекст. */
   playInQueue: (tr, ids) => ({
-    icon: 'play', label: t('common.play'),
-    onClick: () => { player.setQueue(ids, tr.id); router.navigate('/track/' + tr.id); },
+    icon: 'play',
+    label: t('common.play'),
+    onClick: () => player.playNow(tr.id, { kind: 'list', ids: ids || [tr.id] }),
   }),
 };
 
-/** Каноническое меню трека. extras вставляются перед «Подробнее». */
-export function openTrackMenu(track, { extras = null } = {}) {
+/**
+ * Каноническое меню трека. extras вставляются перед «Подробнее».
+ * Состав: В очередь · В коллекцию · Теги · Обрезать · (extras) · Подробнее.
+ */
+export function openTrackMenu(track, { extras = null, source = null } = {}) {
   if (!track) return null;
   const base = [
-    trackActions.openPlayer(track),
-    trackActions.playNext(track),
-    trackActions.addToQueue(track),
+    trackActions.addToQueue(track, source),
     trackActions.addToCollection(track),
     trackActions.editTags(track),
     trackActions.trim(track),
@@ -67,7 +83,7 @@ export async function openTrackDetails(track) {
     body: `<div class="details">${coverHtml(track, url, 'details-cover')}<dl class="details-grid">${rows.map(([k, v]) => `<dt>${esc(t(k))}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`,
     actions: [
       { label: t('menu.editTags'), kind: 'ghost', onClick: close => { close(); router.navigate('/editor/' + track.id); } },
-      { label: t('common.play'), kind: 'primary', onClick: close => { close(); player.setQueue([track.id], track.id); } },
+      { label: t('common.play'), kind: 'primary', onClick: close => { close(); player.playNow(track.id); } },
       { label: t('common.close'), kind: 'ghost' },
     ],
   });

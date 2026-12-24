@@ -1,29 +1,48 @@
+/* css/components/list.css */
 /* ============================================================
 ONYX · Компоненты / 3 · Списки и индикатор играющего трека.
 Виртуальный список (.vlist*), канон строки трека (.track-row*,
 .track-cover/.track-meta/.track-dur/.track-more), авторство
 (.credits*), индикатор (.eq*) — слои на композиторе.
-
 ИНДИКАТОР: пульсирующая точка. Габарит контейнера = --pulse-dot
 и это ПОЛНЫЙ размер эффекта: ядро, ореол и кольца целиком
 внутри квадрата. Ничего не выходит за контейнер → скролл-
 контейнер (.vlist режет обе оси) не срезает волны на кромках.
-
 КАЧЕСТВО: каждый слой свёрстан в своём МАКСИМАЛЬНОМ размере,
 драйвер анимирует scale только ВНИЗ (0.26…1.0). Апскейла
 растеризованной текстуры нет — на пике слой ровно 1:1 и остаётся
-резким. Кольцо — мягкая радиальная полоса-градиент, а не border:
-при уменьшении держит форму и не истончается в нитку.
-  .pd-core — ядро: размер дышит от бас-огибающей;
-  .pd-halo — ореол: радиус от общего уровня, яркость от баса/удара;
-  .pd-wave — кольца: расходятся на удар, сила = сила удара.
+резким. Кольцо — мягкая радиальная полоса-градиент, а не border.
 will-change включает драйвер классом .is-live и снимает в покое.
 Покой (пауза / mute / громкость 0): маленькая тусклая точка.
 low-тир и prefers-reduced-motion: статичная точка без колец.
-
 ФИКС «найти играющий трек»: подсветка НЕ масштабирует строку и
 НЕ светится наружу — кольцо и свечение живут строго внутри
 строки (inset box-shadow), анимируется только opacity.
+ЯЧЕЙКА ТРЕКА v2.1 · спокойная кнопка меню: каноническая тач-цель
+(--row-ctl = --tap) с иконкой обычного размера (--icon-row),
+в покое мягкая подложка БЕЗ рамки; невидимый вылет хит-зоны
+(::after, --row-hit) ловит палец, не добавляя визуального веса.
+
+МЯГКИЙ УХОД КОНТЕНТА (.onyx-fade*) — ОБЩЕЕ ПРАВИЛО.
+Владелец логики — components/scrollFade.js; здесь только кожа.
+Класс .onyx-fade ставит драйвер на тот контейнер, которым он
+управляет, поэтому правило работает и для виртуальных списков
+(.vlist библиотеки/альбома/профиля/health/пикера/очереди), и для
+ОБЫЧНОГО скроллера сетки коллекций (.view-scroll под переключателем
+«Альбомы / Исполнители») — второй копии правил нет.
+· --onyx-fade — предел полосы (токен сетки); его измеряет probe
+  .onyx-fade-probe, поэтому clamp/calc/--ds разворачивает layout;
+· --onyx-fade-t/-b — сколько пикселей гасить сверху/снизу; пишет
+  драйвер по фактической прокрутке (min(ушло, предел)) — уход
+  ПРОПОРЦИОНАЛЕН движению пальца, а не щёлкает состоянием;
+· .is-faded ставится только когда есть что гасить: на нуле
+  прокрутки первая строка/карточка плотная, слоя композитора нет;
+· профиль кривой с мягким входом/выходом (0 → .35 → .78 → 1) —
+  читается как растворение, а не как шторка;
+· это МАСКА, а не цветной оверлей: под списком может лежать арт
+  альбома/профиля (.col-backdrop) — плашка закрасила бы его;
+· нижняя кромка гасится тем же правилом: контент уходит под
+  хотбар (--mini-inset), а не режется о его край.
 ============================================================ */
 .vlist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; border-radius: var(--radius-l); }
 .view > .vlist { padding-bottom: var(--mini-inset, 0px); }
@@ -31,22 +50,73 @@ low-тир и prefers-reduced-motion: статичная точка без ко�
 .vlist-spacer { position: relative; width: 100%; }
 .vlist-probe { position: absolute; top: 0; left: 0; width: 0; visibility: hidden; pointer-events: none; }
 .vlist-window { position: absolute; top: 0; left: 0; right: 0; }
-.track-row { height: var(--row-h); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1);
-border-radius: var(--radius-m); cursor: pointer; transition: background var(--motion-fast); user-select: none; -webkit-user-select: none; min-width: 0; }
+/* --- Мягкий уход: общий класс драйвера scrollFade.js --- */
+.onyx-fade {
+--onyx-fade: calc(var(--space-5) + var(--space-1));
+--onyx-fade-t: 0px;
+--onyx-fade-b: 0px; }
+/* Probe: абсолютный, нулевой ширины — высоту скролла не меняет,
+   но layout резолвит формулу токена в реальные пиксели. */
+.onyx-fade-probe { position: absolute; top: 0; left: 0; width: 0; height: var(--onyx-fade, 0px); visibility: hidden; pointer-events: none; }
+.onyx-fade.is-faded {
+-webkit-mask-image: linear-gradient(180deg,
+transparent 0px,
+rgba(0,0,0,0.35) calc(var(--onyx-fade-t) * 0.45),
+rgba(0,0,0,0.78) calc(var(--onyx-fade-t) * 0.78),
+#000 var(--onyx-fade-t),
+#000 calc(100% - var(--onyx-fade-b)),
+rgba(0,0,0,0.78) calc(100% - var(--onyx-fade-b) * 0.78),
+rgba(0,0,0,0.35) calc(100% - var(--onyx-fade-b) * 0.45),
+transparent 100%);
+mask-image: linear-gradient(180deg,
+transparent 0px,
+rgba(0,0,0,0.35) calc(var(--onyx-fade-t) * 0.45),
+rgba(0,0,0,0.78) calc(var(--onyx-fade-t) * 0.78),
+#000 var(--onyx-fade-t),
+#000 calc(100% - var(--onyx-fade-b)),
+rgba(0,0,0,0.78) calc(100% - var(--onyx-fade-b) * 0.78),
+rgba(0,0,0,0.35) calc(100% - var(--onyx-fade-b) * 0.45),
+transparent 100%);
+-webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+-webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+/* --- Канон строки: метрика из токенов, всё внутри ряда --- */
+.track-row { height: var(--row-h); display: flex; align-items: center; gap: var(--row-gap); padding: 0 var(--space-2);
+border-radius: var(--radius-l); cursor: pointer; transition: background var(--motion-fast); user-select: none; -webkit-user-select: none; min-width: 0; }
 .track-row:hover { background: var(--surface-1); }
+.track-row:active { background: var(--surface-2); }
 .track-row.is-current { background: var(--accent-soft); }
 .track-row.is-current .track-title { color: var(--accent); }
-.track-row > svg { width: var(--icon); height: var(--icon); flex: none; color: var(--text-3); }
+.track-row > svg { width: var(--icon-row); height: var(--icon-row); flex: none; color: var(--text-3); }
+/* Арт: крупный, с акцентным кольцом на ховере (тап по ряду = играть) */
 .track-cover { width: var(--cover); height: var(--cover); border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border);
-flex: none; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--text-3); position: relative; }
+flex: none; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--text-3); position: relative;
+transition: border-color var(--motion-fast) var(--ease); }
 .track-cover img { width: 100%; height: 100%; object-fit: cover; }
-.track-cover svg { width: var(--icon); height: var(--icon); }
+.track-cover svg { width: var(--icon-row); height: var(--icon-row); }
+@media (hover: hover) {
+.track-row:hover .track-cover { border-color: color-mix(in srgb, var(--accent) 42%, transparent); }
+}
 .track-meta { flex: 1; min-width: 0; }
-.track-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-m); }
-.track-artist { font-size: var(--fs-s); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-.track-dur { font-size: var(--fs-s); color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; }
-.track-more { flex: none; width: var(--tap-s); height: var(--tap-s); }
-.track-more svg { width: var(--icon-s); height: var(--icon-s); }
+.track-title { font-weight: 700; font-size: var(--fs-row-title); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track-artist { font-size: var(--fs-row-sub); line-height: 1.35; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+.track-dur { font-size: var(--fs-row-sub); color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; min-width: 4.5ch; text-align: right; }
+/* «⋯»: каноническая тач-цель + невидимый вылет хит-зоны. */
+.track-more { position: relative; flex: none; width: var(--row-ctl); height: var(--row-ctl);
+border-radius: var(--radius-m); background: var(--surface-1); border: 1px solid transparent; color: var(--text-2);
+touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease),
+color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease); }
+.track-more::after { content: ''; position: absolute; inset: calc(var(--row-hit) * -1); border-radius: inherit; }
+.track-more:hover { background: var(--surface-2); border-color: var(--border-strong); color: var(--text-1); }
+.track-more:active { transform: scale(0.94); background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.track-more:focus-visible { outline: none; border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.track-more svg { width: var(--icon-row); height: var(--icon-row); }
+.track-row.is-current .track-more { color: var(--accent); }
+/* Нажали контрол — ряд не должен вспыхивать как «сейчас заиграет». */
+@supports selector(:has(*)) {
+.track-row:has(.track-more:active), .track-row:has(.col-handle:active) { background: transparent; }
+.track-row.is-current:has(.track-more:active), .track-row.is-current:has(.col-handle:active) { background: var(--accent-soft); }
+}
 .credits { display: inline; }
 .credit-name { color: inherit; }
 .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
@@ -55,7 +125,6 @@ flex: none; overflow: hidden; display: flex; align-items: center; justify-conten
 .credit-album { color: var(--text-3); }
 .credit-dot { color: var(--text-3); margin: 0 0.35em; }
 .track-row.is-current .credit-sep, .track-row.is-current .credit-ft { text-shadow: 0 0 8px var(--accent-glow); }
-
 /* --- Пульсирующая точка: только transform/opacity на композиторе --- */
 .eq {
 position: relative;
@@ -65,12 +134,10 @@ width: var(--pulse-dot);
 height: var(--pulse-dot);
 flex: none;
 overflow: visible;
-/* Слоя свёрстаны в максимальном размере; драйвер уменьшает их. */
 --pd-core: calc(var(--pulse-dot) * 0.40);
 --pd-halo: calc(var(--pulse-dot) * 0.94);
 }
 .eq > i { position: absolute; border-radius: 50%; pointer-events: none; }
-/* Ядро: градиент и тень СТАТИЧНЫ, бас меняет только scale (≤1). */
 .eq .pd-core {
 width: var(--pd-core);
 height: var(--pd-core);
@@ -81,7 +148,6 @@ color-mix(in srgb, var(--accent) 82%, transparent) 100%);
 box-shadow: 0 0 7px var(--accent-glow);
 transform: scale(0.40);
 }
-/* Ореол: мягкий радиальный спад, анимируются scale (≤1) и opacity. */
 .eq .pd-halo {
 width: var(--pd-halo);
 height: var(--pd-halo);
@@ -92,8 +158,6 @@ transparent 74%);
 opacity: 0;
 transform: scale(0.6);
 }
-/* Кольцо: полоса-градиент вместо border — держит форму при уменьшении
-и не превращается в мыло при масштабировании. Максимум = габарит. */
 .eq .pd-wave {
 width: var(--pulse-dot);
 height: var(--pulse-dot);
@@ -117,19 +181,14 @@ transform: scale(0.26);
 [data-perf="low"] .eq .pd-core { box-shadow: none; }
 [data-perf="low"] .eq .pd-halo,
 [data-perf="low"] .eq .pd-wave { display: none; }
+[data-perf="low"] .track-more:active { transform: none; }
 @media (prefers-reduced-motion: reduce) {
 .eq .pd-wave { display: none; }
 .eq .pd-halo { display: none; }
+.track-row, .track-cover, .track-more { transition: none; }
+.track-more:active { transform: none; }
 }
-
-/* --- «Найти играющий трек»: подсветка найденной строки ---
-Геометрия строки НЕ меняется: без scale её не режет
-overflow-x:hidden у .vlist, боковых срезов нет.
-Кольцо и мягкое свечение рисуются ВНУТРИ (inset box-shadow),
-наружу не выходят и не перекрывают обложку/текст.
-Анимируется только opacity псевдоэлемента — обёртка VirtualList
-со своим translate3d не затрагивается, layout на кадр не идёт.
-position:relative живёт лишь пока висит .is-located. */
+/* --- «Найти играющий трек»: подсветка найденной строки --- */
 .track-row.is-located { position: relative; }
 .track-row.is-located::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
 box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 16px var(--accent-glow);

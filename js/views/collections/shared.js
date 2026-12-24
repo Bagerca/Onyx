@@ -1,16 +1,13 @@
 // js/views/collections/shared.js
 /* ============================================================
 ONYX · Коллекции: общее для списка, детали и профиля.
-Раньше жило внутри одного 27-КБ файла и дублировалось между
-mountList и mountDetail (playCollection + playAll).
-Теперь один источник: подпись исполнителей и единый запуск
-коллекции с опциональным shuffle.
-yearRange УДАЛЁН: годы больше не выводятся ни на странице
-альбома, ни на профиле исполнителя — мёртвый код не держим.
-ИЗМЕНЕНО (декомпозиция): добавлен groupNames(group) — имена для
-перебора аватаров. Прежде copies namesOf жили в artistView,
-listView и mergeDialog; правило одно: у объединённой группы все
-участники (первичное имя первым), у обычной — одно.
+ИЗМЕНЕНО (ОЧЕРЕДЬ = ТОЛЬКО РУЧНОЕ): «Слушать»/«Вперемешку»
+больше НЕ кладут коллекцию в очередь. Запуск идёт через
+player.playTrack с ИСТОЧНИКОМ: альбом/профиль (живой порядок
+экрана) либо снимок списка {kind:'list', ids} для shuffle —
+перемешанный порядок фиксируется и продолжение идёт по нему.
+Когда ручная очередь закончится, воспроизведение продолжится
+из этого источника, а не из всей папки.
 ============================================================ */
 import store from '../../store.js';
 import router from '../../router.js';
@@ -38,18 +35,31 @@ export function groupNames(g) {
     : [g && g.name].filter(Boolean);
 }
 
-/** Единый запуск коллекции (бывшие playCollection + playAll). */
+/** Источник очереди для коллекции: профиль (есть key) или альбом. */
+export function sourceOf(c) {
+  if (!c) return { kind: 'library' };
+  return c.key
+    ? { kind: 'artist', key: c.key, name: c.name || '' }
+    : { kind: 'album', key: c.id, name: c.name || '' };
+}
+
+/** Единый явный запуск коллекции: играть, НЕ наполнять очередь. */
 export function playCollectionTracks(c, { shuffle = false } = {}) {
   if (!c) return;
   let ids = c.trackIds.filter(x => store.findTrack(x));
   if (!ids.length) { toast(t('collections.emptyPlay'), 'warning'); return; }
+  let source = sourceOf(c);
   if (shuffle) {
     ids = ids.slice();
     for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    /* Перемешанный порядок — снимок: продолжение обязано идти
+       по нему, а не перетасовываться заново на каждом треке. */
+    source = { kind: 'list', ids, name: c.name || '' };
   }
-  player.setQueue(ids, ids[0]);
+  player.playTrack(ids[0], { autoplay: true, source });
   router.navigate('/track/' + ids[0]);
 }
 
-// TODO: Future Enhancement — «Играть далее» для всей коллекции.
-export default { artistLabel, groupNames, playCollectionTracks };
+// TODO: Future Enhancement — «Играть далее» для всей коллекции
+// (массовое добавление в очередь через addManyToQueue).
+export default { artistLabel, groupNames, sourceOf, playCollectionTracks };

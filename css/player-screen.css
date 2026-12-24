@@ -16,7 +16,7 @@ img{max-width:100%} больше не может обрезать слой с о
 не перекрываются и остаются кликабельными.
 СЦЕНА: обложка несёт собственную safe-зону под эффект (см.
 player-cover.css), поэтому скролл-контейнер ничего не срезает.
-НОВОЕ (ПК ≥1024px): экран делится на ДВЕ РАВНЫЕ половины.
+ПК (≥1024px): экран делится на ДВЕ РАВНЫЕ половины.
 Левая половина — обложка по центру (размер и размещение владеет
 player-cover.css, ≈1.5× мобильного канона), правая — колонка
 управления читаемой ширины, тоже по центру своей половины.
@@ -26,6 +26,15 @@ player-cover.css, ≈1.5× мобильного канона), правая — 
 а не обрезается (в отличие от align-content:center). Мобайл и
 планшет (760–1023) не тронуты. Правая колонка входит ступенчато
 (только opacity/transform, гасится тиром и reduced-motion).
+ИЗМЕНЕНО (БОКОВОЙ ОТСТУП): шапка, сцена и пустое состояние брали
+--space-3/--space-4 по горизонтали, ПК-сцена — --space-8. Это те
+же широкие поля, что и у остальных страниц. Теперь везде
+--page-gutter / --page-gutter-wide (ровно половина прежнего,
+владелец css/variables.css): плеер уплотнён синхронно с
+библиотекой и редактором. Safe-зона обложки (--pv-safe) и
+вертикальный ритм не тронуты — эффект пульса по-прежнему целиком
+внутри раскладки, а бегущий заголовок читается от кромки до
+кромки со своими градиентными хвостами.
 ============================================================ */
 .pv-root {
 position: fixed;
@@ -110,7 +119,7 @@ display: flex;
 align-items: center;
 justify-content: space-between;
 gap: var(--space-2);
-padding: var(--space-2) var(--space-3);
+padding: var(--space-2) var(--page-gutter);
 background: transparent;
 }
 .pv-head-mid { display: flex; align-items: center; justify-content: center; min-width: 0; }
@@ -180,7 +189,7 @@ margin: 0 auto;
 display: flex;
 flex-direction: column;
 gap: var(--space-4);
-padding: var(--space-2) var(--space-4) var(--space-4);
+padding: var(--space-2) var(--page-gutter) var(--space-4);
 min-width: 0;
 }
 .pv-stage > * { min-width: 0; }
@@ -193,7 +202,7 @@ flex-direction: column;
 align-items: center;
 justify-content: center;
 gap: var(--space-3);
-padding: var(--space-6) var(--space-4);
+padding: var(--space-6) var(--page-gutter);
 text-align: center;
 }
 .pv-empty-art { color: var(--text-3); }
@@ -256,7 +265,7 @@ max-width: var(--pv-stage-max);
 grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 column-gap: var(--pv-pane-gap);
 row-gap: var(--space-5);
-padding: var(--space-4) var(--space-8) var(--space-6);
+padding: var(--space-4) var(--page-gutter-wide) var(--space-6);
 }
 /* Тонкая разделительная линия между половинами */
 .pv-stage::before {

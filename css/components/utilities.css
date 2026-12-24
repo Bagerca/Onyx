@@ -3,6 +3,10 @@ ONYX · Компоненты / 7 · Утилиты и адаптив (ПОСЛЕ
 Служебные классы и все глобальные @media бывшего components.css:
 узкие экраны, планшет и prefers-reduced-motion. Подключается
 после остальных шести — перекрывающие правила остаются в силе.
+ИЗМЕНЕНО (БОКОВОЙ ОТСТУП ЭКРАНА): планшетное правило брало
+--space-6 (18…24px с каждой стороны). Теперь --page-gutter-wide —
+ровно половина того же шага (9…12px). Владелец формулы один:
+css/variables.css; здесь только применение.
 ============================================================ */
 .hidden { display: none !important; }
 .muted { color: var(--text-2); } .grow { flex: 1; min-width: 0; }
@@ -21,7 +25,7 @@ ONYX · Компоненты / 7 · Утилиты и адаптив (ПОСЛЕ
 [data-mini-next] { display: none; }
 }
 @media (min-width: 720px) {
-.view { padding: 0 var(--space-6); }
+.view { padding: 0 var(--page-gutter-wide); }
 .nav-item svg { width: calc(var(--icon) * 1.12); height: calc(var(--icon) * 1.12); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

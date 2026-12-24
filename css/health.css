@@ -1,9 +1,15 @@
-/* ONYX · настройка треков */
+/* ONYX · настройка треков.
+ИЗМЕНЕНО (ЯЧЕЙКА ТРЕКА v2): ряд наследует метрику канона, поэтому
+кнопка «Исправить» подогнана под него — высота = --row-ctl (та же
+тач-цель, что у «⋯» в библиотеке), иконка = --icon-row. Прежде
+btn-s (36px) терялся в ряду 88–108px: по нему было так же легко
+промахнуться, как по старому «⋯». Обложка здесь НАМЕРЕННО меньше
+(--cover-s): место нужно бейджам проблем. */
 .health-scroll { display: flex; flex-direction: column; }
 .health-dash { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: center; }
 .health-ring { --pct: 0; width: clamp(64px, 20vw, 84px); height: clamp(64px, 20vw, 84px); border-radius: var(--radius-l); flex: none; position: relative;
-  background: conic-gradient(var(--accent) calc(var(--pct) * 1%), var(--surface-3) 0);
-  display: flex; align-items: center; justify-content: center; box-shadow: var(--glow-accent); }
+background: conic-gradient(var(--accent) calc(var(--pct) * 1%), var(--surface-3) 0);
+display: flex; align-items: center; justify-content: center; box-shadow: var(--glow-accent); }
 .health-ring::after { content: ''; position: absolute; inset: 7px; border-radius: var(--radius-m); background: var(--surface-1); }
 .health-ring span { position: relative; z-index: 1; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); }
 .health-stats { display: flex; gap: var(--space-4); flex-wrap: wrap; min-width: 0; }
@@ -26,7 +32,7 @@
 .health-row .track-title.is-missing { color: var(--warning); }
 .hbadges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; max-height: 40px; overflow: hidden; }
 .hbadge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; border-radius: 5px; padding: 2px 5px;
-  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); max-width: 100%; }
+background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); max-width: 100%; }
 .hbadge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hbadge svg { width: 10px; height: 10px; flex: none; }
 .hbadge.title { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
@@ -34,12 +40,14 @@
 .hbadge.cover { color: var(--info); border-color: var(--info); background: var(--info-soft); }
 .hbadge.ok { color: var(--success); border-color: var(--success); background: var(--success-soft); }
 .hbadge.more { color: var(--text-1); border-color: var(--border-strong); }
-.health-fix { flex: none; align-self: center; }
+/* «Исправить»: тач-цель строки, а не мелкая кнопка в высоком ряду */
+.health-fix { flex: none; align-self: center; min-height: var(--row-ctl); padding: 0 var(--space-3); border-radius: var(--radius-m); }
+.health-fix svg { width: var(--icon-row); height: var(--icon-row); }
 .health-pill { color: var(--warning); }
 .health-pill.is-ok { color: var(--success); }
 @media (max-width: 560px) {
-  .health-dash { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
-  .health-stats { justify-content: center; }
-  .health-fix span { display: none; }
-  .health-fix { padding: 0 var(--space-2); }
+.health-dash { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+.health-stats { justify-content: center; }
+.health-fix span { display: none; }
+.health-fix { padding: 0 var(--space-2); width: var(--row-ctl); }
 }

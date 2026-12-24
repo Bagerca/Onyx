@@ -3,7 +3,6 @@ ONYX · Редактор тегов v2.
 Верхняя карточка — живая ячейка библиотеки (trackRow), обложка
 меняется прямо там. Прокрутка и нижняя панель в палитре приложения.
 Все цвета — из токенов variables.css.
-
 ЧИПЫ С АВАТАРКАМИ.
 Выбранный автор/альбом несёт арт (тот же конвейер, что у
 подсказок меню) и разделён на ДВЕ настоящие кнопки —
@@ -12,7 +11,6 @@ ONYX · Редактор тегов v2.
 .edc-chip span / .edc-chip button заменены адресными: они
 красили любую кнопку под 22px и ломали бы новую структуру.
 data-rm сохранён — на нём висит удаление в chipInput.js.
-
 ФОРМА АВАТАРА: КВАДРАТ СО СКРУГЛЕНИЕМ, НЕ КРУГ.
 Язык форм проекта — скруглённые квадраты без кругов (см.
 utils/icons.js, .track-cover, .edc-opt-cover). Аватар чипа
@@ -25,14 +23,18 @@ calc(var(--radius-s) - 2px) — та же пропорция скруглени�
 квадрат поверх скруглённого клипа. Крестик удаления тоже стал
 скруглённым квадратом: круг вплотную к квадратному аватару
 разрывал форму чипа.
-
 ЭКРАН FULL-BLEED: у .view.ed горизонтальный padding снят
 (селектор с двойной спецификой перебивает и планшетное правило
 из utilities.css), отступы живут ВНУТРИ секций — шапка, скролл
-и панель берут var(--space-4). Панель «Сохранить» и её верхняя
-граница идут от края до края, без щелей по бокам; двойной
-safe-area убран (низ уже несёт padding-bottom у таб-бара).
+и панель. Панель «Сохранить» и её верхняя граница идут от края
+до края, без щелей по бокам; двойной safe-area убран (низ уже
+несёт padding-bottom у таб-бара).
 Скролл резервирует место под хотбар (--mini-inset).
+ИЗМЕНЕНО (БОКОВОЙ ОТСТУП): внутренние секции full-bleed экрана
+брали --space-4 по горизонтали — те же 12…16px пустоты, что и
+обычные страницы. Теперь --page-gutter (ровно половина, владелец
+css/variables.css): редактор уплотнён синхронно с библиотекой,
+коллекциями и настройками, а не остался шире их.
 ============================================================ */
 .ed {
 --ed-bg: var(--bg-1, var(--bg, Canvas));
@@ -55,7 +57,7 @@ flex: none;
 display: flex;
 align-items: center;
 gap: var(--space-2);
-padding: var(--space-3) var(--space-4) var(--space-2);
+padding: var(--space-3) var(--page-gutter) var(--space-2);
 min-width: 0;
 }
 .ed-head-meta { flex: 1; min-width: 0; }
@@ -86,7 +88,7 @@ box-shadow: var(--glow-accent);
 flex: 1; min-height: 0;
 overflow-y: auto; overflow-x: hidden;
 overscroll-behavior: contain;
-padding: 0 var(--space-4) var(--mini-inset, 0px);
+padding: 0 var(--page-gutter) var(--mini-inset, 0px);
 display: flex; flex-direction: column; gap: var(--space-3);
 scrollbar-width: thin;
 scrollbar-color: var(--surface-3) transparent;
@@ -316,7 +318,7 @@ padding: var(--space-2);
 .ed-savebar {
 flex: none;
 display: flex; flex-direction: column; gap: var(--space-2);
-padding: var(--space-3) var(--space-4);
+padding: var(--space-3) var(--page-gutter);
 border-top: 1px solid var(--border);
 background: color-mix(in srgb, var(--ed-card) 92%, transparent);
 backdrop-filter: blur(12px);

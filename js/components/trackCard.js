@@ -5,7 +5,6 @@ ONYX · ФАБРИКА строк треков — единственный ис
 · сборка: rowHtml({leading, cover, meta, eq, dur, trailing});
 · варианты-обёрки: trackRow · collectionRow · healthRow ·
 pickerRow · queueRow · searchRowHtml.
-
 ЕДИНАЯ НУМЕРОВАННАЯ СТРОКА: collectionRow обслуживает и альбом,
 и профиль исполнителя ОДНОЙ разметкой — ручка порядка + номер,
 обложка, кредиты, длительность, меню. Варианта «без ручки» больше
@@ -14,9 +13,17 @@ pickerRow · queueRow · searchRowHtml.
 обоих экранах, а не декорация. Различие контекста передаётся
 единственным флагом showAlbum (в профиле артиста альбомный
 суффикс уместен, на странице альбома он избыточен).
-
 Импортирует спектр-драйвер: он обязан загрузиться вместе с
 разметкой индикатора, иначе точка останется статичной.
+НОВОЕ (МАССОВЫЙ ВЫБОР В ОЧЕРЕДЬ): опциональный pick-слот.
+pick = {selected:boolean} | null. При pick строка получает
+ведущий ПОЛЫЙ КВАДРАТ (.track-pick, data-pick) и класс
+.is-picked при отметке; aria-pressed несёт состояние для
+клавиатуры/скринридеров. Разметка квадрата — ОДИН источник
+(pickHtml): trackList перерисовывает его тем же билдером при
+тапе, поэтому «пустой/отмеченный» вид не разъезжается.
+Без pick строки рендерятся ДОСЛОВНО как раньше (превью
+редактора, health, пикер коллекций не затронуты).
 ============================================================ */
 import { icon } from '../utils/icons.js';
 import { esc, fmtTime } from '../utils/helpers.js';
@@ -31,6 +38,13 @@ export function coverHtml(track, url, cls = 'track-cover', { attr = 'data-cover'
 }
 
 export function eqHtml(playing) { return spectrum.eqMarkup(playing); }
+
+/** Ведущий квадрат массового выбора: полый → акцентная галочка. */
+export function pickHtml(pick) {
+  if (!pick) return '';
+  const on = !!pick.selected;
+  return `<span class="track-pick${on ? ' is-on' : ''}" data-pick aria-hidden="true">${on ? icon('check') : ''}</span>`;
+}
 
 /** sub — уже готовая разметка (creditsHtml либо esc(plain)). */
 export function metaHtml({ title, titleCls = '', sub = '', subTitle = '', extra = '' }) {
@@ -82,14 +96,16 @@ ${leading}${cover}${meta}${eq}${dur != null ? durHtml(dur, durCls) : ''}${traili
 }
 
 /* ---------- варианты ---------- */
-/** Канон библиотеки (он же превью редактора). */
-export function trackRow(track, { url = null, current = false, playing = false } = {}) {
+/** Канон библиотеки (он же превью редактора). pick — режим выбора. */
+export function trackRow(track, { url = null, current = false, playing = false, pick = null } = {}) {
   return rowHtml({
     id: track.id,
-    cls: 'track-row' + (current ? ' is-current' : ''),
+    cls: 'track-row' + (current ? ' is-current' : '') + (pick && pick.selected ? ' is-picked' : ''),
     role: 'button',
     tabindex: 0,
     ariaLabel: track.title,
+    attrs: pick ? `aria-pressed="${!!pick.selected}"` : '',
+    leading: pickHtml(pick),
     cover: coverHtml(track, url),
     meta: metaHtml({
       title: track.title,
@@ -106,6 +122,7 @@ export function trackRow(track, { url = null, current = false, playing = false }
  * Нумерованная строка: альбом И профиль исполнителя.
  * Ручка порядка + номер↔живая точка, единая для обоих экранов.
  * showAlbum — альбомный суффикс в строке авторства.
+ * pick — ведущий квадрат массового выбора (ручка скрывается CSS).
  */
 export function collectionRow(track, {
   index = 0,
@@ -113,13 +130,14 @@ export function collectionRow(track, {
   current = false,
   playing = false,
   showAlbum = false,
+  pick = null,
 } = {}) {
   return rowHtml({
-    cls: 'track-row col-row' + (current ? ' is-current' : ''),
+    cls: 'track-row col-row' + (current ? ' is-current' : '') + (pick && pick.selected ? ' is-picked' : ''),
     id: track.id,
-    attrs: `data-idx="${index}"`,
+    attrs: `data-idx="${index}"` + (pick ? ` aria-pressed="${!!pick.selected}"` : ''),
     draggable: true,
-    leading: `<span class="col-handle" title="${esc(t('collections.dragHint'))}">${icon('queue')}</span>
+    leading: `${pickHtml(pick)}<span class="col-handle" title="${esc(t('collections.dragHint'))}">${icon('queue')}</span>
 <span class="col-num" data-num data-mode="${current ? 'eq' : 'num'}">${current ? eqHtml(playing) : esc(String(index + 1))}</span>
 `,
     cover: coverHtml(track, url),
@@ -176,10 +194,10 @@ export function queueRow(track, { current = false, playing = false, url = null }
   return `<button class="pv-qrow${current ? ' is-current' : ''}" data-qid="${esc(track.id)}" type="button" aria-label="${esc(track.title || track.name || '')}">
 ${coverHtml(track, url)}
 ${metaHtml({
-    title: track.title || track.name || '',
-    sub: creditsHtml(track),
-    subTitle: creditsText(track),
-  })}
+  title: track.title || track.name || '',
+  sub: creditsHtml(track),
+  subTitle: creditsText(track),
+})}
 ${current ? eqHtml(playing) : ''}
 ${durHtml(track.duration || 0)}
 </button>`;
@@ -196,6 +214,6 @@ ${durHtml(dur)}
 
 // TODO: Future Enhancement — вариант 'compact' для плотной ступени без обложки.
 export default {
-  coverHtml, eqHtml, metaHtml, durHtml, moreHtml, rowHtml,
+  coverHtml, eqHtml, pickHtml, metaHtml, durHtml, moreHtml, rowHtml,
   trackRow, collectionRow, healthRow, pickerRow, queueRow, searchRowHtml,
 };

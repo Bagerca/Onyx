@@ -1,3 +1,4 @@
+/* css/components/empty.css */
 /* ============================================================
 ONYX · Компоненты / 4 · Пустые состояния.
 .empty* + иконка-действие без подписи (.empty-icon-btn) +
@@ -6,17 +7,24 @@ ONYX · Компоненты / 4 · Пустые состояния.
 контент входит ступенчато (.is-staged). Только transform/opacity;
 тиры [data-perf] и prefers-reduced-motion гасят движение.
 Цвет наследуется от .empty-art (tone или --accent) через currentColor.
+
+ИЗМЕНЕНО (ЕДИНЫЙ МАСШТАБ): арт перестал быть clamp(72px,22vw,96px)
+и взял --art-m из общей лестницы артов — теперь пустое состояние
+соразмерно строкам и карточкам на любой ширине и масштабируется
+плотностью. Кнопка-иконка выводится из --tap, искры и их вылеты —
+из --space-*, чтобы маяк не «разъезжался» на компактной ступени.
+Ширина текста оставлена в ch/px: это мера строки, а не размер UI.
 ============================================================ */
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--space-4); padding: var(--space-8) var(--space-3); min-width: 0; }
-.empty-art { width: clamp(72px, 22vw, 96px); height: clamp(72px, 22vw, 96px); border-radius: var(--radius-xl); background: var(--surface-1); border: 1px solid var(--border);
+.empty-art { width: var(--art-m); height: var(--art-m); border-radius: var(--radius-xl); background: var(--surface-1); border: 1px solid var(--border);
 display: flex; align-items: center; justify-content: center; color: var(--accent); box-shadow: var(--glow-accent); flex: none; }
 .empty-art svg { width: 40%; height: 40%; }
 .empty-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); }
-.empty-text { color: var(--text-2); font-size: var(--fs-s); max-width: 340px; line-height: 1.6; }
+.empty-text { color: var(--text-2); font-size: var(--fs-s); max-width: 34ch; line-height: 1.6; }
 .empty-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; }
 /* Иконка-действие без подписи: квадратная неоновая тач-цель.
-   Текст живёт в aria-label/title (доступность), не на экране. */
-.empty-icon-btn { width: calc(var(--tap) + 10px); height: calc(var(--tap) + 10px); min-height: 0; padding: 0; border-radius: var(--radius-l); flex: none; }
+Текст живёт в aria-label/title (доступность), не на экране. */
+.empty-icon-btn { width: calc(var(--tap) + var(--space-2)); height: calc(var(--tap) + var(--space-2)); min-height: 0; padding: 0; border-radius: var(--radius-l); flex: none; }
 .empty-icon-btn svg { width: calc(var(--icon) * 1.25); height: calc(var(--icon) * 1.25); }
 .empty-actions .empty-icon-btn.btn-primary { box-shadow: 0 0 30px var(--accent-glow); }
 /* --- Неоновый маяк ожидания --- */
@@ -33,6 +41,7 @@ display: flex; align-items: center; justify-content: center; color: var(--accent
 .eb-tile { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-xl);
 background: var(--surface-1); border: 1px solid var(--border-strong); color: inherit; box-shadow: var(--glow-accent);
 animation: eb-float 4.6s var(--ease) infinite alternate; will-change: transform; }
+.eb-tile svg { width: 40%; height: 40%; }
 .eb-aura { position: absolute; inset: -48%; border-radius: 50%; pointer-events: none;
 background: radial-gradient(closest-side, color-mix(in srgb, currentColor 34%, transparent), transparent 72%);
 animation: eb-breathe 4.2s ease-in-out infinite alternate; will-change: transform, opacity; }
@@ -40,11 +49,11 @@ animation: eb-breathe 4.2s ease-in-out infinite alternate; will-change: transfor
 animation: eb-ring 3.4s var(--ease) infinite; will-change: transform, opacity; pointer-events: none; }
 .eb-r2 { animation-delay: 1.13s; }
 .eb-r3 { animation-delay: 2.26s; }
-.eb-spark { position: absolute; width: 6px; height: 6px; border-radius: 2px; background: currentColor; opacity: 0;
+.eb-spark { position: absolute; width: var(--space-2); height: var(--space-2); border-radius: var(--radius-s); background: currentColor; opacity: 0;
 animation: eb-spark 2.8s ease-in-out infinite; pointer-events: none; }
-.eb-s1 { top: -14px; right: -10px; }
-.eb-s2 { bottom: -8px; left: -16px; animation-delay: .9s; }
-.eb-s3 { top: 32%; left: -22px; width: 4px; height: 4px; animation-delay: 1.7s; }
+.eb-s1 { top: calc(var(--space-3) * -1); right: calc(var(--space-2) * -1); }
+.eb-s2 { bottom: calc(var(--space-2) * -1); left: calc(var(--space-4) * -1); animation-delay: .9s; }
+.eb-s3 { top: 32%; left: calc(var(--space-6) * -1); width: var(--space-1); height: var(--space-1); animation-delay: 1.7s; }
 @keyframes eb-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes eb-pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
 @keyframes eb-float { from { transform: translateY(-3px); } to { transform: translateY(3px); } }

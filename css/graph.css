@@ -1,0 +1,188 @@
+/* css/graph.css */
+/* ============================================================
+ONYX · Острова связей (#/graph).
+Сцена-canvas слева (на мобиле сверху), ПОСТОЯННО ВИДИМАЯ панель
+управления справа (снизу). Все цвета — токены variables.css +
+скины; фон сцены — «глубокая вода» из смесей bg/info/accent, зерно
+и дрейфующие световые тела (только transform/opacity, гасятся
+тиром и prefers-reduced-motion). Скроллбар панели — в языке
+приложения. Контролы — общие .set-row/.card из controls.css;
+здесь каркас экрана, чипы, легенда, тултип и карточка исполнителя.
+============================================================ */
+.graph-view { padding: 0; }
+.graph-head {
+flex: none; display: flex; align-items: center; gap: var(--space-2);
+padding: var(--space-3) var(--space-4) var(--space-2); flex-wrap: wrap; min-width: 0;
+}
+.graph-head-meta { min-width: 0; }
+.graph-title { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-l); line-height: 1.2; }
+.graph-sub { color: var(--text-2); font-size: var(--fs-xs); }
+.graph-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.gchip {
+display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 700;
+color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border);
+border-radius: var(--radius-s); padding: 3px 8px; font-variant-numeric: tabular-nums;
+}
+.gchip svg { width: 12px; height: 12px; color: var(--accent); flex: none; }
+.gchip b { color: var(--text-1); }
+.graph-search-slot { flex: 1 1 180px; min-width: 150px; max-width: 320px; }
+.graph-head-actions { display: flex; gap: var(--space-1); margin-left: auto; }
+.graph-head-actions .icon-btn.is-on { color: var(--accent); background: var(--accent-soft); }
+
+.graph-body { flex: 1; min-height: 0; display: flex; }
+
+/* --- Сцена: глубокая вода архипелага --- */
+.graph-stage {
+position: relative; flex: 1; min-width: 0; overflow: hidden;
+background:
+radial-gradient(60% 50% at 22% 18%, color-mix(in srgb, var(--info) 10%, transparent), transparent 70%),
+radial-gradient(52% 46% at 82% 82%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 72%),
+linear-gradient(180deg, color-mix(in srgb, var(--bg) 92%, var(--info)) 0%, var(--bg) 58%, color-mix(in srgb, var(--bg) 90%, var(--accent)) 100%);
+border-right: 1px solid var(--border);
+}
+.graph-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+.graph-stage.is-panning canvas { cursor: grabbing; }
+.graph-orb { position: absolute; border-radius: 50%; pointer-events: none; will-change: transform; }
+.graph-orb-a {
+width: clamp(220px, 46vmin, 480px); height: clamp(220px, 46vmin, 480px); left: 8%; top: 12%;
+background: radial-gradient(closest-side, color-mix(in srgb, var(--info) 14%, transparent), transparent 72%);
+animation: graph-drift-a 22s var(--ease) infinite alternate;
+}
+.graph-orb-b {
+width: clamp(180px, 38vmin, 400px); height: clamp(180px, 38vmin, 400px); right: 6%; bottom: 8%;
+background: radial-gradient(closest-side, var(--accent-soft), transparent 72%);
+animation: graph-drift-b 27s var(--ease) infinite alternate;
+}
+@keyframes graph-drift-a { from { transform: translate3d(-14px, -10px, 0) scale(0.96); } to { transform: translate3d(16px, 12px, 0) scale(1.06); } }
+@keyframes graph-drift-b { from { transform: translate3d(12px, 10px, 0) scale(1.04); } to { transform: translate3d(-14px, -12px, 0) scale(0.95); } }
+.graph-grain {
+position: absolute; inset: 0; pointer-events: none; opacity: 0.05; mix-blend-mode: overlay;
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.graph-stage::after {
+content: ''; position: absolute; inset: 0; pointer-events: none;
+background: radial-gradient(120% 100% at 50% 45%, transparent 55%, color-mix(in srgb, var(--bg) 70%, transparent) 100%);
+}
+[data-perf="low"] .graph-orb { animation: none; }
+[data-perf="low"] .graph-grain { mix-blend-mode: normal; opacity: 0.03; }
+
+.graph-tooltip {
+position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none;
+display: flex; flex-direction: column; gap: 2px; max-width: 210px;
+background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-m);
+padding: var(--space-2) var(--space-3); box-shadow: var(--shadow-1);
+font-size: var(--fs-xs); transition: opacity var(--motion-fast);
+}
+.graph-tooltip b { font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-tooltip span { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.graph-tooltip.hidden { opacity: 0; }
+
+.graph-legend {
+position: absolute; left: var(--space-3); bottom: var(--space-3); z-index: 4;
+display: flex; gap: var(--space-3); flex-wrap: wrap; pointer-events: none;
+font-size: var(--fs-xs); color: var(--text-2);
+background: color-mix(in srgb, var(--surface-1) 82%, transparent);
+border: 1px solid var(--border); border-radius: var(--radius-s); padding: 4px 9px;
+}
+.gl-item { display: inline-flex; align-items: center; gap: 6px; }
+.gl-line { width: 18px; height: 0; border-top: 2px solid var(--accent); border-radius: 2px; }
+.gl-feat { border-top-color: var(--info); }
+.gl-album { border-top-color: var(--warning); border-top-style: dashed; }
+.gl-bridge { border-top-color: var(--text-1); border-top-style: dotted; }
+.graph-hint {
+position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: 4;
+font-size: var(--fs-xs); pointer-events: none; text-align: right; max-width: 44%;
+}
+.graph-lonely {
+position: absolute; left: 50%; top: var(--space-4); transform: translateX(-50%); z-index: 4;
+font-size: var(--fs-s); color: var(--text-2); background: var(--surface-1);
+border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-2) var(--space-3);
+}
+
+/* --- Панель: постоянная, свой скролл в языке приложения --- */
+.graph-side {
+width: clamp(268px, 31vw, 352px); flex: none; display: flex; flex-direction: column;
+min-height: 0; background: var(--surface-1);
+}
+.graph-side-scroll {
+flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+padding: var(--space-3); overscroll-behavior: contain;
+scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent;
+}
+.graph-side-scroll::-webkit-scrollbar { width: 8px; }
+.graph-side-scroll::-webkit-scrollbar-track { background: transparent; }
+.graph-side-scroll::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--radius-s); border: 2px solid var(--surface-1); }
+.graph-side-scroll::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+.graph-side .card { padding: var(--space-3); }
+.graph-side .set-row { padding: var(--space-2) 0; }
+
+/* --- Карточка исполнителя --- */
+.graph-detail {
+background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-l);
+padding: var(--space-3); margin-bottom: var(--space-3); min-width: 0;
+}
+.gd-empty { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--fs-s); }
+.gd-empty svg { width: var(--icon); height: var(--icon); color: var(--accent); flex: none; }
+.gd-empty p { margin: 0; line-height: 1.5; }
+.gd-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.gd-avatar {
+width: var(--tap-s); height: var(--tap-s); flex: none; display: grid; place-items: center;
+border-radius: var(--radius-m); background: var(--accent-soft); color: var(--accent);
+border: 1px solid var(--border); overflow: hidden;
+}
+.gd-avatar.has-art { border-color: var(--accent); }
+.gd-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gd-avatar svg { width: var(--icon-s); height: var(--icon-s); }
+.gd-head-meta { flex: 1; min-width: 0; }
+.gd-name { font-weight: 800; font-size: var(--fs-m); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-merged { font-size: var(--fs-xs); color: var(--accent); font-weight: 700; }
+.gd-close { width: var(--tap-s); height: var(--tap-s); }
+.gd-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--text-2); }
+.gd-stats b { color: var(--text-1); font-variant-numeric: tabular-nums; }
+.gd-island {
+display: flex; align-items: center; gap: 6px; margin-top: var(--space-2);
+font-size: var(--fs-xs); color: var(--text-2);
+background: var(--surface-1); border: 1px solid var(--border);
+border-radius: var(--radius-s); padding: 4px 8px;
+}
+.gd-island svg { width: 12px; height: 12px; color: var(--accent); flex: none; }
+.gd-island span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-top-label { margin-top: var(--space-2); font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.gd-links { display: flex; flex-direction: column; margin-top: 4px; }
+.gd-link {
+display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--tap-s);
+padding: 0 var(--space-2); border-radius: var(--radius-s); text-align: left; font-size: var(--fs-s);
+transition: background var(--motion-fast);
+}
+.gd-link:hover { background: var(--surface-3); }
+.gd-link-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-link b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.gd-bridge { display: inline-flex; color: var(--text-1); flex: none; }
+.gd-bridge svg { width: 12px; height: 12px; }
+.gd-dot { width: 8px; height: 8px; border-radius: 3px; flex: none; background: var(--accent); }
+.gd-dot.gd-feat { background: var(--info); }
+.gd-dot.gd-album { background: var(--warning); }
+.gd-note {
+display: flex; align-items: flex-start; gap: 6px; margin: var(--space-2) 0 0;
+font-size: var(--fs-xs); line-height: 1.5; color: var(--text-3);
+}
+.gd-note svg { width: 12px; height: 12px; flex: none; margin-top: 2px; color: var(--info); }
+.gd-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-3); }
+.gd-actions .btn { min-width: 0; }
+
+/* --- Мобайл: сцена сверху, панель снизу (обе видимы) --- */
+@media (max-width: 860px) {
+.graph-body { flex-direction: column; }
+.graph-stage { flex: none; height: 46dvh; min-height: 250px; border-right: 0; border-bottom: 1px solid var(--border); }
+.graph-side { width: auto; flex: 1; min-height: 0; }
+.graph-hint { display: none; }
+.graph-search-slot { max-width: none; flex-basis: 100%; order: 5; }
+}
+@media (max-width: 380px) {
+.gd-actions { grid-template-columns: 1fr; }
+.graph-legend { gap: var(--space-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+.graph-orb { animation: none; }
+.graph-tooltip, .gd-link { transition: none; }
+}

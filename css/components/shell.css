@@ -1,30 +1,42 @@
+/* css/components/shell.css */
 /* ============================================================
 ONYX · Компоненты / 5 · Оболочка приложения.
 Баннер сканирования, loader-squares, splash, нижняя навигация
-(только иконки, ноль подсветки при удержании) и мини-плеер
-(overlay + кроссфейд при свайпе). Прогресс мини ведёт
-miniProgress.js через transform — здесь только геометрия.
+и мини-плеер (overlay + кроссфейд при свайпе). Прогресс мини
+ведёт miniProgress.js через transform — здесь только геометрия.
+
+ИЗМЕНЕНО (НИЖНЯЯ ПАНЕЛЬ · ДОК БЕЗ ПОДПИСЕЙ И КАПСУЛЫ).
+Подписи (.nav-label) и едущая капсула (.nav-glide/.nav-pill)
+УДАЛЕНЫ: панель снова только иконки. От прежнего дока осталось
+то, что и решало исходную проблему «три иконки по углам»:
+· РЕЛЬС (.nav-rail) ограничен по ширине и центрирован — иконки
+  стоят компактной группой в центре, а не по краям полотна;
+· глубина: градиент поверхности, светящаяся кромка сверху
+  (градиентный hairline с акцентом в центре) и тень вверх —
+  панель отделена от контента, а не приклеена линией.
+АКТИВНАЯ ВКЛАДКА читается без подложки: акцентный цвет иконки,
+мягкое свечение самого знака (drop-shadow, не плашка) и подъём
+на 1px. Форма за иконкой не рисуется вовсе — никакого «бабла».
+Название вкладки доступно как title (десктоп) и aria-label
+(скринридеры), aria-current помечает текущую.
+Контракт высот НЕ изменился: --nav-h прежний, поэтому хотбар
+(bottom: --nav-h + …) и замер таб-бара в player/bottomInset.js
+работают без правок. data-nav сохранён — wireNav не меняется.
+
 СПЛЭШ — ЕДИНСТВЕННЫЙ ЭКРАН ЗАГРУЗКИ.
 Системное стартовое окно APK сведено к плоскому полю цвета bg
 (native-res), поэтому бренд-экран один — этот. data-splash="native"
 выключает стаггер букв: контент проявляется одним коротким фейдом.
 БЛИКИ: световые тела (.splash-orb) квадратные, размер в vmin,
 дрейф в px — на вытянутых экранах телефонов они не сплющиваются.
-НОВОЕ: НЕОПРЕДЕЛЁННЫЙ ПРОГРЕСС ОБХОДА ПАПКИ.
-На телефоне обход SAF занимает десятки секунд и общий объём ещё
-не известен: доля 0/0 и пустая полоса читались как зависание.
-Класс .is-indeterminate (ставит progressBar.setIndeterminate)
-переводит полосу в бегущий сегмент — только transform, композитор.
-Работает и у верхней scanline, и у полосы баннера библиотеки.
-Счётчик найденного в баннере подсвечен акцентом и не дёргает
-раскладку (tabular-nums + фиксированный слот).
-Тиры [data-perf] и prefers-reduced-motion гасят движение ЯВНО:
-вместо бега — спокойная пульсация opacity статичного сегмента.
+НЕОПРЕДЕЛЁННЫЙ ПРОГРЕСС ОБХОДА ПАПКИ: класс .is-indeterminate
+переводит полосу в бегущий сегмент (только transform).
 ХОТБАР: bottom учитывает --taskbar-h; полоса — чистый
-масштабируемый прямоугольник БЕЗ box-shadow (тень ехала вместе
-scaleX и превращала линию в рассеянный мазок); will-change
-поднимается только на время жеста, иначе вечный композиторный
-слой мыл волосяную линию и SVG-иконки на дробных координатах.
+масштабируемый прямоугольник БЕЗ box-shadow; will-change
+поднимается только на время жеста.
+ПАНЕЛЬ МАССОВОГО ВЫБОРА (.pick-bar, data-taskbar) — карточка
+в языке scan-banner; монитор taskbar.js поднимает хотбар и
+тосты над ней.
 ============================================================ */
 .scan-banner { flex: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-3); margin-bottom: var(--space-3);
 transition: border-color var(--motion-med) var(--ease); }
@@ -40,10 +52,9 @@ transition: border-color var(--motion-med) var(--ease); }
 .loader-squares i { width: 8px; height: 8px; border-radius: 3px; background: var(--accent); animation: lsq 0.9s var(--ease) infinite; }
 .loader-squares i:nth-child(2) { animation-delay: 0.15s; } .loader-squares i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes lsq { 0%, 100% { transform: translateY(0); opacity: 0.4; } 50% { transform: translateY(-7px); opacity: 1; } }
-
 /* --- Бегущий сегмент: объём работы ещё не известен ---
-   Инлайн transform/width снимает progressBar, иначе они бы
-   перебили keyframes и полоса снова замерла бы на нуле. */
+Инлайн transform/width снимает progressBar, иначе они бы
+перебили keyframes и полоса снова замерла бы на нуле. */
 @keyframes onyx-sweep {
 0%   { transform: translateX(-38%) scaleX(0.30); }
 100% { transform: translateX(138%) scaleX(0.30); }
@@ -66,10 +77,9 @@ will-change: opacity;
 .scanline.is-indeterminate,
 .scan-bar i.is-indeterminate { animation: onyx-breathe 2s ease-in-out infinite; transform: scaleX(1); }
 }
-
 /* ============================================================
-   СПЛЭШ · поле → световые тела → зерно → виньетка → контент
-   ============================================================ */
+СПЛЭШ · поле → световые тела → зерно → виньетка → контент
+============================================================ */
 .splash { position: fixed; inset: 0; z-index: 100; background: var(--bg); overflow: hidden;
 display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5);
 transition: opacity var(--motion-slow) var(--ease); }
@@ -98,7 +108,7 @@ to   { transform: translate(-50%, -50%) translate3d(var(--orb-dx), var(--orb-dy)
 --orb-ink: color-mix(in srgb, var(--accent-neon) 20%, transparent);
 --orb-dx: 10px; --orb-dy: 13px; --orb-dur: 21s; }
 .splash-grain { position: absolute; inset: 0; opacity: 0.05; mix-blend-mode: overlay;
-background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .splash-vignette { position: absolute; inset: 0;
 background: radial-gradient(130% 100% at 50% 42%, transparent 36%, var(--bg) 100%); }
 .splash-badge { position: relative; display: grid; place-items: center; }
@@ -148,43 +158,50 @@ font-size: var(--fs-2xl); letter-spacing: 0.3em; margin-left: 0.3em; color: var(
 .splash-ring-2 { display: none; }
 .splash-badge, .splash-word, .loader-squares { animation: none; }
 }
-
 /* ============================================================
-НИЖНЯЯ НАВИГАЦИЯ · только иконки.
+НИЖНЯЯ ПАНЕЛЬ · ДОК, ТОЛЬКО ИКОНКИ
+Рельс центрирован и ограничен по ширине — иконки компактной
+группой, не по углам. Подписей и капсулы-подложки нет: активность
+читается цветом знака, его мягким свечением и подъёмом на 1px.
 Ни тап-хайлайта, ни выделения текста, ни callout при удержании.
 ============================================================ */
-.bottom-nav { flex: none; display: flex; align-items: stretch; background: var(--surface-1); border-top: 1px solid var(--border);
-padding-bottom: var(--safe-b); position: relative; z-index: 20;
+.bottom-nav { flex: none; position: relative; z-index: 20;
+padding-bottom: var(--safe-b);
+background: linear-gradient(180deg, var(--surface-1) 0%, var(--surface-2) 100%);
+box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg) 72%, transparent);
 -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
 user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+/* Светящаяся кромка: акцент в центре, сход на нет к краям. */
+.bottom-nav::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; pointer-events: none;
+background: linear-gradient(90deg, transparent, var(--border-strong) 18%,
+color-mix(in srgb, var(--accent) 55%, transparent) 50%, var(--border-strong) 82%, transparent); }
+.nav-rail { display: flex; align-items: stretch; width: 100%; max-width: 320px; margin: 0 auto; }
 .nav-item { flex: 1 1 0; min-width: 0; height: var(--nav-h); position: relative;
 display: flex; align-items: center; justify-content: center;
 color: var(--text-3); background: transparent; border: 0; border-radius: 0; outline: none;
 -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
 user-select: none; -webkit-user-select: none; touch-action: manipulation;
 transition: color var(--motion-med) var(--ease); }
-.nav-item svg { width: calc(var(--icon) * 1.2); height: calc(var(--icon) * 1.2); flex: none; pointer-events: none;
-transition: transform var(--motion-med) var(--ease); }
-.nav-item::before { content: ''; position: absolute; top: 0; left: 50%; width: 30px; height: 3px;
-transform: translateX(-50%) scaleX(0); border-radius: 0 0 3px 3px; background: var(--accent);
-box-shadow: 0 0 10px var(--accent-glow); transition: transform var(--motion-med) var(--ease); }
-.nav-item::after { content: ''; position: absolute; top: 50%; left: 50%;
-width: calc(var(--nav-h) * 0.9); height: calc(var(--nav-h) * 0.9);
-transform: translate(-50%, -50%) scale(0.72); border-radius: var(--radius-m);
-background: radial-gradient(closest-side, var(--accent-soft), transparent 72%);
-opacity: 0; pointer-events: none;
-transition: opacity var(--motion-med) var(--ease), transform var(--motion-med) var(--ease); }
+.nav-item svg { width: calc(var(--icon) * 1.15); height: calc(var(--icon) * 1.15); flex: none; pointer-events: none;
+transition: transform var(--motion-med) var(--ease), filter var(--motion-med) var(--ease); }
+/* Активность — цвет + свечение самого знака. Подложки нет. */
 .nav-item.is-active { color: var(--accent); }
-.nav-item.is-active::before { transform: translateX(-50%) scaleX(1); }
-.nav-item.is-active::after { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-.nav-item.is-active svg { transform: translateY(-1px); }
-.nav-item:hover, .nav-item:active, .nav-item:focus { background: transparent; box-shadow: none; outline: none; }
-.nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--radius-s); }
-[data-perf="low"] .nav-item::after { display: none; }
-
+.nav-item.is-active svg { transform: translateY(-1px); filter: drop-shadow(0 0 10px var(--accent-glow)); }
+.nav-item:active svg { transform: scale(0.9); }
+.nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: var(--radius-m); }
+@media (hover: hover) {
+.nav-item:hover { color: var(--text-1); }
+.nav-item.is-active:hover { color: var(--accent); }
+}
+[data-perf="low"] .nav-item.is-active svg { filter: none; }
+[data-perf="low"] .nav-item svg { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+.nav-item, .nav-item svg { transition: none; }
+.nav-item.is-active svg, .nav-item:active svg { transform: none; }
+}
 /* --- Мини-плеер: overlay + чистый кроссфейд при свайпе ---
-   will-change НЕ постоянный: карточка стоит на дробных координатах,
-   и вечно промоутнутый слой мыл волосяную линию и SVG-иконки. */
+will-change НЕ постоянный: карточка стоит на дробных координатах,
+и вечно промоутнутый слой мыл волосяную линию и SVG-иконки. */
 .miniplayer { position: absolute; left: var(--space-3); right: var(--space-3);
 bottom: calc(var(--nav-h) + var(--safe-b) + var(--space-2) + var(--taskbar-h, 0px));
 height: var(--mini-h); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-l);
@@ -218,8 +235,8 @@ display: flex; align-items: center; justify-content: center; color: var(--text-3
 .mini-artist { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .miniplayer .icon-btn { position: relative; z-index: 1; }
 /* --- Кончик полосы хотбара: РАЗМЕЩЕНИЕ + СВОИ ГАБАРИТЫ ---
-   Кожа — общие .onyx-tip* (controls.css). Габариты соразмерны
-   волосяной линии: клип 6px, хвост толщиной с линию, ореол выключен. */
+Кожа — общие .onyx-tip* (controls.css). Габариты соразмерны
+волосяной линии: клип 6px, хвост толщиной с линию, ореол выключен. */
 .miniplayer .onyx-tip {
 --tip-h: 2px;
 --tip-cap: 3px;
@@ -241,4 +258,23 @@ z-index: 2;
 .miniplayer .onyx-tip-halo { display: none; }
 @media (min-width: 720px) {
 .miniplayer .onyx-tip { --tip-trail: 42px; --tip-spill: 15px; }
+}
+/* ============================================================
+ПАНЕЛЬ МАССОВОГО ВЫБОРА (queuePick) · data-taskbar
+Карточка в языке scan-banner: поверхность, рамка, радиус и
+тень — токенами. Монитор taskbar.js поднимает хотбар/тосты
+над ней; здесь только геометрия и типографика.
+============================================================ */
+.pick-bar { flex: none; display: flex; align-items: center; gap: var(--space-2);
+padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
+background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: var(--radius-l);
+box-shadow: var(--shadow-1); }
+.pick-count { flex: 1; min-width: 0; font-size: var(--fs-s); font-weight: 800; color: var(--text-2);
+font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-bar .btn { flex: none; }
+.pick-confirm { flex: 0 1 auto; }
+[data-perf="low"] .pick-bar { box-shadow: none; }
+@media (max-width: 380px) {
+.pick-cancel span { display: none; }
+.pick-cancel { width: var(--tap-s); padding: 0; }
 }

@@ -10,16 +10,21 @@ detail/menus.js   состав меню строки и шапки (хуки с�
 Здесь остались: col()/coverToken, фон и акцент (общие контроллеры),
 виртуальный список, обложки, перестановка, locate-провайдер,
 подписки, confirm+Undo-тосты и cleanup.
+ИЗМЕНЕНО (ОЧЕРЕДЬ = ТОЛЬКО РУЧНОЕ): тап по строке запускает трек
+через player.playTrack с источником альбома — очередь не
+наполняется; после ручной очереди продолжение пойдёт в порядке
+этой коллекции. «Слушать/Вперемешку» — общий shared-запуск.
+НОВОЕ (МАССОВЫЙ ВЫБОР): pick-слот строк + панель selectionBar
+(источник — этот альбом). Режим живёт в Store (queueSelection),
+поэтому отметки переживают навигацию и скролл; renderRow читает
+состояние живьём, vlist.update() — только на вход/выход режима.
 ПОВЕДЕНИЕ НЕ МЕНЯЛОСЬ:
 · порядок отрисовки render() дословный: текст → async-обложка
-(токен) → фон/акцент → список → empty → playToggle → list.refresh;
+  (токен) → фон/акцент → список → empty → playToggle → list.refresh;
 · меню строки — те же 4 пункта (без канонического openTrackMenu);
 · удаление альбома: confirm → remove → /collections → тост с Undo;
 · «Назад» — navigate('/collections'), как в исходнике;
 · акцент от главной картинки (обложка коллекции, иначе трек-носитель).
-Микро-улучшение жизненного цикла: именованные обработчики шапки
-теперь снимаются в cleanup (инвариант №8), раньше полагались на
-снос DOM роутером.
 ИЗМЕНЕНО (партия U1b-2): селектор обложки строки экранируется
 ОБЩИМ cssEscape из helpers (fallback для старых WebView).
 ============================================================ */
@@ -28,9 +33,11 @@ import router from '../../router.js';
 import player from '../../components/player.js';
 import collectionService from '../../services/collectionService.js';
 import locateService from '../../services/locateService.js';
+import queueSelection from '../../services/queueSelection.js';
 import VirtualList from '../../components/virtualList.js';
 import { collectionRow } from '../../components/trackCard.js';
 import { createTrackList } from '../../components/trackList.js';
+import { createSelectionBar } from '../../components/selectionBar.js';
 import { createCoverLoader } from '../../components/coverLoader.js';
 import { createBackdropLayers } from '../../components/backdropLayers.js';
 import { createScreenAccent } from '../../components/screenAccent.js';
@@ -63,12 +70,15 @@ export function mountDetail(outlet, id) {
     outlet.appendChild(el);
     return () => {};
   }
+
   let alive = true, coverToken = 0;
   const { el: view, refs } = buildDetailDom();
   outlet.appendChild(view);
   const listEl = refs.list, emptyEl = refs.empty;
+
   /* ---------- герой: текстовый блок (detail/hero.js) ---------- */
   const hero = createDetailHero({ refs });
+
   /* ---------- фон: общий контроллер + общий конвейер ---------- */
   const backdrop = createBackdropLayers({
     a: refs.bdA,
@@ -78,6 +88,7 @@ export function mountDetail(outlet, id) {
     idOf: c => c.id,
     resolve: c => collectionService.backdropUrl(c),
   });
+
   /* ---------- адаптивная тема: общий контроллер акцента ---------- */
   const accent = createScreenAccent({
     root: view,
@@ -92,6 +103,7 @@ export function mountDetail(outlet, id) {
       return { url, cacheKey };
     },
   });
+
   /* ---------- ленивые обложки (единый конвейер) ---------- */
   const covers = createCoverLoader({
     onPaint: (tr, url) => {
@@ -99,6 +111,10 @@ export function mountDetail(outlet, id) {
       if (el) el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
     },
   });
+
+  /* pick-слот строки: живое состояние выбора (скролл не теряет отметки). */
+  const pickFor = tid => (queueSelection.isActive() ? { selected: queueSelection.has(tid) } : null);
+
   const vlist = new VirtualList(listEl, (tr, i) => {
     const p = store.get().player;
     return collectionRow(tr, {
@@ -106,9 +122,11 @@ export function mountDetail(outlet, id) {
       url: covers.urlFor(tr),
       current: p.currentId === tr.id,
       playing: p.playing,
+      pick: pickFor(tr.id),
     });
   }, { keyOf: tr => tr.id });
   vlist.onPaint = items => covers.load(items);
+
   /* ---------- меню строки: состав в detail/menus.js, состояние здесь ---------- */
   function openRowMenu(i) {
     const c = col(); if (!c) return;
@@ -126,16 +144,25 @@ export function mountDetail(outlet, id) {
       },
     });
   }
+
   /* ---------- поведение списка (единый контроллер) ---------- */
   const list = createTrackList(listEl, {
     rowSel: '.col-row',
     moreSel: '[data-rmore]',
-    onActivate: tid => { const c = col(); if (c && tid) player.setQueue(c.trackIds, tid); },
+    onActivate: tid => {
+      const c = col();
+      if (c && tid) player.playTrack(tid, { autoplay: true, source: { kind: 'album', key: id, name: c.name || '' } });
+    },
     onMore: btn => openRowMenu(Number(btn.dataset.rmore)),
     playing: {
       mode: 'slot',
       slotSel: '[data-num]',
       numberOf: row => String(Number(row.dataset.idx) + 1),
+    },
+    pick: {
+      isActive: queueSelection.isActive,
+      has: queueSelection.has,
+      onToggle: queueSelection.toggle,
     },
     onCoverError: tid => {
       const tr = store.findTrack(tid);
@@ -145,6 +172,7 @@ export function mountDetail(outlet, id) {
       return ok;
     },
   });
+
   /* ---------- перетаскивание: общий с профилем модуль ---------- */
   const rowOrder = createRowOrder(listEl, {
     onReorder: async (from, to) => {
@@ -152,11 +180,27 @@ export function mountDetail(outlet, id) {
       render();
     },
   });
+
   /* ---------- кнопка «Слушать/Пауза»: общий контроллер ---------- */
   const playToggle = createPlayToggle({
     btn: refs.play,
     getIds: () => { const c = col(); return c ? c.trackIds : []; },
   });
+
+  /* ---------- панель массового выбора (источник — этот альбом) ---------- */
+  const bar = createSelectionBar({
+    root: view,
+    getSource: () => {
+      const c = col();
+      return c ? { kind: 'album', key: id, name: c.name || '' } : null;
+    },
+    onModeChange: active => {
+      view.classList.toggle('is-picking', active);
+      vlist.update();
+      list.refresh();
+    },
+  });
+
   /* ---------- отрисовка экрана (порядок дословный) ---------- */
   async function render() {
     if (!alive) return;
@@ -164,12 +208,14 @@ export function mountDetail(outlet, id) {
     const tracks = collectionService.tracksOf(c);
     const { count, duration } = collectionService.totals(c);
     hero.paint(c, { tracks, count, duration });
+
     const token = ++coverToken;
     try {
       const url = await collectionService.coverUrl(c);
       if (!alive || token !== coverToken) return;
       refs.cover.innerHTML = url ? `<img src="${url}" alt="">` : icon('disc');
     } catch (e) { console.warn('[Collections] cover', e); }
+
     backdrop.update(c);
     accent.apply(c);
     vlist.setItems(tracks);
@@ -188,10 +234,12 @@ export function mountDetail(outlet, id) {
     list.refresh();
   }
   const renderDebounced = debounce(render, 150);
+
   function openPicker() {
     const c = col();
     openTrackPicker(c, { onAdded: render });
   }
+
   /* ---------- шапка и герой: именованные обработчики ---------- */
   const onBack = () => router.navigate('/collections');
   const onPlay = () => {
@@ -223,11 +271,13 @@ export function mountDetail(outlet, id) {
       },
     });
   };
+
   refs.back.addEventListener('click', onBack);
   refs.play.addEventListener('click', onPlay);
   refs.shuffle.addEventListener('click', onShuffle);
   refs.add.addEventListener('click', onAdd);
   refs.menu.addEventListener('click', onMenu);
+
   /* ---------- «Найти играющий трек» внутри этой коллекции ---------- */
   function locate(trackId) {
     if (!trackId || !alive) return false;
@@ -240,12 +290,15 @@ export function mountDetail(outlet, id) {
     return locateService.revealInList({ listEl, vlist, index: idx, id: trackId });
   }
   const unLocate = locateService.registerProvider(locate);
+
   const un1 = store.subscribe(['collections', 'library'], renderDebounced,
     s => [s.collections, s.library.tracks]);
   const un2 = store.subscribe(['player'], () => playToggle.sync(),
     s => [s.player.currentId, s.player.playing]);
+
   render();
   console.log('[Collections] альбом открыт:', id, '(дом/герой/меню вынесены; акцент и play-кнопка — общие модули)');
+
   return () => {
     alive = false;
     coverToken++;
@@ -257,6 +310,7 @@ export function mountDetail(outlet, id) {
     refs.shuffle.removeEventListener('click', onShuffle);
     refs.add.removeEventListener('click', onAdd);
     refs.menu.removeEventListener('click', onMenu);
+    bar.destroy();
     rowOrder.destroy();
     list.destroy();
     vlist.destroy();
@@ -267,4 +321,5 @@ export function mountDetail(outlet, id) {
     accent.destroy();   // снимает скоуп-переменные и глушит observer
   };
 }
+
 export default { mountDetail };

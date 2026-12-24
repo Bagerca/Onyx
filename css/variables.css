@@ -1,77 +1,142 @@
+/* css/variables.css */
 /* ============================================================
-ONYX · Слой 1 — КОНТРАКТ ТОКЕНОВ.
-Размеры текучие (clamp) + три ступени плотности.
-Ступени производительности [data-perf] — гасят дорогие
-GPU-эффекты и укорачивают анимации на слабых устройствах.
---pulse-dot — габарит живого индикатора в строках (библиотека /
-коллекция / очередь / профиль). Это ПОЛНЫЙ размер эффекта, а не
-ядра: кольца и ореол целиком внутри квадрата, поэтому
-скролл-контейнер их не режет. Один токен держит ширину .col-num
-и размер .eq согласованными.
+ONYX · Слой 1 — КОНТРАКТ ТОКЕНОВ (переработан: ЕДИНЫЙ МАСШТАБ).
 
-ОСНОВНАЯ ТЕМА — Onyx Adaptive, поэтому дефолты :root повторяют
-её тёмную палитру (нейтральный графит). Скины переопределяют эти
-пары селектором [data-theme][data-mode] (специфичность выше) —
-Onyx Green работает ровно как раньше.
+БЫЛО: каждый токен — свой clamp(min, Nvw, max). На телефоне все
+значения прижаты к минимуму, на десктопе — к максимуму, а «текучая»
+середина существует только в полосе 360–450px. Плюс три полных
+копии чисел (compact / comfortable / auto-в-медиазапросе): compact
+на телефоне совпадал с дефолтом, поэтому переключатель плотности
+почти ничего не менял, а правка одного размера требовала правки в
+четырёх местах и рано или поздно разъезжалась.
 
-БРЕНД БОЛЬШЕ НЕ ОТДЕЛЬНЫЙ ЦВЕТ: токены --brand/--brand-glow
-удалены. Знак, сплэш, лоадер и favicon берут --accent активной
-темы, поэтому загрузочный экран и иконка в браузере всегда в цвет
-приложения, а не в вечный неон._launcher-иконка Android статична
-по природе — она сделана нейтральной и тонируется системными
-тематическими иконками (см. native-res/drawable).
+СТАЛО: СТАНДАРТ — фиксированные разумные px, объявленные РОВНО
+ОДИН РАЗ. Плотность — один множитель --ds:
+  compact      --ds: .88
+  standard     --ds: 1     (дефолт и auto на обычном экране)
+  comfortable  --ds: 1.12
+  auto         --ds: .88 на узком/низком экране, иначе 1
+Каждый размер = calc(база * var(--ds)). Новую ступень плотности
+добавляют одной строкой, а не тридцатью.
+
+ПРОПОРЦИИ ВЫРОВНЕНЫ (раньшеwere несогласованы):
+· арт: cover-s 36 < cover 48 < cover-l 64 (было cover≈cover-l);
+· строка 64 = обложка 48 + 2×8 воздуха; health-строка ВЫВОДИТСЯ
+  из row-h, а не живёт отдельным числом;
+· pulse-dot 24 (было 30–40 — индикатор занимал место обложки);
+· иконки 12/16/20 — одна лестница вместо разрозненных 10/12/14/22;
+· тач-цели имеют ПОЛ доступности через max(): compact не опускает
+  основной контрол ниже 38px, вторичный ниже 28px.
+
+ТЕКУЧЕЕ осталось только там, где размер действительно зависит от
+вьюпорта: герой-обложка плеера и blur фона. Компонентная метрика
+больше не «дышит» от ширины окна.
+
+НОВЫЕ ТОКЕНЫ закрывают повторявшийся хардкод в компонентах:
+--icon-xs, --ctl-item-h (строки шторок/меню), --ctl-check,
+--ctl-thumb/--ctl-track (ползунки), --ctl-toggle-* (тумблер),
+--ctl-grip-* (ручка шторки), --avatar-s/-m, --art-s/-m/-l.
+
+Цвета, движение, safe-area и тиры [data-perf] не менялись.
 ============================================================ */
 :root {
-/* Типографика — текучая */
---fs-xs: clamp(10px, 2.6vw, 11px);
---fs-s: clamp(11.5px, 3vw, 13px);
---fs-m: clamp(13px, 3.5vw, 15px);
---fs-l: clamp(15px, 4.2vw, 18px);
---fs-xl: clamp(17px, 5.2vw, 24px);
---fs-2xl: clamp(23px, 7.4vw, 32px);
+/* --- ПЛОТНОСТЬ: единственный множитель всей геометрии --- */
+--ds: 1;
+
+/* Типографика — одна лестница, шаг ~1.25 */
+--fs-xs: calc(11px * var(--ds));
+--fs-s: calc(12.5px * var(--ds));
+--fs-m: calc(14px * var(--ds));
+--fs-l: calc(16px * var(--ds));
+--fs-xl: calc(20px * var(--ds));
+--fs-2xl: calc(26px * var(--ds));
 --font-body: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 --font-display: 'Unbounded', 'Manrope', system-ui, sans-serif;
-/* Отступы */
---space-1: clamp(3px, 0.9vw, 4px);
---space-2: clamp(6px, 1.7vw, 8px);
---space-3: clamp(9px, 2.6vw, 12px);
---space-4: clamp(12px, 3.4vw, 16px);
---space-5: clamp(15px, 4.3vw, 20px);
---space-6: clamp(18px, 5.2vw, 24px);
---space-8: clamp(22px, 7vw, 32px);
---space-10: clamp(28px, 9vw, 40px);
+
+/* Отступы — шаг 4px */
+--space-1: calc(4px * var(--ds));
+--space-2: calc(8px * var(--ds));
+--space-3: calc(12px * var(--ds));
+--space-4: calc(16px * var(--ds));
+--space-5: calc(20px * var(--ds));
+--space-6: calc(24px * var(--ds));
+--space-8: calc(32px * var(--ds));
+--space-10: calc(40px * var(--ds));
+
+/* Боковой отступ страниц: половина шага сетки (владелец формулы здесь) */
+--page-gutter: calc(var(--space-4) / 2);
+--page-gutter-wide: calc(var(--space-6) / 2);
+
 /* Формы */
---radius-s: clamp(6px, 1.8vw, 8px);
---radius-m: clamp(9px, 2.6vw, 12px);
---radius-l: clamp(12px, 3.4vw, 16px);
---radius-xl: clamp(15px, 5vw, 24px);
-/* Контролы и метрики */
---tap: clamp(38px, 10.5vw, 44px);
---tap-s: clamp(31px, 8.6vw, 36px);
---field-h: clamp(40px, 11.5vw, 46px);
---cover: clamp(42px, 12vw, 52px);
---cover-s: clamp(34px, 10vw, 44px);
---cover-l: clamp(52px, 15vw, 64px);
---row-h: clamp(60px, 17vw, 76px);
---health-row-h: clamp(88px, 25vw, 108px);
---nav-h: clamp(52px, 15vw, 64px);
---mini-h: clamp(54px, 16vw, 64px);
---play-btn: clamp(54px, 17vw, 76px);
---ctrl-btn: clamp(40px, 12vw, 52px);
---wave-h: clamp(104px, 30vw, 150px);
---icon: clamp(18px, 5vw, 22px);
---icon-s: clamp(14px, 4vw, 16px);
-/* Живой индикатор: полный габарит эффекта в строке списка */
---pulse-dot: clamp(28px, 8.2vw, 36px);
-/* Плеер: обложка-герой и живой фон */
---player-cover: min(clamp(240px, 78vw, 360px), 42dvh);
+--radius-s: calc(8px * var(--ds));
+--radius-m: calc(10px * var(--ds));
+--radius-l: calc(14px * var(--ds));
+--radius-xl: calc(18px * var(--ds));
+
+/* Иконки: 12 / 16 / 20 — одна лестница на всё приложение */
+--icon-xs: calc(12px * var(--ds));
+--icon-s: calc(16px * var(--ds));
+--icon: calc(20px * var(--ds));
+--icon-row: var(--icon);
+
+/* Тач-цели. Пол доступности важнее компактности: max() не даёт
+утянуть основной контрол ниже 38px даже на самой плотной ступени. */
+--tap: max(38px, calc(40px * var(--ds)));
+--tap-s: max(28px, calc(32px * var(--ds)));
+--field-h: max(38px, calc(44px * var(--ds)));
+--row-ctl: var(--tap);
+--row-hit: calc(8px * var(--ds));
+
+/* Контролы: размеры, которые раньше были зашиты в компонентах */
+--ctl-item-h: calc(48px * var(--ds));      /* строка шторки/меню/списка выбора */
+--ctl-check: calc(22px * var(--ds));       /* чекбокс строки */
+--ctl-thumb: calc(16px * var(--ds));       /* бусина ползунка */
+--ctl-track: calc(6px * var(--ds));        /* дорожка ползунка */
+--ctl-toggle-w: calc(46px * var(--ds));
+--ctl-toggle-h: calc(26px * var(--ds));
+--ctl-toggle-knob: calc(20px * var(--ds));
+--ctl-toggle-inset: calc((var(--ctl-toggle-h) - var(--ctl-toggle-knob)) / 2 - 1px);
+--ctl-toggle-travel: calc(var(--ctl-toggle-w) - var(--ctl-toggle-knob) - 2 * var(--ctl-toggle-inset) - 2px);
+--ctl-grip-w: calc(44px * var(--ds));      /* ручка bottom-sheet */
+--ctl-grip-h: calc(4px * var(--ds));
+
+/* Арт: строгая иерархия размеров */
+--cover-s: calc(36px * var(--ds));         /* мини-плеер, поиск, health */
+--cover: calc(48px * var(--ds));           /* канон строки трека */
+--cover-l: calc(64px * var(--ds));         /* карточка коллекции, превью формы */
+--avatar-s: calc(24px * var(--ds));        /* аватар чипа */
+--avatar-m: calc(32px * var(--ds));        /* аватар подсказки */
+--art-s: calc(64px * var(--ds));           /* мелкий арт: кольцо, пустая шторка */
+--art-m: calc(88px * var(--ds));           /* арт пустого состояния */
+--art-l: calc(140px * var(--ds));          /* обложка в «Подробнее» */
+
+/* Строки */
+--row-h: calc(64px * var(--ds));
+--row-gap: calc(10px * var(--ds));
+--health-row-h: calc(var(--row-h) + 24px * var(--ds));
+--fs-row-title: calc(15px * var(--ds));
+--fs-row-sub: calc(12.5px * var(--ds));
+/* Живой индикатор: полный габарит эффекта, а не размер обложки */
+--pulse-dot: calc(24px * var(--ds));
+
+/* Оболочка и транспорт */
+--nav-h: calc(56px * var(--ds));
+--mini-h: calc(60px * var(--ds));
+--play-btn: calc(64px * var(--ds));
+--ctrl-btn: calc(44px * var(--ds));
+--wave-h: calc(128px * var(--ds));
+
+/* Плеер: герой действительно зависит от вьюпорта — оставлен текучим */
+--player-cover: calc(min(clamp(220px, 72vw, 340px), 40dvh) * var(--ds));
 --player-blur: clamp(26px, 8vw, 40px);
 --player-backdrop-opacity: 0.6;
 --player-dim: 0.45;
+
 /* Движение */
 --motion-fast: 140ms; --motion-med: 240ms; --motion-slow: 420ms;
 --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+
 /* Семантические цвета — дефолт = тёмная палитра Onyx Adaptive.
 Скин переопределяет их селектором [data-theme][data-mode]. */
 --bg: #0A0A0B; --surface-1: #131316; --surface-2: #1A1A1F; --surface-3: #232329;
@@ -87,47 +152,17 @@ Onyx Green работает ровно как раньше.
 --shadow-2: 0 12px 40px rgba(0,0,0,0.55); --glow-accent: 0 0 24px var(--accent-glow);
 --track-fill: var(--surface-3); color-scheme: dark;
 }
-/* --- Плотность: компактная --- */
-[data-density="compact"] {
---fs-xs: 10px; --fs-s: 11px; --fs-m: 12.5px; --fs-l: 14px; --fs-xl: 16px; --fs-2xl: 21px;
---space-1: 3px; --space-2: 5px; --space-3: 8px; --space-4: 10px; --space-5: 13px; --space-6: 16px; --space-8: 20px; --space-10: 26px;
---radius-s: 6px; --radius-m: 8px; --radius-l: 11px; --radius-xl: 14px;
---tap: 36px; --tap-s: 30px; --field-h: 38px;
---cover: 40px; --cover-s: 34px; --cover-l: 50px;
---row-h: 56px; --health-row-h: 86px; --nav-h: 50px; --mini-h: 52px;
---play-btn: 54px; --ctrl-btn: 38px; --wave-h: 104px;
---icon: 18px; --icon-s: 14px;
---pulse-dot: 28px;
---player-cover: min(300px, 36dvh); --player-blur: 26px;
-}
-/* --- Плотность: просторная --- */
-[data-density="comfortable"] {
---fs-xs: 11px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: 24px; --fs-2xl: 32px;
---space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
---radius-s: 8px; --radius-m: 12px; --radius-l: 16px; --radius-xl: 24px;
---tap: 44px; --tap-s: 36px; --field-h: 46px;
---cover: 52px; --cover-s: 44px; --cover-l: 64px;
---row-h: 76px; --health-row-h: 108px; --nav-h: 64px; --mini-h: 64px;
---play-btn: 76px; --ctrl-btn: 52px; --wave-h: 150px;
---icon: 22px; --icon-s: 16px;
---pulse-dot: 36px;
---player-cover: min(360px, 44dvh); --player-blur: 40px;
-}
-/* --- Авто: узкие/низкие экраны получают компактную ступень --- */
+
+/* --- Плотность: меняем ТОЛЬКО множитель --- */
+[data-density="compact"] { --ds: 0.88; }
+[data-density="comfortable"] { --ds: 1.12; }
+
+/* Авто: обычная ступень, на узком/низком экране — компактная.
+Раньше здесь стояла третья полная копия всех токенов. */
 @media (max-width: 380px), (max-height: 680px) {
-[data-density="auto"] {
---fs-xs: 10px; --fs-s: 11px; --fs-m: 12.5px; --fs-l: 14px; --fs-xl: 16px; --fs-2xl: 21px;
---space-1: 3px; --space-2: 5px; --space-3: 8px; --space-4: 10px; --space-5: 13px; --space-6: 16px; --space-8: 20px; --space-10: 26px;
---radius-s: 6px; --radius-m: 8px; --radius-l: 11px; --radius-xl: 14px;
---tap: 36px; --tap-s: 30px; --field-h: 38px;
---cover: 40px; --cover-s: 34px; --cover-l: 50px;
---row-h: 56px; --health-row-h: 86px; --nav-h: 50px; --mini-h: 52px;
---play-btn: 54px; --ctrl-btn: 38px; --wave-h: 104px;
---icon: 18px; --icon-s: 14px;
---pulse-dot: 28px;
---player-cover: min(300px, 36dvh); --player-blur: 26px;
+[data-density="auto"] { --ds: 0.88; }
 }
-}
+
 /* --- Производительность: экономный тир ---
 Фон приходит уже размытым (pre-baked), фильтры не нужны.
 Анимации короче, тени дешевле, свечения приглушены. */

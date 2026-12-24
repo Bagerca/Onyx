@@ -13,15 +13,18 @@ ui.colMode (альбомы/исполнители) + сортировка про
 Сиды перемешивания (ui.sortSeed / colSortSeed / artistSortSeed):
 «Вперемешку» — детерминированная перестановка, сид меняется
 ТОЛЬКО по явному тапу пользователя.
-
-НОВОЕ: ПРЕЕМСТВЕННОСТЬ id. replaceTrack — единственная точка,
+НОВОЕ: ui.queuePick = {active, ids} — режим массового выбора
+треков для очереди. Писатель один: services/queueSelection.js;
+читатели: строки списков (renderRow), панель выбора и вьюхи
+(подписка на ui с селектором). В персист не попадает — режим
+живёт только в текущей сессии.
+ПРЕЕМСТВЕННОСТЬ id. replaceTrack — единственная точка,
 где id трека реально меняется (через неё идут редактор, триммер
 и массовая нормализация). Здесь же oldId → newId запоминается в
 utils/trackLineage.js: записи истории браузера править нельзя,
 поэтому устаревший маршрут #/track/:id доводится до живого трека
 на этапе резолва (utils/resolveTrack.js). Без этого Back после
 переименования показывал пустой экран вместо страницы трека.
-
 ОСНОВНАЯ ТЕМА — Onyx Adaptive (id из themes.js). Резолв темы
 живёт в инлайн-бутстрапе index.html (до первой покраски) и
 публикуется в window.__ONYX_BOOT_THEME__; Store его читает.
@@ -34,14 +37,15 @@ import { rememberRename } from './utils/trackLineage.js';
 
 const LS_SETTINGS = 'onyx.settings', LS_RESUME = 'onyx.resume';
 function loadLS(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
+
 const savedSettings = loadLS(LS_SETTINGS, {});
 
 /* Результат до-покрасочного резолва (index.html). Единственный
-источник правила «прежний дефолт → адаптивная». */
+   источник правила «прежний дефолт → адаптивная». */
 const bootTheme = (typeof window !== 'undefined' && window.__ONYX_BOOT_THEME__) || null;
 const startTheme = (bootTheme && bootTheme.theme) || savedSettings.theme || ADAPTIVE_THEME_ID;
 if (bootTheme && bootTheme.migrated) {
-console.log('[Store] тема по умолчанию →', startTheme, '(прежний дефолт не был выбран явно)');
+  console.log('[Store] тема по умолчанию →', startTheme, '(прежний дефолт не был выбран явно)');
 }
 
 const state = {
@@ -64,7 +68,9 @@ const state = {
     colMode: 'albums',
     colSearch: '', colSort: 'created', colSortDir: 'desc', colSortSeed: 0,
     artistSort: 'tracks', artistSortDir: 'desc', artistSortSeed: 0,
-    healthFilter: 'issues', healthSearch: '', healthSort: 'issues', healthSortDir: 'desc'
+    healthFilter: 'issues', healthSearch: '', healthSort: 'issues', healthSortDir: 'desc',
+    /* Режим массового выбора треков для очереди (queueSelection). */
+    queuePick: { active: false, ids: [] }
   }
 };
 
@@ -182,16 +188,19 @@ export function replaceTrack(oldId, next) {
   if (!found) return;
   state.library = { ...state.library, tracks };
   reindex();
+
   const p = state.player;
   const queue = (p.queue || []).map(id => id === oldId ? next.id : id);
   const currentId = p.currentId === oldId ? next.id : p.currentId;
   state.player = { ...state.player, queue, currentId };
+
   /* Историю браузера править нельзя — запоминаем преемника, чтобы
      устаревший #/track/:id (Back после rename) резолвился в этот трек. */
   if (oldId !== next.id) {
     try { rememberRename(oldId, next.id); }
     catch (e) { console.warn('[Store] преемственность id:', e && e.message); }
   }
+
   scheduleNotify();
   schedulePos();
 }
@@ -216,14 +225,12 @@ export function setEqualizer(patch) { set('equalizer', patch); }
 export function findTrack(id) { return trackIndex.get(id) || null; }
 
 export function setCollections(list) { state.collections = list.slice(); scheduleNotify(); }
-
 export function upsertCollection(col) {
   const i = state.collections.findIndex(c => c.id === col.id);
   const next = state.collections.slice();
   if (i >= 0) next[i] = col; else next.push(col);
   state.collections = next; scheduleNotify();
 }
-
 export function removeCollection(id) { state.collections = state.collections.filter(c => c.id !== id); scheduleNotify(); }
 export function findCollection(id) { return state.collections.find(c => c.id === id) || null; }
 

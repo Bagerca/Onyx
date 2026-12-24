@@ -54,6 +54,12 @@ text-shadow, помещающаяся в межстрочный интервал
 числа профилей (.col-duo-badge). Обёртка duo — position:relative
 и overflow:visible, иначе поворот задней пластины резался бы
 overflow:hidden одиночной обложки. Все размеры — токены.
+ИЗМЕНЕНО (ЯЧЕЙКА ТРЕКА v2): ряд наследует новую метрику канона
+(--row-h/--cover/--row-gap/--fs-row-*), поэтому ручка порядка
+подогнана под него: высота = --row-ctl (та же тач-цель, что у
+«⋯»), иконка = --icon-row, появился фон на ховере. Номер берёт
+шрифт строки. Мелкая иконка-«сирота» в высоком ряду больше не
+висит в пустоте.
 ============================================================ */
 .col-modes {
 --col-switch-gap: clamp(8px, 1.2vw, 14px);
@@ -188,16 +194,19 @@ border-radius: var(--radius-s); padding: 4px 9px; font-variant-numeric: tabular-
 [data-perf="low"] .col-hero-actions .btn.is-playing { box-shadow: var(--glow-accent); }
 .col-list { position: relative; z-index: 1; }
 .col-detail .empty { position: relative; z-index: 1; }
-/* --- Строка альбома И профиля: ручка порядка + номер --- */
-.col-row .col-handle { color: var(--text-3); display: flex; align-items: center; flex: none; cursor: grab;
-transition: color var(--motion-fast) var(--ease); }
-.col-row .col-handle svg { width: var(--icon-s); height: var(--icon-s); }
-.col-row:hover .col-handle { color: var(--text-2); }
-.col-row.is-dragging .col-handle { cursor: grabbing; color: var(--accent); }
+/* --- Строка альбома И профиля: ручка порядка + номер ---
+Ручка = тач-цель строки (--row-ctl), как «⋯»: высокий ряд больше
+не оставляет мелкую иконку висеть в пустоте. */
+.col-row .col-handle { color: var(--text-3); display: flex; align-items: center; justify-content: center; flex: none;
+width: var(--tap-s); height: var(--row-ctl); border-radius: var(--radius-s); cursor: grab;
+transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease); }
+.col-row .col-handle svg { width: var(--icon-row); height: var(--icon-row); }
+.col-row:hover .col-handle { color: var(--text-2); background: var(--surface-2); }
+.col-row.is-dragging .col-handle { cursor: grabbing; color: var(--accent); background: var(--accent-soft); }
 /* Слот номера совпадает по ширине с габаритом живого индикатора:
 номер ↔ точка не сдвигают строку, эффект не режется слотом. */
 .col-num { width: var(--pulse-dot); flex: none; display: flex; align-items: center; justify-content: center; text-align: center;
-font-size: var(--fs-s); color: var(--text-3); font-variant-numeric: tabular-nums; }
+font-size: var(--fs-row-sub); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .col-row.is-current .col-num { color: var(--accent); }
 .col-row.is-dragging { opacity: 0.4; }
 .col-row.is-dragover { background: var(--accent-soft); box-shadow: inset 0 2px 0 var(--accent); }

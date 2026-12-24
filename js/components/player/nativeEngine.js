@@ -1,17 +1,13 @@
 // js/components/player/nativeEngine.js
 /* ============================================================
 ONYX · Нативный движок OnyxPlayer (Media3/ExoPlayer).
-Дословный перенос makeOnyx() из components/player.js.
 Контракт движка прежний: name/queueMode/setQueue/seekToIndex/
 updateQueue/play/pause/seek/volume/next/prev/setShuffle/setRepeat/
 setArtwork/setVisualizer/stop/markVisualizerAsked.
-Хуки фасада:
-· onTrack(e)          — Store + подготовка + публикация метаданных;
-· onPlayRequested()   — синк спектра после запроса уведомлений.
-События state/position/ended/error/fft обслуживаются здесь же
-(чистые записи в Store / visualizer / тост) — как в прежнем коде.
-vizAsked/markVisualizerAsked сохранены как есть (вызываются
-оркестратором из syncVisualizer).
+ИЗМЕНЕНО (новая модель очереди): событие 'ended' теперь зовёт
+хук onEnded() фасада. Раньше натив только гасил playing — очередь
+Media3 заканчивалась и воспроизведение молча останавливалось,
+поэтому автопродолжение из источника не срабатывало в APK.
 ============================================================ */
 import store from '../../store.js';
 import visualizer from '../../services/visualizerService.js';
@@ -22,10 +18,10 @@ import { t } from '../../utils/strings.js';
 const P = () => store.get().player;
 
 /**
- * @param {{onTrack?:Function, onPlayRequested?:Function}} hooks
+ * @param {{onTrack?:Function, onPlayRequested?:Function, onEnded?:Function}} hooks
  * @returns {Object|null} null — плагин недоступен (fallback на HTML5)
  */
-export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () => {} } = {}) {
+export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () => {}, onEnded = () => {} } = {}) {
   const OP = capPlugin('OnyxPlayer');
   if (!OP || typeof OP.setQueue !== 'function') return null;
 
@@ -37,7 +33,11 @@ export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () =>
   });
   bind('state', e => store.setPlayer({ playing: !!e.playing }));
   bind('position', e => store.setPosition(e.position || 0, e.duration || 0));
-  bind('ended', () => { store.setPlayer({ playing: false }); console.log('[Player] очередь завершена (native)'); });
+  bind('ended', () => {
+    store.setPlayer({ playing: false });
+    console.log('[Player] очередь завершена (native)');
+    try { onEnded(); } catch (err) { console.error('[Player] onEnded', err); }
+  });
   bind('error', e => {
     console.error('[Player] native error', e && e.message);
     toast(t('player.loadError'), 'error');

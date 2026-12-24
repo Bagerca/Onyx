@@ -7,28 +7,31 @@ ONYX · Профиль исполнителя (#/artists/:key) — ОРКЕСТ�
 ИЗМЕНЕНО (декомпозиция): файл был ~600 строк и держал ~20
 обязанностей. Теперь он только собирает модули и владеет
 состоянием экрана:
-  artist/dom.js         разметка + refs (классы 1:1)
-  artist/hero.js        лейбл, имя, роли, алиасы, чипы
-  artist/avatar.js      аватар героя + копирование имени файла
-  artist/avatars.js     шторка «Аватары профилей» (объединённые)
-  artist/menus.js       состав меню строки и шапки
-  components/screenAccent.js   общий контроллер акцента (был свой)
-  collections/playToggle.js    общая кнопка «Слушать/Пауза»
-  services/artistAvatarService.resolveGroup  общий перебор имён
+artist/dom.js         разметка + refs (классы 1:1)
+artist/hero.js        лейбл, имя, роли, алиасы, чипы
+artist/avatar.js      аватар героя + копирование имени файла
+artist/avatars.js     шторка «Аватары профилей» (объединённые)
+artist/menus.js       состав меню строки и шапки
+components/screenAccent.js   общий контроллер акцента (был свой)
+collections/playToggle.js    общая кнопка «Слушать/Пауза»
+services/artistAvatarService.resolveGroup  общий перебор имён
 Здесь остались: guard «профиль не найден», отображаемый порядок
-(displayed — единственный источник для очереди, меню, drag и
-locate), виртуальный список, обложки, перестановка, locate-
-провайдер, подписки, навигация после merge и cleanup.
+(displayed — единственный источник для меню, drag и locate),
+виртуальный список, обложки, перестановка, locate-провайдер,
+подписки, навигация после merge и cleanup.
+ИЗМЕНЕНО (ОЧЕРЕДЬ = ТОЛЬКО РУЧНОЕ): тап по строке запускает трек
+через player.playTrack с источником профиля — очередь не
+наполняется; продолжение после ручной очереди идёт в порядке
+этого экрана (artistTracks = displayed).
+НОВОЕ (МАССОВЫЙ ВЫБОР): pick-слот строк + панель selectionBar
+(источник — этот профиль). Состояние выбора в Store, отметки
+переживают навигацию и скролл; vlist.update() — только на
+вход/выход режима.
 ПОВЕДЕНИЕ НЕ МЕНЯЛОСЬ:
-· очередь запускается В ПОРЯДКЕ ЭКРАНА;
 · ручной порядок грузится по каноническому ключу группы;
 · акцент — от аватара (приоритет) иначе от обложки трека;
 · событие 'onyx:artists-changed' перерисовывает экран;
 · после смены канонического ключа — replace-навигация на него.
-НОВОЕ: единый обработчик manageAvatars передаётся и в аватар
-(тап по обложке), и в меню шапки — шторка одна на оба входа.
-После пересканирования из шторки экран перерисуется сам:
-fileService.rescan → store.setTracks → подписка un1.
 ИЗМЕНЕНО (партия U1b-2): селектор обложки строки экранируется
 ОБЩИМ cssEscape из helpers (fallback для старых WebView).
 ============================================================ */
@@ -37,9 +40,11 @@ import router from '../../router.js';
 import player from '../../components/player.js';
 import collectionService from '../../services/collectionService.js';
 import locateService from '../../services/locateService.js';
+import queueSelection from '../../services/queueSelection.js';
 import VirtualList from '../../components/virtualList.js';
 import { collectionRow } from '../../components/trackCard.js';
 import { createTrackList } from '../../components/trackList.js';
+import { createSelectionBar } from '../../components/selectionBar.js';
 import { createCoverLoader } from '../../components/coverLoader.js';
 import { createBackdropLayers } from '../../components/backdropLayers.js';
 import { createScreenAccent } from '../../components/screenAccent.js';
@@ -75,13 +80,13 @@ export function mountArtist(outlet, key) {
   }
 
   let alive = true;
-  /* Отображаемый порядок — единственный источник для очереди,
-     меню строки, перетаскивания и поиска играющего трека. */
+  /* Отображаемый порядок — единственный источник для меню строки,
+     перетаскивания и поиска играющего трека. */
   let displayed = [];
   const { el: view, refs } = buildArtistDom();
   outlet.appendChild(view);
-
   const displayedIds = () => displayed.map(tr => tr.id);
+
   /* playCollectionTracks ждёт объект с trackIds — подменяем порядок. */
   const playOrder = () => {
     const g = group();
@@ -138,6 +143,9 @@ export function mountArtist(outlet, key) {
     },
   });
 
+  /* pick-слот строки: живое состояние выбора (скролл не теряет отметки). */
+  const pickFor = tid => (queueSelection.isActive() ? { selected: queueSelection.has(tid) } : null);
+
   const vlist = new VirtualList(refs.list, (tr, i) => {
     const p = store.get().player;
     return collectionRow(tr, {
@@ -146,6 +154,7 @@ export function mountArtist(outlet, key) {
       current: p.currentId === tr.id,
       playing: p.playing,
       showAlbum: true,   // у артиста треки с разных пластинок
+      pick: pickFor(tr.id),
     });
   }, { keyOf: tr => tr.id });
   vlist.onPaint = items => covers.load(items);
@@ -158,7 +167,6 @@ export function mountArtist(outlet, key) {
     render();
   }
   const rowOrder = createRowOrder(refs.list, { onReorder: applyOrder });
-
   async function moveRow(i, dir) {
     const to = i + dir;
     if (to < 0 || to >= displayed.length) return;
@@ -171,8 +179,8 @@ export function mountArtist(outlet, key) {
     moreSel: '[data-rmore]',
     onActivate: tid => {
       if (!tid) return;
-      const ids = displayedIds();
-      if (ids.length) player.setQueue(ids, tid);
+      const g = group();
+      if (g) player.playTrack(tid, { autoplay: true, source: { kind: 'artist', key: g.key, name: g.name || '' } });
     },
     onMore: btn => {
       const i = Number(btn.dataset.rmore);
@@ -183,6 +191,11 @@ export function mountArtist(outlet, key) {
       mode: 'slot',
       slotSel: '[data-num]',
       numberOf: row => String(Number(row.dataset.idx) + 1),
+    },
+    pick: {
+      isActive: queueSelection.isActive,
+      has: queueSelection.has,
+      onToggle: queueSelection.toggle,
     },
     onCoverError: tid => {
       const tr = store.findTrack(tid);
@@ -197,6 +210,20 @@ export function mountArtist(outlet, key) {
     const g = group();
     return g ? g.trackIds : [];
   } });
+
+  /* ---------- панель массового выбора (источник — этот профиль) ---------- */
+  const bar = createSelectionBar({
+    root: view,
+    getSource: () => {
+      const g = group();
+      return g ? { kind: 'artist', key: g.key, name: g.name || '' } : null;
+    },
+    onModeChange: active => {
+      view.classList.toggle('is-picking', active);
+      vlist.update();
+      list.refresh();
+    },
+  });
 
   /* ---------- отрисовка экрана ---------- */
   function render() {
@@ -306,6 +333,7 @@ export function mountArtist(outlet, key) {
     refs.play.removeEventListener('click', onPlay);
     refs.shuffle.removeEventListener('click', onShuffle);
     refs.menu.removeEventListener('click', onMenu);
+    bar.destroy();
     rowOrder.destroy();
     list.destroy();
     vlist.destroy();
