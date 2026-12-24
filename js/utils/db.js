@@ -9,6 +9,17 @@ ONYX · IndexedDB v4.
 навсегда. Добавлены delete/deleteMany (+ delMany одной
 транзакцией), delete у profiles/loudness для точечной
 инвалидации, deleteMany у tracks.
+ИЗМЕНЕНО (ФИКС «вечный сплэш на втором запуске»):
+· tx() получил onabort → reject. Abort транзакции без error
+  (например, явный abort) раньше оставлял Promise навечно
+  pending — тихое зависание записи; все вызовы tx уже обёрнуты
+  в try/catch, отказ теперь логируется, а не висит.
+· evictByTs: та же защита onabort у курсорной транзакции.
+· init(): onblocked → warn. Открытие той же версии не блокируется,
+  но если соединение держит старую вкладку/процесс — это видно
+  в logcat. Таймаута open НАМЕРЕННО нет: агрессивный fallback
+  в память показал бы пустую библиотеку и потерял бы записи;
+  симптом вечного сплэша закрывает watchdog в app.js.
 ============================================================ */
 const NAME = 'onyx', VER = 4;
 let db = null;
@@ -24,6 +35,8 @@ function tx(store, mode, fn) {
     const out = fn(t.objectStore(store));
     t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
     t.onerror = () => rej(t.error);
+    /* Abort без error раньше оставлял Promise навечно pending. */
+    t.onabort = () => rej(t.error || new Error('tx aborted: ' + store));
   });
 }
 
@@ -43,6 +56,7 @@ export async function init() {
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
+      r.onblocked = () => console.warn('[DB] IndexedDB заблокирована другим соединением (onblocked) — жду освобождения');
     });
     console.log('[DB] IndexedDB готова (v4)');
   } catch (e) { db = null; console.warn('[DB] IndexedDB недоступна, fallback в память', e); }
@@ -108,7 +122,9 @@ async function evictByTs(store, max) {
         const c = e.target.result;
         if (c && toDelete > 0) { c.delete(); toDelete--; c.continue(); }
       };
-      t.oncomplete = res; t.onerror = () => rej(t.error);
+      t.oncomplete = res;
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('evict aborted: ' + store));
     });
     console.log(`[DB] evict ${store}: удалено ${n - max}`);
   } catch (e) { console.warn('[DB] evict', store, e); }

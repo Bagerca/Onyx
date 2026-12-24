@@ -3,7 +3,7 @@
 ONYX · Коллекции-альбомы: персистентное ядро (CRUD + порядок).
 Выделено из services/collectionService.js (20 КБ, 6 обязанностей
 в одном файле). Здесь только то, что пишет/читает db.collections
- и Store:
+и Store:
 · init — загрузка снимка +groups объединения (mergeService.load);
 · create/update/remove/restore, addTracks/removeTracks;
 · move/reorder — ручной порядок треков альбома;
@@ -12,8 +12,18 @@ ONYX · Коллекции-альбомы: персистентное ядро (
 Обложки/фон, импорт по тегам, индекс исполнителей и порядок
 треков профиля живут в соседних модулях и зовут отсюда только
 list/get/update/totals — обратных зависимостей нет (без циклов).
-ПОВЕДЕНИЕ НЕ МЕНЯЛОСЬ: сигнатуры, порядок полей, union-дедуп
-треков, таймстампы и логи те же.
+ИЗМЕНЕНО (ФИКС «вечный сплэш на втором запуске, SD-карта»):
+init больше НЕ await-ит mergeService.load(). Тот ждёт
+fileService.ready() и читает onyx-artists.json через SAF — на
+SD-карте DocumentsProvider может отвечать десятки секунд или
+зависнуть навсегда, а зависший await держал ВЕСЬ boot и сплэш.
+Теперь группы грузятся фоном: индекс исполнителей строится и без
+них, а по завершении load() шлёт 'onyx:artists-changed' —
+artistIndex сбрасывает кэш, вьюхи перерисовываются сами.
+mergeDialog/avatars зовут load() сами (идемпотентен). Локальная
+загрузка коллекций из IndexedDB (быстрая) осталась awaited.
+Остальное поведение НЕ МЕНЯЛОСЬ: сигнатуры, порядок полей,
+union-дедуп треков, таймстампы и логи те же.
 ============================================================ */
 import db from '../../utils/db.js';
 import store from '../../store.js';
@@ -21,12 +31,14 @@ import { uid } from '../../utils/helpers.js';
 import mergeService from '../artistMergeService.js';
 
 export async function init() {
-  try { await mergeService.load(); }
-  catch (e) { console.warn('[Collections] группы объединения не загружены:', e && e.message); }
+  /* Фон, не критический путь boot: SAF-сайдкар с SD-карты может
+     молчать вечно — сплэш и библиотека не должны от него зависеть. */
+  mergeService.load()
+    .catch(e => console.warn('[Collections] группы объединения не загружены:', e && e.message));
   const rows = await db.collections.getAll();
   rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   store.setCollections(rows);
-  console.log(`[Collections] загружено: ${rows.length}`);
+  console.log(`[Collections] загружено: ${rows.length} · группы профилей грузятся фоном`);
 }
 
 export function list() { return store.get().collections; }

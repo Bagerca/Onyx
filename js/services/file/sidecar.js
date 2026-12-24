@@ -5,17 +5,27 @@ ONYX · Файловый сервис · ТЕКСТОВЫЕ САЙДКАРЫ В 
 Один механизм для onyx-colors.json (trackColorService) и
 onyx-artists.json (artistMergeService):
 · native — чтение одним listFiles по КОРНЮ (без рекурсии) +
-  readFile; запись через share.saveToFolder (createFile:
-  findFile → create → перезапись "wt"). Kotlin-плагины НЕ меняются;
+readFile; запись через share.saveToFolder (createFile:
+findFile → create → перезапись "wt"). Kotlin-плагины НЕ меняются;
 · web — getFileHandle / createWritable({keepExistingData:false}):
-  усечение вместо removeEntry (не теряем данные при частичном сбое);
-  устаревший хэндл лечится повторной попыткой со свежим lookup
-  (чтение — 1 повтор, запись — 2 попытки);
+усечение вместо removeEntry (не теряем данные при частичном сбое);
+устаревший хэндл лечится повторной попыткой со свежим lookup
+(чтение — 1 повтор, запись — 2 попытки);
 · readWebText: NotFoundError → null ПЕРЕД stale-проверкой —
-  «файла нет» не должно превращаться в ошибку доступа;
+«файла нет» не должно превращаться в ошибку доступа;
 · нет доступа (inputPick без dirHandle, отозванные права,
-  FilePicker без дерева) → Error.code = 'noFolderAccess'
-  (контракт, по которому ветвятся trackColor/artistMerge).
+FilePicker без дерева) → Error.code = 'noFolderAccess'
+(контракт, по которому ветвятся trackColor/artistMerge).
+ИЗМЕНЕНО (ФИКС «вечный сплэш на втором запуске, SD-карта»):
+nativeReadText получил ТАЙМАУТ на каждый вызов моста
+(NATIVE_READ_TIMEOUT_MS). contentResolver.query/openInputStream
+у зависшего DocumentsProvider (SD-карта, облачный провайдер,
+процесс провайдера после перезагрузки) блокирует Kotlin-поток
+НАВСЕГДА — Promise не сеттлился, и чтение сайдкара держало boot.
+Теперь отказ по таймауту = noFolderAccess('timeout: …') →
+существующий catch в loadAll → kv-зеркало + само-лечение позже.
+Поздний ответ моста игнорируется (обработчики навешаны сразу —
+unhandledrejection не возникает). ЗАПИСЬ сайдкаров не тронута.
 Реестр картинок, scanSkipped и статистика обхода НЕ трогаются.
 Состояние только через S (state.js); доступ ждём через access.ready().
 ============================================================ */
@@ -27,6 +37,23 @@ import { saveToFolder } from './share.js';
 import store from '../../store.js';
 import { capPlugin } from '../../utils/helpers.js';
 import { b64ToBytes } from '../../utils/bytes.js';
+
+/* Таймаут одного вызова моста при чтении сайдкара. */
+const NATIVE_READ_TIMEOUT_MS = 10000;
+
+/** Зависший DocumentsProvider не держит чтение вечно: отказ по таймауту. */
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      console.warn('[FS] сайдкар: ' + label + ' не ответил за ' + ms + ' мс — отказываю (noFolderAccess)');
+      reject(noAccess('timeout: ' + label));
+    }, ms);
+    promise.then(
+      v => { clearTimeout(timer); resolve(v); },
+      e => { clearTimeout(timer); reject(e); }
+    );
+  });
+}
 
 async function readWebText(name) {
   try {
@@ -78,12 +105,13 @@ async function nativeReadText(name) {
     throw noAccess('saf unavailable');
   }
   /* Один listFiles по КОРНЮ дерева, без рекурсии: сайдкары лежат рядом
-     с музыкой, полный обход папки ради одного JSON не нужен. */
-  const res = await SS.listFiles({ uri: S.safTree });
+     с музыкой, полный обход папки ради одного JSON не нужен.
+     Таймаут: провайдер SD-карты может зависнуть навсегда. */
+  const res = await withTimeout(SS.listFiles({ uri: S.safTree }), NATIVE_READ_TIMEOUT_MS, 'listFiles');
   const want = String(name).toLowerCase();
   const entry = normFiles(res).find(f => !isDir(f) && String(f.name || '').toLowerCase() === want);
   if (!entry) return null;
-  const r = await SS.readFile({ uri: entry.uri });
+  const r = await withTimeout(SS.readFile({ uri: entry.uri }), NATIVE_READ_TIMEOUT_MS, 'readFile');
   if (!r || !r.data) return null;
   return new TextDecoder('utf-8').decode(b64ToBytes(r.data));
 }

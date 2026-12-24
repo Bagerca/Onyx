@@ -18,6 +18,21 @@ scan.found, иначе счётчик не двигался бы между пу
 ровно один — наш сплэш. Режим сплэша подтверждается по isNative()
 до первой покраски контента; снятие — через два кадра rAF, чтобы
 фейд не начинался раньше, чем отрисован список.
+ИЗМЕНЕНО (ФИКС «вечный сплэш на втором запуске, папка на SD-карте»).
+Сплэш снимался ТОЛЬКО в конце boot(): catch ловит отказы, но не
+ЗАВИСАНИЯ — любой await, который никогда не завершится, держал
+бренд-экран вечно. На втором запуске в IndexedDB уже есть
+source/safTree, и collectionService.init ждал mergeService.load →
+SAF-чтение сайдкара с SD-карты: DocumentsProvider может молчать
+бесконечно. Первый запуск работал, потому что источника ещё не было
+и SAF пропускался; сброс данных «лечил» тем же способом. Теперь:
+· WATCHDOG: через SPLASH_WATCHDOG_MS сплэш снимается принудительно,
+  что бы ни зависло; штатное снятие отменяет таймер;
+· ФАЗОВЫЕ ЛОГИ '[Onyx] boot · …': по logcat видно, на каком шаге
+  встало; watchdog печатает последнюю достигнутую фазу;
+· сам SAF-сайдкар убран с критического пути boot
+  (collections/crud.js — фоновая загрузка групп) и ограничен
+  таймаутом (file/sidecar.js), IndexedDB получил onblocked/onabort.
 ============================================================ */
 import store from './store.js';
 import router from './router.js';
@@ -56,6 +71,10 @@ const NAV = [
   ['settings', '/settings', 'settings']
 ];
 
+/* Watchdog сплэша: boot не имеет права держать бренд-экран вечно.
+   7 с — с запасом на большой индекс и медленный IndexedDB. */
+const SPLASH_WATCHDOG_MS = 7000;
+
 /* Длительность фейда сплэша = --motion-slow активного тира. */
 function splashFadeMs() {
   try {
@@ -67,7 +86,11 @@ function splashFadeMs() {
 }
 
 let splashDismissed = false;
+let splashWatchdog = 0;
+let bootPhase = 'старт';
+
 function dismissSplash() {
+  if (splashWatchdog) { clearTimeout(splashWatchdog); splashWatchdog = 0; }
   if (splashDismissed) return;
   splashDismissed = true;
   const splash = $('#splash');
@@ -83,15 +106,15 @@ function buildShell() {
   const shell = document.createElement('div');
   shell.className = 'shell';
   shell.innerHTML = `
-<i class="scanline hidden" data-scanline aria-hidden="true"></i>
-<main class="outlet" id="outlet"></main>
-${miniPlayerHtml()}
-<nav class="bottom-nav" aria-label="${esc(t('app.name'))}">
-${NAV.map(([k, path, ic]) => {
-  const label = esc(t('nav.' + k));
-  return `<button type="button" class="nav-item" data-nav="${path}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
-}).join('')}
-</nav>`;
+    <i class="scanline hidden" data-scanline aria-hidden="true"></i>
+    <main class="outlet" id="outlet"></main>
+    ${miniPlayerHtml()}
+    <nav class="bottom-nav" aria-label="${esc(t('app.name'))}">
+      ${NAV.map(([k, path, ic]) => {
+        const label = esc(t('nav.' + k));
+        return `<button type="button" class="nav-item" data-nav="${path}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
+      }).join('')}
+    </nav>`;
   app.appendChild(shell);
   return shell;
 }
@@ -166,13 +189,30 @@ function healUntagged() {
 }
 
 async function boot() {
+  const t0 = performance.now();
+  /* Фазовый лог: последняя напечатанная фаза = место зависания. */
+  const phase = name => {
+    bootPhase = name;
+    console.log('[Onyx] boot · ' + name + ' (+' + Math.round(performance.now() - t0) + ' мс)');
+  };
   console.log(`[Onyx] boot v${APP_VERSION}, native=${isNative()}`);
   try {
+    /* Гарантия снятия сплэша: даже если какой-то await ниже никогда
+       не завершится (зависший SAF-провайдер SD-карты, заблокированный
+       IndexedDB), бренд-экран уйдёт, а приложение дорисуется позже. */
+    splashWatchdog = setTimeout(() => {
+      splashWatchdog = 0;
+      console.warn('[Onyx] boot не завершён за ' + SPLASH_WATCHDOG_MS +
+        ' мс (последняя фаза: ' + bootPhase + ') — снимаю сплэш принудительно');
+      dismissSplash();
+    }, SPLASH_WATCHDOG_MS);
+
     perf.init();
     document.documentElement.dataset.splash = isNative() ? 'native' : 'web';
-
     const s = store.get().settings;
     applyTheme(s.theme, s.mode); applyDensity(s.density); setLocale(s.language);
+
+    phase('IndexedDB: открытие');
     await db.init();
 
     try {
@@ -183,21 +223,24 @@ async function boot() {
       }
     } catch (e) { console.warn('[Onyx] demo cleanup', e); }
 
+    phase('мост Capacitor');
     const nativeDiag = await initNativeBridge();
     if (isNative() && nativeDiag && nativeDiag.missingLocal && nativeDiag.missingLocal.length) {
       console.error('[Onyx] Нативные модули не найдены в APK:', nativeDiag.missingLocal.join(', '));
       toast('Нативные модули не загружены (' + nativeDiag.missingLocal.join(', ') + '). Переустановите APK из последнего релиза.', 'warning', 15000);
     }
-
     if (isNative()) {
       mediaSession.ensurePermission()
         .then(ok => console.log('[Onyx] уведомления:', ok ? 'разрешены' : 'не выданы'))
         .catch(e => console.warn('[Onyx] notifications permission', e));
     }
 
+    phase('индекс треков');
     const tracks = await db.tracks.getAll();
     const source = (await db.kv.get('source')) || null;
     store.setTracks(tracks, source);
+
+    phase('коллекции');
     await collectionService.init();
 
     const shell = buildShell();
@@ -206,10 +249,10 @@ async function boot() {
     wireNav(shell);
     window.addEventListener('onyx:route', e => syncNav(e.detail.path));
 
+    phase('файловый сервис');
     await fileService.init();
     fileService.restoreWeb();
     healUntagged();
-
     player.init();
     spectrum.init();
     equalizerService.init().catch(e => console.warn('[Onyx] equalizer init', e));
@@ -228,11 +271,11 @@ async function boot() {
     router.register('/equalizer', equalizerView.mount, t('eq.title'));
     router.register('/settings', settingsView.mount, t('settings.title'));
     router.setNotFound(notFoundView);
-
     if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/library');
+
+    phase('роутер');
     router.start($('#outlet', shell));
     syncNav(router.current());
-
     initBackButton().catch(e => console.warn('[Onyx] backButton init', e));
 
     let lastLang = s.language, lastTheme = s.theme, lastMode = s.mode, lastDensity = s.density;
@@ -254,10 +297,11 @@ async function boot() {
     window.addEventListener('offline', () => toast(t('toast.offline'), 'warning'));
 
     requestAnimationFrame(() => requestAnimationFrame(dismissSplash));
-
     window.__ONYX__ = { store, db, player, router, perf, version: APP_VERSION };
+    phase('готово · ' + tracks.length + ' треков');
   } catch (e) {
-    console.error('[Onyx] фатальная ошибка boot', e);
+    console.error('[Onyx] фатальная ошибка boot (фаза: ' + bootPhase + ')', e);
+    if (splashWatchdog) { clearTimeout(splashWatchdog); splashWatchdog = 0; }
     splashDismissed = true;
     const app = $('#app');
     app.innerHTML = '';
