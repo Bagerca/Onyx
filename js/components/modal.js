@@ -1,8 +1,18 @@
-/* ONYX · <dialog>-модалки (центрированы), bottom-sheet, confirm, тосты с action (undo). */
+// js/components/modal.js
+/* ============================================================
+ONYX · <dialog>-модалки (центрированы), bottom-sheet, confirm,
+тосты с action (undo).
+ИЗМЕНЕНО (УНИФИКАЦИЯ МЕНЮ ТРЕКА): sheetMenu поддерживает
+АДДИТИВНЫЙ флаг disabled у пункта — «Выше»/«Ниже» на краях
+списка остаются видимыми, но неактивными (стабильная высота
+меню, честная граница порядка). Нативный disabled блокирует
+клик и фокус; кожа — .sheet-item[disabled] в overlay.css.
+Клик пункта обёрнут в try/catch: ошибка действия не роняет
+шторку и видна в консоли. Остальное поведение 1:1.
+============================================================ */
 import { icon } from '../utils/icons.js';
 import { esc } from '../utils/helpers.js';
 import { t } from '../utils/strings.js';
-
 let toastBox = null;
 export function toast(msg, type = 'info', ms = 3200, action = null) {
   if (!toastBox) { toastBox = document.createElement('div'); toastBox.className = 'toasts'; toastBox.setAttribute('aria-live', 'polite'); document.body.appendChild(toastBox); }
@@ -24,12 +34,12 @@ export function openModal({ title, body, actions = [], sheet = false, wide = fal
   const dlg = document.createElement('dialog');
   dlg.className = 'modal' + (sheet ? ' sheet' : '') + (wide ? ' modal-wide' : '');
   dlg.innerHTML = `
-    <div class="modal-head">
-      <div class="modal-title">${esc(title)}</div>
-      <button class="icon-btn" data-close aria-label="${esc(t('common.close'))}">${icon('close')}</button>
-    </div>
-    <div class="modal-body"></div>
-    ${actions.length ? '<div class="modal-actions"></div>' : ''}`;
+<div class="modal-head">
+<div class="modal-title">${esc(title)}</div>
+<button class="icon-btn" data-close aria-label="${esc(t('common.close'))}">${icon('close')}</button>
+</div>
+<div class="modal-body"></div>
+${actions.length ? '<div class="modal-actions"></div>' : ''}`;
   const bodyEl = dlg.querySelector('.modal-body');
   if (typeof body === 'string') bodyEl.innerHTML = body; else if (body) bodyEl.appendChild(body);
   const close = () => { if (dlg.open) dlg.close(); };
@@ -65,16 +75,24 @@ export function sheetMenu({ title, items }) {
   const dlg = document.createElement('dialog');
   dlg.className = 'modal sheet';
   dlg.innerHTML = `
-    <div class="modal-head"><div class="modal-title">${esc(title)}</div>
-    <button class="icon-btn" data-close aria-label="${esc(t('common.close'))}">${icon('close')}</button></div>
-    <div class="sheet-list"></div>`;
+<div class="modal-head"><div class="modal-title">${esc(title)}</div>
+<button class="icon-btn" data-close aria-label="${esc(t('common.close'))}">${icon('close')}</button></div>
+<div class="sheet-list"></div>`;
   const list = dlg.querySelector('.sheet-list');
   const close = () => { if (dlg.open) dlg.close(); };
   items.forEach(it => {
     const b = document.createElement('button');
     b.className = 'sheet-item' + (it.danger ? ' danger' : '');
+    /* disabled: пункт видим, но неактивен (края списка порядка). */
+    if (it.disabled) b.disabled = true;
     b.innerHTML = `${icon(it.icon || 'chevronRight')}<span>${esc(it.label)}</span>`;
-    b.addEventListener('click', () => { close(); setTimeout(() => it.onClick && it.onClick(), 60); });
+    b.addEventListener('click', () => {
+      close();
+      setTimeout(() => {
+        try { it.onClick && it.onClick(); }
+        catch (e) { console.error('[Sheet] действие «' + it.label + '»', e); }
+      }, 60);
+    });
     list.appendChild(b);
   });
   dlg.querySelector('[data-close]').addEventListener('click', close);

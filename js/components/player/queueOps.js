@@ -1,111 +1,166 @@
 // js/components/player/queueOps.js
 /* ============================================================
-ONYX · Очередь = ТОЛЬКО ручные добавления (новая модель).
-ИЗМЕНЕНО: воспроизведение больше не наполняет очередь.
-· playNow(id, source) / setQueue(ids, startId, source) — сигнатуры
-  прежние, но теперь это «играть из источника»: трек запускается,
-  очередь НЕ трогается; порядок источника запоминается для
-  продолжения (queueContext);
-· addToQueue / addManyToQueue / playNext — единственные писатели
-  очереди (плюс правки из шторки);
-· ПОТРЕБЛЕНИЕ: заигравший трек уходит из очереди (consumeThrough),
-  иначе продолжение из источника пересобирало бы движок с той же
-  очередью и зацикливало её. При repeat=all потребление выключено —
-  движок крутит «current + очередь» по кругу;
-· ПРОДОЛЖЕНИЕ: когда очередь исчерпана, следующий трек берётся из
-  ИСТОЧНИКА последнего играющего (библиотека/альбом/артист/список)
-  и играется БЕЗ добавления в очередь;
-· notePlayback(id, src) — память источника per-track: явный src
-  перезаписывает, без src сохраняется прежний (тап по треку очереди
-  не теряет контекст его добавления).
-Список воспроизведения движка строит queueSync.playbackIds() —
-единственный владелец правила «current + очередь».
+ONYX · Очередь и навигация поверх ОДНОЙ последовательности.
+
+МОДЕЛЬ (окончательная):
+· контекст (player.context) — список, который слушают: библиотека в
+  порядке экрана / альбом / профиль / снимок порядка;
+· якорь (player.anchorId) — ПОЗИЦИЯ В СПИСКЕ: последний сыгранный
+  трек, который есть в контексте. Двигается за воспроизведением;
+· очередь (player.queue) — ручные добавления: играются сразу за
+  якорем и потребляются по мере проигрывания;
+· queueTrail — сыгранные треки ВНЕ контекста («в обход»): после них
+  воспроизведение возвращается в контекст за якорем.
+
+ИЗМЕНЕНО (ПРОДОЛЖЕНИЕ ПОСЛЕ ОЧЕРЕДИ — ГЛАВНЫЙ ФИКС):
+noteStart/noteTrack переносят якорь на ЛЮБОЙ сыгранный трек, который
+есть в контексте, — включая трек, добавленный в очередь из конца
+библиотеки. Прежде якорь оставался на месте запуска очереди, и после
+неё играл трек, следующий за СТАРЫМ якорем (то есть за треком, который
+был до очередного). Теперь: очередь закончилась → играет трек,
+расположенный ПОСЛЕ последнего сыгранного, и список продолжается
+оттуда. Возврат «назад» по списку тоже переносит якорь — навигация
+остаётся зеркальной.
+
+ПРАВИЛА ЗАПУСКА (noteStart):
+1) передан source → этот список СТАНОВИТСЯ контекстом, якорь = трек
+   (тап по строке библиотеки/альбома/профиля, «Слушать», shuffle);
+2) трек из очереди → очередь потребляется до него включительно;
+   есть в контексте → якорь переезжает на него, нет → «обход»;
+3) трек из контекста (в т.ч. «назад»/«далее» и тап в шторке) →
+   якорь переезжает на него, «обход» сбрасывается;
+4) уже сыгранный «обход» → позиция не меняется (возврат по нему);
+5) иначе (прямой deep-link / «Играть» в «Подробнее») → трек задаёт
+   новый контекст: библиотека, если он в ней, иначе одиночный список.
+
+НАВИГАЦИЯ (детерминированная, без «слепых» engine.next/prev):
+· «далее» = следующий элемент последовательности;
+· «назад» = ПРЕДЫДУЩИЙ ЭЛЕМЕНТ ПО ПОРЯДКУ (не история прослушивания);
+· repeat=all замораживает якорь и очередь (петля крутится целиком,
+  её порядок не меняется на ходу), окно движка циклическое.
+
+shuffle закодирован В ПОРЯДКЕ контекста (сид), поэтому «далее» и
+«назад» зеркальны, а фоновый автопереход идёт по тому же порядку.
 ============================================================ */
 import store from '../../store.js';
 import { toast } from '../modal.js';
 import { t } from '../../utils/strings.js';
-import * as queueContext from '../../services/queueContext.js';
+import * as qc from '../../services/queueContext.js';
 
 const P = () => store.get().player;
-const sources = () => P().queueSources || {};
+const TRAIL_CAP = 24;
 
 export function createQueueOps({ getEngine, playTrack, seek, queue }) {
-  /* Последний использованный источник — фолбэк для прямых запусков. */
-  let lastSource = { ...queueContext.LIBRARY_SOURCE };
-  const currentSource = () => lastSource;
+  const ctxOf = () => qc.normalize(P().context || qc.LIBRARY_SOURCE);
+  const ctxIds = ctx => qc.idsOf(ctx || ctxOf(), {
+    shuffle: !!P().shuffle,
+    seed: P().shuffleSeed || 0,
+  });
+  const liveCur = () => qc.liveId(P().currentId) || P().currentId;
 
-  /** Память источника трека (играет или стоит в очереди). */
-  function notePlayback(id, src) {
-    if (!id) return lastSource;
-    const existing = sources()[id];
-    const s = queueContext.normalize(src || existing || lastSource);
-    lastSource = s;
-    if (src || !existing) {
-      store.setPlayer({ queueSources: { ...sources(), [id]: s } });
-    }
-    return s;
+  /* ---------- состояние контекста ---------- */
+  function setContext(ctx, anchor) {
+    const norm = qc.normalize(ctx);
+    store.setPlayer({ context: norm, anchorId: anchor || null, queueTrail: [] });
+    console.log('[Queue] список:', norm.kind, norm.name || norm.key || '', '· позиция', anchor);
   }
 
-  function rememberMany(ids, src) {
-    const s = queueContext.normalize(src || lastSource);
-    lastSource = s;
-    const map = { ...sources() };
-    for (const id of ids) map[id] = s;
-    store.setPlayer({ queueSources: map });
-    return s;
+  /** Позиция в списке переезжает на сыгранный трек; «обход» сброшен. */
+  function setAnchor(id) {
+    const p = P();
+    if (p.anchorId === id && !(p.queueTrail || []).length) return;
+    store.setPlayer({ anchorId: id, queueTrail: [] });
+    console.log('[Queue] позиция в списке →', id);
   }
 
-  /** Заигравший трек (и всё до него) уходит из очереди «далее».
-   *  shuffle: убираем только сам трек — остальные ещё могут выпасть. */
+  /** Трек вне контекста: запоминаем крюк, чтобы вернуться за якорем. */
+  function pushTrail(id) {
+    const p = P();
+    const trail = p.queueTrail || [];
+    if (trail.includes(id)) return;
+    store.setPlayer({ queueTrail: [...trail, id].slice(-TRAIL_CAP) });
+    console.log('[Queue] трек вне списка — после него возврат к позиции', p.anchorId);
+  }
+
+  /** Очередь потребляется ДО играющего включительно; сыгранное — в trail. */
   function consumeThrough(id) {
     const p = P();
-    if (p.repeat === 'all') return false;   // повтор крутит очередь целиком
+    if (p.repeat === 'all') return false;      // повтор крутит очередь целиком
     const q = p.queue || [];
     const i = q.indexOf(id);
     if (i < 0) return false;
-    const rest = p.shuffle ? q.filter(x => x !== id) : q.slice(i + 1);
-    store.setPlayer({ queue: rest });
-    queue.sync();
-    console.log('[Queue] трек из очереди заиграл — далее осталось', rest.length);
+    const played = q.slice(0, i + 1);
+    const rest = q.slice(i + 1);
+    const trail = [...(p.queueTrail || []), ...played].slice(-TRAIL_CAP);
+    store.setPlayer({ queue: rest, queueTrail: trail });
+    console.log('[Queue] очередь сыграла до', id, '· далее осталось', rest.length);
     return true;
   }
 
-  /* ---------- продолжение из источника (БЕЗ enqueue) ---------- */
-  function sourceContinuation() {
+  /** Контекст и якорь обязаны быть валидны (resume, битые id, рескан). */
+  function ensureBasics(id) {
     const p = P();
-    const id = p.currentId;
-    if (!id) return null;
-    const src = sources()[id] || lastSource;
-    const exclude = new Set(p.queue || []);
-    exclude.add(id);
-    const next = queueContext.nextAfter(id, src, exclude);
-    if (!next) return null;
-    const tr = store.findTrack(next);
-    return tr ? { id: next, track: tr, source: queueContext.normalize(src), label: queueContext.label(src) } : null;
+    let ids = [];
+    try { ids = ctxIds(); }
+    catch (e) { console.warn('[Queue] контекст:', e && e.message); }
+    if (!ids.length) {
+      let lib = [];
+      try { lib = ctxIds(qc.LIBRARY_SOURCE); } catch (_) { lib = []; }
+      setContext(lib.includes(id) ? qc.LIBRARY_SOURCE : { kind: 'list', ids: [id], name: '' }, id);
+      return;
+    }
+    if ((!p.anchorId || !ids.includes(p.anchorId)) && ids.includes(id)) setAnchor(id);
   }
 
-  /** Что заиграет следующим: очередь, иначе источник (для футера). */
+  /** Книга учёта ПЕРЕД запуском трека (зовёт фасад playTrack). */
+  function noteStart(id, source) {
+    if (!id) return;
+    if (source) { setContext(source, id); return; }
+    const p = P();
+    ensureBasics(id);
+    if (p.repeat === 'all') return;            // петля заморожена
+    if (id === p.currentId) return;            // reload того же трека
+    if ((p.queue || []).includes(id)) consumeThrough(id);
+
+    let ids = [];
+    try { ids = ctxIds(); } catch (_) { ids = []; }
+    /* КЛЮЧЕВОЕ: сыгранный трек есть в списке → позиция переезжает на
+       него, и продолжение пойдёт со следующего ПОСЛЕ него. */
+    if (ids.includes(id)) { setAnchor(id); return; }
+    /* Возврат по уже сыгранному «обходу» — позиция прежняя. */
+    if ((P().queueTrail || []).includes(id)) return;
+    /* Трек вне списка и вне очереди: либо крюк из очереди (уже в
+       trail выше), либо прямой запуск — тогда он задаёт новый список. */
+    let lib = [];
+    try { lib = ctxIds(qc.LIBRARY_SOURCE); } catch (_) { lib = []; }
+    setContext(lib.includes(id) ? qc.LIBRARY_SOURCE : { kind: 'list', ids: [id], name: '' }, id);
+  }
+
+  /** Книга учёта при переходе САМОГО натива (фон/локскрин/гарнитура). */
+  function noteTrack(id) { return noteStart(id, null); }
+
+  /* ---------- что заиграет следующим (футер шторки) ---------- */
   function continuation() {
     const p = P();
-    const ids = queue.playbackIds();
-    const i = ids.indexOf(p.currentId);
-    const nid = i >= 0 ? ids[i + 1] : ids[0];
-    if (nid) {
-      const tr = store.findTrack(nid);
-      if (tr) return { id: nid, track: tr, source: sources()[nid] || lastSource, label: t('player.queue') };
-    }
-    return sourceContinuation();
+    const seq = queue.sequence();
+    if (!seq.length) return null;
+    const i = seq.indexOf(liveCur());
+    let nid = i >= 0 ? seq[i + 1] : seq[0];
+    if (!nid && p.repeat === 'all') nid = seq[0];
+    if (!nid) return null;
+    const tr = store.findTrack(nid);
+    if (!tr) return null;
+    const inQueue = (p.queue || []).includes(nid);
+    const ctx = ctxOf();
+    return {
+      id: nid,
+      track: tr,
+      source: ctx,
+      label: inQueue ? t('player.queue') : qc.label(ctx),
+    };
   }
 
-  function playSourceContinuation() {
-    const cont = sourceContinuation();
-    if (!cont) return false;
-    console.log('[Queue] очередь исчерпана — продолжаю из «' + cont.label + '»:', cont.track.name);
-    playTrack(cont.id, { autoplay: true, source: cont.source });
-    return true;
-  }
-
-  /* ---------- явный запуск списка: играть, НЕ класть в очередь ---------- */
+  /* ---------- явный запуск списка ---------- */
   function setQueue(ids, startId, source) {
     const list = [...new Set((ids || []).filter(Boolean))];
     if (!list.length) return;
@@ -114,13 +169,12 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
     playTrack(id, { autoplay: true, source: src });
   }
 
-  /* ---------- «Играть сейчас»: запуск без изменения очереди ---------- */
   function playNow(id, source) {
     if (!id) return;
     playTrack(id, { autoplay: true, source: source || null });
   }
 
-  /* ---------- «В очередь»: конец списка, текущий не прерывается ---------- */
+  /* ---------- ручная очередь ---------- */
   function addToQueue(id, source) {
     if (!id) return;
     const p = P();
@@ -128,18 +182,17 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
       toast(t('queue.already'), 'info', 2000);
       return;
     }
-    const s = notePlayback(id, source || null);
     store.setPlayer({ queue: [...(p.queue || []), id] });
     if (!p.currentId) {
-      playTrack(id, { autoplay: true, source: s });
+      playTrack(id, { autoplay: true, source: source || null });
       toast(t('queue.started'), 'success');
     } else {
-      queue.sync();
+      queue.sync(true);
       toast(t('queue.added'), 'success');
     }
   }
 
-  /** Массовое добавление (режим выбора): один store-патч, один sync. */
+  /** Массовое добавление: один store-патч, одна синхронизация. */
   function addManyToQueue(rawIds, source) {
     const list = [...new Set((rawIds || []).filter(Boolean))];
     if (!list.length) return 0;
@@ -147,10 +200,9 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
     const q = p.queue || [];
     const fresh = list.filter(id => !q.includes(id) && id !== p.currentId && store.findTrack(id));
     if (!fresh.length) return 0;
-    const s = rememberMany(fresh, source);
     store.setPlayer({ queue: [...q, ...fresh] });
-    if (!p.currentId) playTrack(fresh[0], { autoplay: true, source: s });
-    else queue.sync();
+    if (!p.currentId) playTrack(fresh[0], { autoplay: true, source: source || null });
+    else queue.sync(true);
     console.log('[Queue] массовое добавление:', fresh.length, 'треков');
     return fresh.length;
   }
@@ -160,9 +212,7 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
     const p = P();
     if (!p.currentId) { addToQueue(id, source); return; }
     const q = (p.queue || []).filter(x => x !== id);
-    const at = q.indexOf(p.currentId);
-    q.splice(at >= 0 ? at + 1 : 0, 0, id);
-    notePlayback(id, source || null);
+    q.unshift(id);
     store.setPlayer({ queue: q });
     queue.sync(true);
     toast(t('toast.queueNext'), 'success');
@@ -172,19 +222,15 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
   function removeFromQueue(id) {
     const p = P();
     const q = p.queue || [];
-    const i = q.indexOf(id);
-    if (i < 0) return false;
-    const rest = q.filter(x => x !== id);
-    const map = { ...sources() };
-    delete map[id];
-    store.setPlayer({ queue: rest, queueSources: map });
-    if (p.currentId === id) {
-      /* repeat=all: current ещё в очереди — убираем из списка,
-         но воспроизведение продолжаем с той же позиции. */
-      queue.replace(p.position || 0, !!p.playing);
-    } else {
-      queue.sync(true);
-    }
+    const trail = p.queueTrail || [];
+    if (!q.includes(id) && !trail.includes(id)) return false;
+    store.setPlayer({
+      queue: q.filter(x => x !== id),
+      /* Играющий «обход» — это текущая позиция: его не стираем. */
+      queueTrail: trail.filter(x => x !== id || x === p.currentId),
+    });
+    if (p.currentId === id) queue.replace(p.position || 0, !!p.playing);
+    else queue.sync(true);
     return true;
   }
 
@@ -195,78 +241,77 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
     const [x] = q.splice(from, 1);
     q.splice(to, 0, x);
     store.setPlayer({ queue: q });
-    /* Порядок Media3 сам не переставляет — пересобираем с той же позицией. */
-    const engine = getEngine();
-    if (engine.queueMode && p.currentId) queue.replace(p.position || 0, !!p.playing);
+    if (p.currentId) queue.replace(p.position || 0, !!p.playing);
     else queue.sync(true);
     return true;
   }
 
   function clearQueue() {
     const p = P();
-    const map = {};
-    if (p.currentId && sources()[p.currentId]) map[p.currentId] = sources()[p.currentId];
-    store.setPlayer({ queue: [], queueSources: map });
+    /* Позиция играющего трека вне списка сохраняется, иначе очищенная
+       очередь уронила бы продолжение в начало контекста. */
+    const keep = (p.queueTrail || []).includes(p.currentId) ? [p.currentId] : [];
+    store.setPlayer({ queue: [], queueTrail: keep });
     if (p.currentId) queue.replace(p.position || 0, !!p.playing);
     else queue.reset();
   }
 
   function snapshot() {
     const p = P();
-    return { queue: (p.queue || []).slice(), queueSources: { ...sources() }, currentId: p.currentId };
+    return {
+      queue: (p.queue || []).slice(),
+      queueTrail: (p.queueTrail || []).slice(),
+      context: p.context ? { ...p.context } : null,
+      anchorId: p.anchorId || null,
+      currentId: p.currentId,
+    };
   }
 
   function restore(snap) {
     if (!snap) return;
-    store.setPlayer({ queue: snap.queue.slice(), queueSources: { ...(snap.queueSources || {}) } });
+    store.setPlayer({
+      queue: (snap.queue || []).slice(),
+      queueTrail: (snap.queueTrail || []).slice(),
+      context: snap.context ? { ...snap.context } : null,
+      anchorId: snap.anchorId || null,
+    });
     queue.sync(true);
   }
 
   function syncQueue() { queue.sync(true); }
 
-  /* ---------- навигация ---------- */
-  function nextIndex() {
-    const { currentId, shuffle, repeat } = P();
-    const ids = queue.playbackIds();
-    if (!ids.length) return null;
-    if (shuffle && ids.length > 1) {
-      let i;
-      do { i = Math.floor(Math.random() * ids.length); } while (ids[i] === currentId);
-      return i;
-    }
-    const i = ids.indexOf(currentId);
-    if (i >= 0 && i + 1 < ids.length) return i + 1;
-    if (i < 0) return 0;
-    if (repeat === 'all') return 0;
-    return null;
-  }
-
+  /* ---------- навигация по последовательности ---------- */
   function next(auto = false) {
-    const engine = getEngine();
     const p = P();
-    const ids = queue.playbackIds();
-    const i = ids.indexOf(p.currentId);
-    /* Натив умеет ходить сам, пока в списке есть следующий. */
-    if (engine.queueMode && !p.shuffle && p.repeat !== 'all' && i >= 0 && i + 1 < ids.length) {
-      engine.next().catch(() => {});
+    const seq = queue.sequence();
+    const i = seq.indexOf(liveCur());
+    let idx = -1;
+    if (i >= 0 && i + 1 < seq.length) idx = i + 1;
+    else if (seq.length && (i < 0 || p.repeat === 'all')) idx = 0;
+    if (idx >= 0 && seq[idx]) {
+      /* playTrack сам решит: бесшовный seek внутри доставленного окна
+         либо пересборка с центром на цели. Молчаливых no-op нет. */
+      playTrack(seq[idx], { autoplay: true });
       return;
     }
-    const idx = nextIndex();
-    if (idx != null) { playTrack(ids[idx]); return; }
-    if (playSourceContinuation()) return;
+    const engine = getEngine();
     try { engine.pause(); } catch (_) { /* noop */ }
     store.setPlayer({ playing: false });
-    console.log('[Queue] конец очереди и источника — воспроизведение остановлено');
+    console.log('[Queue] конец списка и очереди — воспроизведение остановлено');
   }
 
   function prev() {
-    const engine = getEngine();
-    const { currentId, position } = P();
-    if (position > 3) { seek(0); return; }
-    const ids = queue.playbackIds();
-    const i = ids.indexOf(currentId);
-    if (i > 0) { playTrack(ids[i - 1]); return; }
-    if (engine.queueMode) { engine.prev().catch(() => {}); return; }
+    const p = P();
+    const seq = queue.sequence();
+    const i = seq.indexOf(liveCur());
+    let target = i > 0 ? seq[i - 1] : null;
+    if (!target && p.repeat === 'all' && seq.length > 1) target = seq[seq.length - 1];
+    if (target) {
+      console.log('[Queue] назад по порядку →', target);
+      playTrack(target, { autoplay: true, position: 0 });
+      return;
+    }
+    /* Предыдущего трека нет (первый в списке) — честный рестарт. */
     seek(0);
   }
 
@@ -279,8 +324,8 @@ export function createQueueOps({ getEngine, playTrack, seek, queue }) {
   return {
     setQueue, playNow, addToQueue, addManyToQueue, playNext, clearQueue, syncQueue,
     removeFromQueue, moveInQueue, snapshot, restore,
-    continuation, currentSource, next, prev, onEnded,
-    notePlayback, consumeThrough,
+    continuation, next, prev, onEnded,
+    noteStart, noteTrack, consumeThrough,
   };
 }
 

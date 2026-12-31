@@ -1,32 +1,31 @@
 // js/views/collections/artist/menus.js
 /* ============================================================
 ONYX · Профиль исполнителя: меню строки и меню шапки.
-Выделено из artistView. Здесь только СОСТАВ пунктов и их
-формулировки/иконки — состояние экрана (порядок, навигация
-после merge, доступ к сервисам) остаётся в оркестраторе и
-приходит хуками. Классы/data-атрибуты и порядок пунктов прежние.
-НОВОЕ: пункт «Аватары профилей…» (хук onAvatars) — только у
-объединённого профиля. Он открывает шторку с состоянием файла
-каждого участника: прежде имя файла второго ника было негде
-взять, и добавить ему картинку было невозможно.
-Контракт:
-  openArtistRowMenu(track, {ids, index, onMove})
-  openArtistHeaderMenu(group, {onPlay, onShuffle, canReset, onReset,
-                               onAvatars, onMerge, onUnmerge})
+ИЗМЕНЕНО (УНИФИКАЦИЯ): меню строки — тонкая обвязка ЕДИНОГО
+openTrackMenu с модификатором reorder (Выше/Ниже, гаснут на
+краях списка). Прежние extras (Играть · Выше · Ниже) удалены:
+«Играть» не нужен (тап по строке запускает трек), а порядок
+теперь декларативный модификатор, как у альбома. Базовые пункты
+общие с библиотекой и альбомом (В очередь · Подробнее).
+Сигнатура openArtistRowMenu сохранена (ids/index/onMove)
++ аддитивный source для продолжения очереди.
+Меню шапки не менялось (аватары/объединение — его территория).
 ============================================================ */
 import { sheetMenu } from '../../../components/modal.js';
-import { openTrackMenu, trackActions } from '../../../components/trackMenu.js';
+import { openTrackMenu } from '../../../components/trackMenu.js';
 import { t } from '../../../utils/strings.js';
 
-/** Меню строки: канон трека + «Играть в очереди экрана» + порядок. */
-export function openArtistRowMenu(track, { ids = [], index = 0, onMove = () => {} } = {}) {
+/** Меню строки: единый билдер + порядок треков профиля. */
+export function openArtistRowMenu(track, {
+  ids = [],
+  index = 0,
+  onMove = () => {},
+  source = null,
+} = {}) {
   if (!track) return null;
   return openTrackMenu(track, {
-    extras: [
-      trackActions.playInQueue(track, ids),
-      { icon: 'arrowUp', label: t('collections.moveUp'), onClick: () => onMove(index, -1) },
-      { icon: 'arrowDown', label: t('collections.moveDown'), onClick: () => onMove(index, 1) },
-    ],
+    source,
+    reorder: { index, count: ids.length, onMove },
   });
 }
 
@@ -61,5 +60,4 @@ export function openArtistHeaderMenu(group, {
   }
   return sheetMenu({ title: group.name, items });
 }
-
 export default { openArtistRowMenu, openArtistHeaderMenu };

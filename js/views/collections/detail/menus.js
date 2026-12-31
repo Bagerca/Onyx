@@ -1,37 +1,33 @@
 // js/views/collections/detail/menus.js
 /* ============================================================
 ONYX · Деталь альбома: меню строки и меню шапки.
-Выделено из detailView (партия B) по образцу artist/menus.js.
-Здесь только СОСТАВ пунктов и их формулировки/иконки — состояние
-экрана (порядок, удаление с Undo, навигация) остаётся в
-оркестраторе и приходит хуками.
-ВАЖНО: состав меню строки сохранён ДОСЛОВНО (4 пункта) и НЕ
-«апгрейдится» до канонического openTrackMenu — это изменило бы
-UX экрана. Порядок и danger-флаги прежние.
-Контракт:
-openDetailRowMenu(track, {ids, index, onMove, onRemove})
-openDetailHeaderMenu(col, {onEdit, onDelete})
+ИЗМЕНЕНО (УНИФИКАЦИЯ): меню строки больше НЕ собирает sheetMenu
+с нуля — это тонкая обвязка ЕДИНОГО openTrackMenu с
+модификаторами: reorder (Выше/Ниже, гаснут на краях списка) и
+remove («Убрать из коллекции», danger). Базовые пункты теперь
+общие с библиотекой и профилем (В очередь · Подробнее);
+«Играть» убран — тап по строке и так запускает трек.
+Сигнатура openDetailRowMenu сохранена (ids/index/onMove/
+onRemove) + аддитивный source для продолжения очереди.
+Меню шапки не менялось.
 ============================================================ */
 import { sheetMenu } from '../../../components/modal.js';
-import { trackActions } from '../../../components/trackMenu.js';
+import { openTrackMenu } from '../../../components/trackMenu.js';
 import { t } from '../../../utils/strings.js';
 
-/** Меню строки: играть в очереди экрана + порядок + убрать. */
+/** Меню строки: единый билдер + порядок + убрать из коллекции. */
 export function openDetailRowMenu(track, {
   ids = [],
   index = 0,
   onMove = () => {},
   onRemove = () => {},
+  source = null,
 } = {}) {
   if (!track) return null;
-  return sheetMenu({
-    title: track.title,
-    items: [
-      trackActions.playInQueue(track, ids),
-      { icon: 'arrowUp', label: t('collections.moveUp'), onClick: () => onMove(index, -1) },
-      { icon: 'arrowDown', label: t('collections.moveDown'), onClick: () => onMove(index, 1) },
-      { icon: 'trash', label: t('collections.removeTrack'), danger: true, onClick: () => onRemove(track) },
-    ],
+  return openTrackMenu(track, {
+    source,
+    reorder: { index, count: ids.length, onMove },
+    remove: { label: t('collections.removeTrack'), onRemove },
   });
 }
 
@@ -49,5 +45,4 @@ export function openDetailHeaderMenu(col, {
     ],
   });
 }
-
 export default { openDetailRowMenu, openDetailHeaderMenu };

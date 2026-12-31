@@ -29,11 +29,28 @@ import java.io.File
  * приложения (native-res/drawable/) перекрывает библиотечный при
  * слиянии ресурсов — код для иконки не нужен и не зависит от версии Media3.
  *
- * НОВОЕ: onTaskRemoved — смахивание приложения из «Недавних» теперь
- * ВСЕГДА останавливает воспроизведение (stopPlayback) и снимает
- * уведомление; раньше играющий трек продолжал играть. Позиция для
- * resume персистится на JS-стороне (components/player.js), поэтому
- * следующий запуск продолжит с того же места (настройка resume).
+ * onTaskRemoved — смахивание приложения из «Недавних» ВСЕГДА
+ * останавливает воспроизведение (stopPlayback) и снимает уведомление.
+ * Позиция для resume персистится на JS-стороне (components/player.js).
+ *
+ * ИЗМЕНЕНО (УНИФИКАЦИЯ ПОРЯДКА ВОСПРОИЗВЕДЕНИЯ):
+ * 1) updateQueue РЕКОНСИЛИРУЕТ состав И ПОРЯДОК (remove + add + move).
+ *    Прежде существующие элементы не переставлялись: нативный список
+ *    расходился с авторитетным порядком JS, и seekToIndex/seekNext
+ *    попадали не туда или никуда — кнопка «далее» умирала. Обход
+ *    лево-направо: префикс [0..target-1] уже финален, найденный
+ *    элемент стоит на cur >= target и переезжает на target; играющий
+ *    элемент Media3 переносит без прерывания воспроизведения.
+ * 2) payload события "position" несёт поле "id" (mediaId текущего
+ *    MediaItem) во ВСЕХ трёх эмите — единый positionPayload. Пока
+ *    WebView заморожен, Media3 сам идёт по доставленному окну, а
+ *    события "track" теряются; JS по несовпадению id восстанавливает
+ *    актуальный трек. Контракт методов/событий аддитивный.
+ * 3) seekPrevious стал ПОЗИЦИОННЫМ (как кнопка «назад» в UI): всегда
+ *    предыдущий элемент списка, а не «рестарт при >3 с». Рестарт —
+ *    только когда предыдущего элемента нет.
+ * Порядок и shuffle задаёт JS: нативный shuffleMode приходит false,
+ * repeat — только 'one' (циклический список кодирует repeat=all).
  */
 class PlaybackService : MediaSessionService() {
 
@@ -72,7 +89,7 @@ class PlaybackService : MediaSessionService() {
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
-            emit("position", mapOf("position" to p.currentPosition / 1000.0, "duration" to durationSec(p)))
+            emit("position", positionPayload(p))
             handler.postDelayed(this, 500)
         }
     }
@@ -82,13 +99,12 @@ class PlaybackService : MediaSessionService() {
             emit("state", mapOf("playing" to isPlaying))
             handler.removeCallbacks(tick)
             if (isPlaying) handler.post(tick)
-            else player?.let {
-                emit("position", mapOf("position" to it.currentPosition / 1000.0, "duration" to durationSec(it)))
-            }
+            else player?.let { emit("position", positionPayload(it)) }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             val p = player ?: return
+            Log.i(TAG, "track → ${item?.mediaId} (index=${p.currentMediaItemIndex}, reason=$reason)")
             emit(
                 "track", mapOf(
                     "id" to (item?.mediaId ?: ""),
@@ -124,9 +140,7 @@ class PlaybackService : MediaSessionService() {
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
-            player?.let {
-                emit("position", mapOf("position" to it.currentPosition / 1000.0, "duration" to durationSec(it)))
-            }
+            player?.let { emit("position", positionPayload(it)) }
         }
     }
 
@@ -158,6 +172,16 @@ class PlaybackService : MediaSessionService() {
         return if (d == C.TIME_UNSET || d < 0) 0.0 else d / 1000.0
     }
 
+    /**
+     * Payload события "position": id добавлен АДДИТИВНО для ресинка
+     * трека после фона. Единый источник для тика, паузы и discontinuity.
+     */
+    private fun positionPayload(p: ExoPlayer): Map<String, Any?> = mapOf(
+        "id" to (p.currentMediaItem?.mediaId ?: ""),
+        "position" to p.currentPosition / 1000.0,
+        "duration" to durationSec(p)
+    )
+
     private fun emit(name: String, data: Map<String, Any?>) {
         try {
             eventSink?.invoke(name, data)
@@ -184,26 +208,50 @@ class PlaybackService : MediaSessionService() {
         p.playWhenReady = autoplay
         effects.attach(p.audioSessionId)
         emitEq()
-        Log.i(TAG, "Очередь: ${items.size}, index=$index, autoplay=$autoplay, shuffle=$shuffle, repeat=$repeat")
+        Log.i(TAG, "Окно: ${items.size}, index=$index, autoplay=$autoplay, shuffle=$shuffle, repeat=$repeat")
     }
 
-    /** Мягкая синхронизация очереди без перезапуска текущего трека. */
+    /**
+     * Мягкая синхронизация списка без перезапуска текущего трека.
+     * РЕКОНСИЛЯЦИЯ состава И порядка: remove лишних → add новых на
+     * целевой индекс → move существующих на целевой индекс.
+     */
     fun updateQueue(items: List<MediaItem>) {
         val p = player ?: return
+        if (items.isEmpty()) return
         val want = items.map { it.mediaId }.toSet()
+        var removed = 0
         var i = p.mediaItemCount - 1
         while (i >= 0) {
-            if (!want.contains(p.getMediaItemAt(i).mediaId)) p.removeMediaItem(i)
+            if (!want.contains(p.getMediaItemAt(i).mediaId)) {
+                p.removeMediaItem(i)
+                removed++
+            }
             i--
         }
+        var added = 0
+        var moved = 0
         items.forEachIndexed { target, item ->
-            var found = false
-            for (j in 0 until p.mediaItemCount) {
-                if (p.getMediaItemAt(j).mediaId == item.mediaId) { found = true; break }
+            var cur = -1
+            for (j in target until p.mediaItemCount) {
+                if (p.getMediaItemAt(j).mediaId == item.mediaId) { cur = j; break }
             }
-            if (!found) p.addMediaItem(target.coerceAtMost(p.mediaItemCount), item)
+            if (cur < 0) {
+                for (j in 0 until minOf(target, p.mediaItemCount)) {
+                    if (p.getMediaItemAt(j).mediaId == item.mediaId) { cur = j; break }
+                }
+            }
+            if (cur < 0) {
+                p.addMediaItem(target.coerceAtMost(p.mediaItemCount), item)
+                added++
+            } else if (cur != target) {
+                p.moveMediaItem(cur, target.coerceIn(0, p.mediaItemCount - 1))
+                moved++
+            }
         }
-        // TODO: Future Enhancement — reorder уже существующих элементов очереди
+        if (removed + added + moved > 0) {
+            Log.i(TAG, "updateQueue: -$removed +$added ⇄$moved → ${p.mediaItemCount} (index=${p.currentMediaItemIndex})")
+        }
     }
 
     fun play() {
@@ -223,9 +271,10 @@ class PlaybackService : MediaSessionService() {
 
     fun seekNext() { player?.seekToNextMediaItem() }
 
+    /** Позиционный «назад»: предыдущий элемент, иначе рестарт текущего. */
     fun seekPrevious() {
         val p = player ?: return
-        if (p.currentPosition > 3000) p.seekTo(0) else p.seekToPreviousMediaItem()
+        if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekTo(0)
     }
 
     fun setVolume(v: Float) { player?.volume = v.coerceIn(0f, 1f) }
@@ -269,8 +318,7 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Смахивание из «Недавних»: останавливаем воспроизведение,
         // освобождаем эффекты и снимаем уведомление независимо от
-        // состояния плеера. Позиция для resume уже сохранена в JS
-        // (player.js persist) — следующий запуск продолжит с места.
+        // состояния плеера. Позиция для resume уже сохранена в JS.
         Log.i(TAG, "Task removed — останавливаю воспроизведение и сервис")
         stopPlayback()
         super.onTaskRemoved(rootIntent)

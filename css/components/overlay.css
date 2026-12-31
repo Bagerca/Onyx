@@ -4,7 +4,6 @@ ONYX · Компоненты / 6 · Оверлеи.
 <dialog>-модалки и bottom-sheet, шторка сортировки (drag-grip),
 модалка «Подробнее» (.details*), тосты с action (undo).
 Top-layer и backdrop-filter; тиры гасят blur в base.css.
-
 ИЗМЕНЕНО (ЕДИНЫЙ МАСШТАБ): строки шторок и меню排序 получили
 ОДИН размер --ctl-item-h (было 48px у .sheet-item и 52px у
 .sort-item — два разных «стандарта» рядом). Чекбокс сортировки,
@@ -14,10 +13,13 @@ Top-layer и backdrop-filter; тиры гасят blur в base.css.
 Обложка в «Подробнее» больше не clamp(120px,40vw,160px): размер
 арта — часть общей лестницы, а не отдельная текучая формула.
 Отступы тостов и паддинги — из сетки --space-*.
-
 Тосты учитывают --taskbar-h — высоту липкой панели действий
 экрана ([data-taskbar]): порядок снизу вверх — таб-бар → панель
 действий → хотбар → тосты.
+ИЗМЕНЕНО (УНИФИКАЦИЯ МЕНЮ ТРЕКА): .sheet-item[disabled] —
+неактивный пункт единого меню («Выше»/«Ниже» на краях списка).
+Видим, но не нажимается: высота меню стабильна, граница порядка
+честная. Приглушение — как у .btn[disabled], токенов достаточно.
 ============================================================ */
 dialog.modal { margin: auto; border: 1px solid var(--border-strong); background: var(--surface-1); color: var(--text-1); border-radius: var(--radius-xl); padding: 0;
 width: min(480px, calc(100vw - var(--space-4) * 2)); max-height: min(86dvh, 760px); box-shadow: var(--shadow-2); }
@@ -39,6 +41,8 @@ dialog.modal.sheet[open] { animation: sheet-in var(--motion-med) var(--ease); }
 .sheet-item:hover { background: var(--surface-2); }
 .sheet-item svg { width: var(--icon); height: var(--icon); color: var(--text-2); flex: none; }
 .sheet-item.danger { color: var(--danger); } .sheet-item.danger svg { color: var(--danger); }
+/* Неактивный пункт (края списка): видим, но не нажимается. */
+.sheet-item[disabled] { opacity: 0.45; pointer-events: none; }
 dialog.modal.sort-sheet { padding-bottom: calc(var(--safe-b) + var(--space-2)); will-change: transform, opacity; }
 dialog.modal.sort-sheet::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 .sort-grip { display: flex; align-items: center; justify-content: center; height: var(--tap-s); flex: none; cursor: grab; touch-action: none; }
@@ -80,5 +84,6 @@ padding: var(--space-3); font-size: var(--fs-s); font-weight: 600; box-shadow: v
 .toast-action:hover { background: var(--accent-soft); }
 .toast.success { border-color: var(--accent); } .toast.success svg { color: var(--accent); }
 .toast.error { border-color: var(--danger); } .toast.error svg { color: var(--danger); }
-.toast.info svg { color: var(--info); } .toast.warning svg { color: var(--warning); }
+.toast.info svg { color: var(--info); }
+.toast.warning svg { color: var(--warning); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }

@@ -6,29 +6,26 @@ ONYX · Единый Store. Pub/Sub с батчингом через rAF.
 · Позиция воспроизведения идёт по отдельному каналу.
 · Индекс треков Map → findTrack за O(1).
 · patchTracks / touchLibrary — тихое накопление патчей.
-replaceTrack(oldId, next) — атомарная замена трека при
-переименовании файла: библиотека, индекс, очередь и currentId
-переносятся на новый id одним уведомлением.
-ui.colMode (альбомы/исполнители) + сортировка профилей.
-Сиды перемешивания (ui.sortSeed / colSortSeed / artistSortSeed):
-«Вперемешку» — детерминированная перестановка, сид меняется
-ТОЛЬКО по явному тапу пользователя.
-НОВОЕ: ui.queuePick = {active, ids} — режим массового выбора
-треков для очереди. Писатель один: services/queueSelection.js;
-читатели: строки списков (renderRow), панель выбора и вьюхи
-(подписка на ui с селектором). В персист не попадает — режим
-живёт только в текущей сессии.
-ПРЕЕМСТВЕННОСТЬ id. replaceTrack — единственная точка,
-где id трека реально меняется (через неё идут редактор, триммер
-и массовая нормализация). Здесь же oldId → newId запоминается в
-utils/trackLineage.js: записи истории браузера править нельзя,
-поэтому устаревший маршрут #/track/:id доводится до живого трека
-на этапе резолва (utils/resolveTrack.js). Без этого Back после
-переименования показывал пустой экран вместо страницы трека.
-ОСНОВНАЯ ТЕМА — Onyx Adaptive (id из themes.js). Резолв темы
-живёт в инлайн-бутстрапе index.html (до первой покраски) и
-публикуется в window.__ONYX_BOOT_THEME__; Store его читает.
-settings.themeChosen — признак ЯВНОГО выбора пользователя.
+
+ИЗМЕНЕНО (УНИФИКАЦИЯ ОЧЕРЕДИ И КОНТЕКСТА): в срезе player объявлены
+поля единой модели порядка —
+· context    — дескриптор списка, который слушают (library/album/
+               artist/list); null = библиотека;
+· anchorId   — последний трек, сыгранный ИЗ контекста: после ручной
+               очереди воспроизведение продолжается ПОСЛЕ него;
+· queueTrail — уже прозвучавшие ручные треки (для «назад» внутри
+               очереди);
+· shuffleSeed— сид детерминированного перемешивания контекста.
+Карта «queueSources» больше не используется: продолжение не зависит
+от того, откуда добавлен трек очереди.
+replaceTrack переносит ВСЕ ссылки на id: очередь, сыгранную очередь,
+currentId, якорь и ids списка-контекста — иначе после переименования
+навигация теряла точку отсчёта.
+
+ПРЕЕМСТВЕННОСТЬ id: rememberRename (utils/trackLineage.js) — устаревший
+маршрут #/track/:id доводится до живого трека в utils/resolveTrack.js.
+ОСНОВНАЯ ТЕМА — Onyx Adaptive; резолв темы живёт в инлайн-бутстрапе
+index.html и публикуется в window.__ONYX_BOOT_THEME__.
 ============================================================ */
 import { debounce } from './utils/helpers.js';
 import perf from './utils/perf.js';
@@ -37,11 +34,7 @@ import { rememberRename } from './utils/trackLineage.js';
 
 const LS_SETTINGS = 'onyx.settings', LS_RESUME = 'onyx.resume';
 function loadLS(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
-
 const savedSettings = loadLS(LS_SETTINGS, {});
-
-/* Результат до-покрасочного резолва (index.html). Единственный
-   источник правила «прежний дефолт → адаптивная». */
 const bootTheme = (typeof window !== 'undefined' && window.__ONYX_BOOT_THEME__) || null;
 const startTheme = (bootTheme && bootTheme.theme) || savedSettings.theme || ADAPTIVE_THEME_ID;
 if (bootTheme && bootTheme.migrated) {
@@ -56,12 +49,16 @@ const state = {
     spectrum: true,
     themeChosen: false,
     ...savedSettings,
-    /* Тема — ПОСЛЕ spread: решение бутстрапа важнее снимка. */
     theme: startTheme
   },
   library: { tracks: [], source: null, scan: { status: 'idle', total: 0, done: 0, error: null } },
   collections: [],
-  player: { currentId: null, queue: [], playing: false, position: 0, duration: 0, volume: savedSettings.volume ?? 0.85, muted: false, repeat: 'off', shuffle: false },
+  player: {
+    currentId: null, queue: [], queueTrail: [], context: null, anchorId: null,
+    playing: false, position: 0, duration: 0,
+    volume: savedSettings.volume ?? 0.85, muted: false,
+    repeat: 'off', shuffle: false, shuffleSeed: 0
+  },
   equalizer: { enabled: false, preset: 'flat', bands: [0, 0, 0, 0, 0], bass: 0, mode: 'off', info: null },
   ui: {
     search: '', sort: 'title', sortDir: 'asc', sortSeed: 0,
@@ -69,7 +66,6 @@ const state = {
     colSearch: '', colSort: 'created', colSortDir: 'desc', colSortSeed: 0,
     artistSort: 'tracks', artistSortDir: 'desc', artistSortSeed: 0,
     healthFilter: 'issues', healthSearch: '', healthSort: 'issues', healthSortDir: 'desc',
-    /* Режим массового выбора треков для очереди (queueSelection). */
     queuePick: { active: false, ids: [] }
   }
 };
@@ -140,7 +136,6 @@ export function get() { return state; }
 export function set(slice, patch) { state[slice] = { ...state[slice], ...patch }; scheduleNotify(); }
 
 const persistSettings = debounce(() => { try { localStorage.setItem(LS_SETTINGS, JSON.stringify(state.settings)); } catch (e) { console.warn('[Store] settings persist', e); } }, 250);
-
 export function setSettings(patch) { set('settings', patch); persistSettings(); }
 export function setUi(patch) { set('ui', patch); }
 
@@ -176,8 +171,8 @@ export function touchLibrary() {
   scheduleNotify();
 }
 
-/* Замена трека с новым id (переименование файла): библиотека + очередь.
-   Здесь же фиксируется преемственность id для устаревших маршрутов. */
+/* Замена трека с новым id (переименование файла): библиотека + очередь
+   + сыгранная очередь + якорь + список-контекст. */
 export function replaceTrack(oldId, next) {
   if (!next || !next.id) return;
   let found = false;
@@ -188,19 +183,23 @@ export function replaceTrack(oldId, next) {
   if (!found) return;
   state.library = { ...state.library, tracks };
   reindex();
-
   const p = state.player;
-  const queue = (p.queue || []).map(id => id === oldId ? next.id : id);
-  const currentId = p.currentId === oldId ? next.id : p.currentId;
-  state.player = { ...state.player, queue, currentId };
-
+  const swap = id => (id === oldId ? next.id : id);
+  const queue = (p.queue || []).map(swap);
+  const queueTrail = (p.queueTrail || []).map(swap);
+  const currentId = swap(p.currentId);
+  const anchorId = p.anchorId ? swap(p.anchorId) : p.anchorId;
+  let context = p.context;
+  if (context && context.kind === 'list' && Array.isArray(context.ids)) {
+    context = { ...context, ids: context.ids.map(swap) };
+  }
+  state.player = { ...state.player, queue, queueTrail, currentId, anchorId, context };
   /* Историю браузера править нельзя — запоминаем преемника, чтобы
      устаревший #/track/:id (Back после rename) резолвился в этот трек. */
   if (oldId !== next.id) {
     try { rememberRename(oldId, next.id); }
     catch (e) { console.warn('[Store] преемственность id:', e && e.message); }
   }
-
   scheduleNotify();
   schedulePos();
 }

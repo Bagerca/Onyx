@@ -26,6 +26,13 @@ HOVER КАРТОЧКИ: без подъёма и без акцентной ра�
 номер ↔ живая точка не сдвигают строку и не режут эффект.
 На узких экранах ручка скрыта у ОБОИХ экранов одинаково; порядок
 меняется пунктами «Выше»/«Ниже» в меню строки.
+ИЗМЕНЕНО (МАССОВЫЙ ВЫБОР): добавлен режим .is-picking — вьюха
+ставит класс на корень экрана только на время выбора треков в
+очередь (selectionBar.onModeChange). Ведущий квадрат отметки
+(.track-pick, кожа в components/list.css) ЗАМЕНЯЕТ ручку и номер:
+строка получает ту же геометрию, что в библиотеке (квадрат +
+обложка + мета + длительность + меню), без двойного ведущего
+слота и без сдвига контента при входе/выходе режима.
 ФИКС «ОБРЕЗАННАЯ ТЕНЬ У ИМЕНИ»: .col-hero-title и .col-hero-artist
 клипуют собственный контент (line-clamp / ellipsis → overflow:hidden),
 поэтому text-shadow с большим blur резался по границам бокса.
@@ -210,6 +217,14 @@ font-size: var(--fs-row-sub); color: var(--text-3); font-variant-numeric: tabula
 .col-row.is-current .col-num { color: var(--accent); }
 .col-row.is-dragging { opacity: 0.4; }
 .col-row.is-dragover { background: var(--accent-soft); box-shadow: inset 0 2px 0 var(--accent); }
+/* --- Массовый выбор: квадрат отметки заменяет ручку и номер ---
+Класс .is-picking ставит вьюха на корень экрана ТОЛЬКО на время
+режима (selectionBar.onModeChange). Геометрия строки становится
+как в библиотеке: pick + обложка + мета + длительность + меню —
+без двойного ведущего слота и без сдвига контента при входе/выходе.
+Кожа квадрата (.track-pick / .is-picked) — в components/list.css. */
+.is-picking .col-row .col-handle,
+.is-picking .col-row .col-num { display: none; }
 /* --- Форма и пикер --- */
 .col-cover-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .col-cover-preview { width: var(--cover-l); height: var(--cover-l); border-radius: var(--radius-m); background: var(--surface-2); border: 1px solid var(--border);

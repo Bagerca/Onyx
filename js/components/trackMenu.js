@@ -1,28 +1,33 @@
 // js/components/trackMenu.js
 /* ============================================================
-ONYX · Единое меню трека и модалка «Подробнее».
-ИЗМЕНЕНО (новая модель очереди):
-· «В очередь» больше НЕ клонирует папку — она добавляет трек в
-  конец явной очереди, а на пустой очереди запускает его первым;
-· playInQueue(tr, ids) сохранён по сигнатуре для экранов альбома
-  и артиста: это запуск ВНУТРИ порядка экрана, поэтому после
-  очереди воспроизведение продолжится именно из этого порядка.
-source передаётся в плеер, чтобы автопродолжение знало контекст.
-
-ИЗМЕНЕНО (СОСТАВ МЕНЮ): убраны три пункта — «Играть сейчас»,
-«Открыть плеер» и «Играть следующим». Они дублировали то, что
-уже делается прямым жестом, и растягивали шторку на весь экран:
-· запуск — тап по строке списка (или обложке в плеере);
-· переход в плеер — тап по хотбару;
-· «следующим» — редкий сценарий, ради которого не стоит держать
-  постоянный пункт в каждом меню.
-Меню стало короче и читается за один взгляд: В очередь ·
-В коллекцию · Редактировать теги · Обрезать аудио · Подробнее.
-Фабрики trackActions НЕ удалены: это конструктор пунктов, из
-него экраны альбома/артиста собирают свои extras (playInQueue),
-а модалка «Подробнее» — кнопку запуска. Подпись запуска в этих
-местах — общее «Играть» (common.play), чтобы формулировка
-«Играть сейчас» не возвращалась в меню обходным путём.
+ONYX · ЕДИНОЕ меню трека — один билдер на все экраны.
+БЫЛО: три разных состава. Библиотека собирала каноническое меню
+(В очередь · В коллекцию · Теги · Обрезать · Подробнее), альбом
+строил свой sheetMenu с нуля (Играть · Выше · Ниже · Убрать),
+профиль подмешивал extras к каноническому (Играть · Выше · Ниже).
+Правило «что показывать» жило в трёх местах и разъезжалось.
+СТАЛО: openTrackMenu — ЕДИНСТВЕННЫЙ владелец состава. Базовые
+пункты одинаковы везде, различия экранов — ДЕКЛАРАТИВНЫЕ
+модификаторы:
+· source  — дескриптор источника для «В очередь» (продолжение
+  знает контекст);
+· reorder — { index, count, onMove(index, dir) }: пункты
+  «Выше»/«Ниже»; на краях списка они НЕ исчезают, а гаснут
+  (disabled у sheetMenu) — высота меню стабильна;
+· remove  — { label?, onRemove(track) }: danger-пункт удаления
+  («Убрать из коллекции» в альбоме);
+· extras  — аддитивные пункты перед «Подробнее» (совместимость).
+ИЗМЕНЕНО (СОСТАВ ПО ЗАПРОСУ): из меню убраны «Играть» (тап по
+строке и так играет), «В коллекцию», «Редактировать теги» и
+«Обрезать аудио» — редактор и триммер доступны с экрана плеера
+(чипы «Теги»/«Обрезать») и из модалки «Подробнее». Итог:
+· библиотека: В очередь · Подробнее;
+· альбом:     В очередь · Выше · Ниже · Убрать из коллекции · Подробнее;
+· профиль:    В очередь · Выше · Ниже · Подробнее.
+Фабрики trackActions сохранены (конструктор пунктов для экранов
+и модалок) + НОВЫЕ moveUp/moveDown/removeFromCollection.
+Модалка «Подробнее» не менялась: её действия — отдельная
+поверхность, а не строка меню.
 ============================================================ */
 import router from '../router.js';
 import player from './player.js';
@@ -49,29 +54,57 @@ export const trackActions = {
     label: t('common.play'),
     onClick: () => player.playNow(tr.id, { kind: 'list', ids: ids || [tr.id] }),
   }),
+  /* --- модификаторы порядка и удаления (единый источник) --- */
+  moveUp: (index, onMove) => ({
+    icon: 'arrowUp',
+    label: t('collections.moveUp'),
+    disabled: index <= 0,
+    onClick: () => onMove(index, -1),
+  }),
+  moveDown: (index, count, onMove) => ({
+    icon: 'arrowDown',
+    label: t('collections.moveDown'),
+    disabled: index >= count - 1,
+    onClick: () => onMove(index, 1),
+  }),
+  removeFromCollection: (tr, onRemove, label = null) => ({
+    icon: 'trash',
+    label: label || t('collections.removeTrack'),
+    danger: true,
+    onClick: () => onRemove(tr),
+  }),
 };
 
 /**
- * Каноническое меню трека. extras вставляются перед «Подробнее».
- * Состав: В очередь · В коллекцию · Теги · Обрезать · (extras) · Подробнее.
+ * Каноническое меню трека — ЕДИНЫЙ билдер composition.
+ * База: В очередь · Подробнее. Модификаторы экранов:
+ * reorder {index,count,onMove} → Выше/Ниже (гаснут на краях),
+ * remove {label?,onRemove} → danger-удаление, extras → аддитивно.
  */
-export function openTrackMenu(track, { extras = null, source = null } = {}) {
+export function openTrackMenu(track, { source = null, reorder = null, remove = null, extras = null } = {}) {
   if (!track) return null;
-  const base = [
-    trackActions.addToQueue(track, source),
-    trackActions.addToCollection(track),
-    trackActions.editTags(track),
-    trackActions.trim(track),
-  ];
-  const items = extras && extras.length
-    ? [...base, ...extras, trackActions.details(track)]
-    : [...base, trackActions.details(track)];
-  return sheetMenu({ title: track.title, items });
+  const items = [trackActions.addToQueue(track, source)];
+  if (reorder && typeof reorder.onMove === 'function') {
+    const index = Math.max(0, Number(reorder.index) || 0);
+    const count = Math.max(0, Number(reorder.count) || 0);
+    items.push(trackActions.moveUp(index, reorder.onMove));
+    items.push(trackActions.moveDown(index, count, reorder.onMove));
+  }
+  if (remove && typeof remove.onRemove === 'function') {
+    items.push(trackActions.removeFromCollection(track, remove.onRemove, remove.label));
+  }
+  if (extras && extras.length) items.push(...extras.filter(Boolean));
+  items.push(trackActions.details(track));
+  console.log('[TrackMenu] меню:', track.name, '· пунктов', items.length,
+    reorder ? '· порядок' : '', remove ? '· удаление' : '');
+  return sheetMenu({ title: track.title || track.name, items });
 }
 
 export async function openTrackDetails(track) {
   if (!track) return null;
-  const url = await tagService.ensureCover(track);
+  let url = null;
+  try { url = await tagService.ensureCover(track); }
+  catch (e) { console.warn('[TrackMenu] обложка «Подробнее»:', track.name, e && e.message); }
   const rows = [
     ['details.title', track.title], ['details.artist', creditsText(track)], ['details.album', track.album || '—'],
     ['details.year', track.year || '—'], ['details.genre', track.genre || '—'],
@@ -88,6 +121,6 @@ export async function openTrackDetails(track) {
     ],
   });
 }
-
-// TODO: Future Enhancement — пакетное меню для выделенных треков.
+// TODO: Future Enhancement — пакетное меню для выделенных треков
+// поверх того же билдера (модификаторы bulk-действий).
 export default { trackActions, openTrackMenu, openTrackDetails };

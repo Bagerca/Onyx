@@ -4,25 +4,32 @@ ONYX · Плеер — ФАСАД + ОРКЕСТРАЦИЯ.
 РАЗБИЕНИЕ ПО ОТВЕТСТВЕННОСТИ:
 player/urlCache.js      ключи id:mtime:size, LRU, revoke, getUrl
 player/html5Engine.js   единственный <audio>, события, pendingSeek
-player/nativeEngine.js  OnyxPlayer/Media3, бинды событий (+onEnded)
-player/queueSync.js     payload/сигнатура/updateQueue/replace
-player/queueOps.js      ЯВНАЯ очередь и автопродолжение источника
+player/nativeEngine.js  OnyxPlayer/Media3, бинды событий (+ресинк)
+player/queueSync.js     ЕДИНАЯ последовательность + окно движка
+player/queueOps.js      контекст/якорь/очередь + навигация
 player/recover.js       политика восстановления источника
 player/volume.js        громкость/нормализация/спектр
 player/metadata.js      обложка → mediaSession + native artwork
-player/resumeStore.js   персист позиции (throttle + flush)
-ИЗМЕНЕНО (ОЧЕРЕДЬ = ТОЛЬКО РУЧНОЕ):
-· playTrack больше НЕ начинает очередь с играющего трека. Он
-  запоминает источник (ops.notePlayback) и играет; очередь меняют
-  только addToQueue/addManyToQueue/playNext и правки шторки;
-· нативный движок получает playbackIdsFor(id) = [id, …очередь]
-  (правило владеет queueSync) — текущий трек вне очереди не
-  выпадает из Media3;
-· заигравший трек потребляется из очереди (ops.consumeThrough):
-  очередь = «что предстоит», продолжение из источника не зациклит;
-· opts.source — необязательный дескриптор источника для продолжения;
-· новый экспорт addManyToQueue (массовое добавление режимом выбора).
-Поведение транспорта, resume, восстановления и громкости прежнее.
+player/resumeStore.js   персист позиции и контекста
+
+ИЗМЕНЕНО (УНИФИКАЦИЯ ОЧЕРЕДИ И КОНТЕКСТА):
+1) Двух правд больше нет. Порядок задаёт queueSync.sequence():
+   контекст до якоря + сыгранная очередь + очередь + контекст после.
+   «Далее» и «назад» — соседи в этом списке, поэтому тап по треку в
+   СЕРЕДИНЕ библиотеки и «назад» дают трек ВЫШЕ по порядку экрана,
+   а не «последний прослушанный». История прослушивания удалена.
+2) Запуск трека: ops.noteStart(id, source) — источник становится
+   контекстом; трек из очереди контекст НЕ меняет; после очереди
+   воспроизведение возвращается в контекст на место якоря.
+3) Доставка в натив ДВУХПУТЕВАЯ: цель уже есть в доставленном окне →
+   бесшовный seekToIndex (без паузы и ребалансировки); иначе полная
+   пересборка окна с центром на цели. После доставки queue.sync()
+   перецентрирует окно (updateQueue реконсилирует состав и порядок).
+4) shuffle кодируется В ПОРЯДКЕ контекста (сид), нативный shuffle
+   выключен: JS и Media3 идут по одному и тому же списку и в фоне.
+5) repeat=all делает окно циклическим; переключение repeat/shuffle
+   пересобирает окно без перезапуска трека.
+Поведение громкости, восстановления, resume и метаданных прежнее.
 ============================================================ */
 import store from '../store.js';
 import visualizer from '../services/visualizerService.js';
@@ -31,6 +38,8 @@ import normalization from '../services/normalizationService.js';
 import { isNative, clamp } from '../utils/helpers.js';
 import { toast } from './modal.js';
 import { t } from '../utils/strings.js';
+import { liveId } from '../services/queueContext.js';
+import { newShuffleSeed } from '../utils/shuffle.js';
 import { createUrlCache } from './player/urlCache.js';
 import { createHtml5Engine } from './player/html5Engine.js';
 import { createNativeEngine } from './player/nativeEngine.js';
@@ -50,70 +59,65 @@ const h5 = createHtml5Engine({
   onError: src => onHtml5Error(src),
   onReady: () => onHtml5Ready(),
 });
-
 let engine = h5.engine;
-
 const cache = createUrlCache({
   getLiveSrc: () => h5.currentSrc(),
   onClear: () => recovery.clear(),
 });
-
 const queue = createQueueSync({ getEngine: () => engine });
 const meta = createMetadata({ getEngine: () => engine });
 const resume = createResumeStore();
-
 const ops = createQueueOps({
   getEngine: () => engine,
   playTrack: (id, opts) => playTrack(id, opts),
   seek: sec => seek(sec),
   queue,
 });
-
 const recovery = createRecovery({
   h5,
   cache,
   playTrack: (id, opts) => playTrack(id, opts),
 });
-
 const volume = createVolumePolicy({ getEngine: () => engine });
 
 /* ---------- кэш blob-URL (публичные обёртки прежние) ---------- */
 export function invalidateTrackUrl(id) { return cache.invalidate(id); }
 export function clearUrlCache() { cache.clear(); }
-
 function onHtml5Error(src) { return recovery.onHtml5Error(src); }
 function onHtml5Ready() { return recovery.onHtml5Ready(); }
 
 /* ---------- воспроизведение ---------- */
 export async function playTrack(id, { autoplay = true, position = 0, source = null } = {}) {
-  const track = store.findTrack(id);
+  const live = liveId(id) || id;
+  const track = store.findTrack(live);
   if (!track) { toast(t('player.loadError'), 'error'); return; }
-
-  /* Очередь — только ручная: запуск её НЕ меняет. Запоминаем
-     источник трека, чтобы продолжение знало контекст. */
-  ops.notePlayback(id, source);
-
+  /* Контекст/якорь/очередь обновляются ДО построения последовательности:
+     иначе целевой трек не найдёт своё место в порядке. */
+  ops.noteStart(live, source);
   recovery.setIntent({ autoplay: !!autoplay, position: position || 0 });
-
   try {
     if (engine.queueMode) {
       if (track.source !== 'native') console.warn('[Player] web-источник в APK может не играть нативно:', track.name);
-      const ids = queue.playbackIdsFor(id);
-      const sig = queue.sigOf(ids);
-      const index = Math.max(0, ids.indexOf(id));
-      store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
-      if (queue.isCurrent(sig)) {
-        await engine.seekToIndex(index, position);
+      store.setPlayer({ currentId: live, position, duration: track.duration || 0, playing: false });
+      const di = queue.deliveredIndex(live);
+      if (di >= 0) {
+        /* Бесшовно: цель уже доставлена в нативном окне. */
+        await engine.seekToIndex(di, position);
         if (autoplay) await engine.play();
       } else {
-        await engine.setQueue(queue.payload(ids), index, position, autoplay);
-        queue.remember(sig);
+        const win = queue.windowFor(live);
+        const index = Math.max(0, win.index);
+        await engine.setQueue(queue.payload(win.ids), index, position, autoplay);
+        queue.remember(win.ids);
       }
+      /* Окно обязано быть центрировано на новом текущем треке —
+         иначе фоновый автопереход упрётся в край окна раньше времени. */
+      queue.sync();
       volume.syncVisualizer();
     } else {
       const url = await cache.urlFor(track);
       h5.setPendingSeek(position);
-      store.setPlayer({ currentId: id, position, duration: track.duration || 0, playing: false });
+      store.setPlayer({ currentId: live, position, duration: track.duration || 0, playing: false });
       await engine.load(url);
       volume.applyVolume();
       if (autoplay) await engine.play();
@@ -121,8 +125,6 @@ export async function playTrack(id, { autoplay = true, position = 0, source = nu
         visualizer.attachAudio(h5.audio).then(() => visualizer.resume()).catch(() => {});
       }
     }
-    /* Заигравший трек уходит из очереди «далее» (кроме repeat=all). */
-    ops.consumeThrough(id);
     volume.applyVolume();
     volume.prepareTrack(track);
     meta.publish(track);
@@ -133,7 +135,7 @@ export async function playTrack(id, { autoplay = true, position = 0, source = nu
       console.log('[Player] play() прерван более новой загрузкой (AbortError):', track.name);
       return;
     }
-    if (recovery.recoverSource(id, h5.currentSrc(), (e && e.name) || 'playTrack')) return;
+    if (recovery.recoverSource(live, h5.currentSrc(), (e && e.name) || 'playTrack')) return;
     console.error('[Player] playTrack', e);
     if (e && e.code === 'needRescan') toast(t('player.needRescan'), 'warning');
     else toast(t('player.loadError'), 'error');
@@ -187,7 +189,6 @@ export function queueContinuation() { return ops.continuation(); }
 export function syncQueue() { return ops.syncQueue(); }
 export function next(auto = false) { return ops.next(auto); }
 export function prev() { return ops.prev(); }
-
 function onEnded() { return ops.onEnded(); }
 
 export function seek(sec) {
@@ -215,14 +216,23 @@ export function cycleRepeat() {
   const order = ['off', 'all', 'one'];
   const r = order[(order.indexOf(P().repeat) + 1) % 3];
   store.setPlayer({ repeat: r });
-  if (engine.queueMode) engine.setRepeat(r);
+  if (engine.queueMode) {
+    engine.setRepeat(r);
+    /* repeat=all делает окно циклическим, repeat=one меняет режим
+       натива — состав пересобирается без перезапуска трека. */
+    queue.sync(true);
+  }
   toast(t('player.repeat.' + r), 'info', 1600);
 }
 
 export function toggleShuffle() {
   const s = !P().shuffle;
-  store.setPlayer({ shuffle: s });
-  if (engine.queueMode) engine.setShuffle(s);
+  const patch = { shuffle: s };
+  /* Сид стабилен: выключил/включил — вернулся к тому же порядку,
+     поэтому «назад» всегда зеркален «далее». */
+  if (s && !P().shuffleSeed) patch.shuffleSeed = newShuffleSeed();
+  store.setPlayer(patch);
+  if (engine.queueMode) queue.replace(P().position || 0, !!P().playing);
   toast(t(s ? 'player.shuffle.on' : 'player.shuffle.off'), 'info', 1600);
 }
 
@@ -236,7 +246,10 @@ export function stopAll() {
   engine.stop();
   queue.reset();
   cache.clear();
-  store.setPlayer({ currentId: null, queue: [], queueSources: {}, playing: false, position: 0, duration: 0 });
+  store.setPlayer({
+    currentId: null, queue: [], queueTrail: [], context: null, anchorId: null,
+    playing: false, position: 0, duration: 0,
+  });
   visualizer.setTrack(null);
   mediaSession.clear();
   if (engine.queueMode) engine.setVisualizer(false);
@@ -248,12 +261,20 @@ export function init() {
   if (isNative()) {
     const n = createNativeEngine({
       onTrack: e => {
-        const tr = store.findTrack(e.id);
-        store.setPlayer({ currentId: e.id, position: e.position || 0, duration: e.duration || (tr && tr.duration) || 0 });
-        /* Натив сам перешёл к треку очереди — потребляем его. */
-        ops.consumeThrough(e.id);
+        const id = liveId(e && e.id) || (e && e.id);
+        if (!id) return;
+        const tr = store.findTrack(id);
+        /* Натив перешёл сам (очередь, контекст или фоновый автопереход):
+           книга учёта + перецентровка окна, транспорт не участвует. */
+        ops.noteTrack(id);
+        store.setPlayer({
+          currentId: id,
+          position: (e && e.position) || 0,
+          duration: (e && e.duration) || (tr && tr.duration) || 0,
+        });
+        queue.sync();
         if (tr) { volume.prepareTrack(tr); meta.publish(tr); }
-        console.log('[Player] ⏭ native track →', tr ? tr.title : e.id);
+        console.log('[Player] ⏭ native track →', tr ? tr.title : id);
       },
       onPlayRequested: () => volume.syncVisualizer(),
       onEnded: () => onEnded(),
@@ -261,34 +282,27 @@ export function init() {
     if (n) { engine = n; console.log('[Player] движок: OnyxPlayer (Media3, native)'); }
     else console.warn('[Player] OnyxPlayer недоступен — HTML5 fallback');
   }
-
   h5.audio.volume = P().volume;
-
   mediaSession.init({
     toggle: () => playPause(), next: () => next(), prev: () => prev(),
     seek: sec => seek(sec), stop: () => stopAll()
   });
-
   normalization.onGain(id => { if (id === P().currentId) volume.applyVolume(); });
-
   store.subscribe(['player'], s => {
     resume.flush(s.player.playing ? 'state' : 'pause');
     mediaSession.setPlaying(s.player.playing);
     mediaSession.setPosition(s.player.position, s.player.duration);
   }, s => [s.player.currentId, s.player.playing, s.player.queue, s.player.repeat, s.player.shuffle]);
-
   store.subscribePosition(p => {
     resume.schedule();
     mediaSession.setPosition(p.position, p.duration);
   });
-
   store.subscribe(['settings'], () => {
     volume.applyVolume();
     volume.syncVisualizer();
     const tr = P().currentId && store.findTrack(P().currentId);
     if (tr && S().normalize) normalization.warm(tr).then(() => volume.applyVolume()).catch(() => {});
   }, s => [s.settings.normalize, s.settings.normalizeTarget, s.settings.spectrum]);
-
   store.subscribe(['library'], () => {
     const id = P().currentId;
     if (!id) return;
@@ -296,10 +310,8 @@ export function init() {
     if (!tr) { cache.invalidate(id); return; }
     cache.dropStale(id, cache.keyOf(tr));
   }, s => [s.library.tracks]);
-
   document.addEventListener('visibilitychange', volume.syncVisualizer);
   window.addEventListener('onyx:perf', volume.syncVisualizer);
-
   const r = store.loadResume();
   const s = S();
   if (r && s.resume && r.currentId && store.findTrack(r.currentId)) {
@@ -311,15 +323,18 @@ export function init() {
       duration: tr.duration || 0,
       playing: false,
       queue: (r.queue || []).filter(id => store.findTrack(id)),
-      queueSources: {},
+      queueTrail: [],
+      context: r.context || null,
+      anchorId: (r.anchorId && store.findTrack(r.anchorId)) ? r.anchorId : null,
       repeat: r.repeat || 'off',
       shuffle: !!r.shuffle,
+      shuffleSeed: Number(r.shuffleSeed) || 0,
     });
     playTrack(r.currentId, { autoplay: false, position: pos });
-    console.log('[Player] resume восстановлен:', tr.name, 'pos', pos.toFixed(1));
+    console.log('[Player] resume восстановлен:', tr.name, 'pos', pos.toFixed(1),
+      '· контекст', (r.context && r.context.kind) || 'library');
   }
 }
-
 // TODO: Future Enhancement — gapless/crossfade и playbackSpeed поверх
 // контракта движков (queueSync/html5Engine/nativeEngine уже изолированы).
 export default {

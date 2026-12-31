@@ -22,7 +22,16 @@ low-тир и prefers-reduced-motion: статичная точка без ко�
 (--row-ctl = --tap) с иконкой обычного размера (--icon-row),
 в покое мягкая подложка БЕЗ рамки; невидимый вылет хит-зоны
 (::after, --row-hit) ловит палец, не добавляя визуального веса.
-
+ИЗМЕНЕНО (ФИКС ОТМЕТКИ МАССОВОГО ВЫБОРА): CSS-слой pick-слота
+ОТСУТСТВОВАЛ во всём проекте — JS-контракт (trackCard.pickHtml,
+trackList.paintPick, режим queuePick в трёх вьюхах) стоял, но
+полый квадрат был невидим, галочка без размера, строка без
+подсветки: отметить трек визуально было нельзя. Добавлен блок
+МАССОВОГО ВЫБОРА ниже: размер квадрата — общий токен чекбокса
+строки (--ctl-check), иконка — --icon-s, радиус — --radius-s;
+состояние — классы is-on (квадрат) и is-picked (строка),
+переключение классов даёт живой «поп» галочки (scale/opacity).
+Тиры и prefers-reduced-motion гаснут движение и свечение.
 МЯГКИЙ УХОД КОНТЕНТА (.onyx-fade*) — ОБЩЕЕ ПРАВИЛО.
 Владелец логики — components/scrollFade.js; здесь только кожа.
 Класс .onyx-fade ставит драйвер на тот контейнер, которым он
@@ -31,18 +40,18 @@ low-тир и prefers-reduced-motion: статичная точка без ко�
 ОБЫЧНОГО скроллера сетки коллекций (.view-scroll под переключателем
 «Альбомы / Исполнители») — второй копии правил нет.
 · --onyx-fade — предел полосы (токен сетки); его измеряет probe
-  .onyx-fade-probe, поэтому clamp/calc/--ds разворачивает layout;
+.onyx-fade-probe, поэтому clamp/calc/--ds разворачивает layout;
 · --onyx-fade-t/-b — сколько пикселей гасить сверху/снизу; пишет
-  драйвер по фактической прокрутке (min(ушло, предел)) — уход
-  ПРОПОРЦИОНАЛЕН движению пальца, а не щёлкает состоянием;
+драйвер по фактической прокрутке (min(ушло, предел)) — уход
+ПРОПОРЦИОНАЛЕН движению пальца, а не щёлкает состоянием;
 · .is-faded ставится только когда есть что гасить: на нуле
-  прокрутки первая строка/карточка плотная, слоя композитора нет;
+прокрутки первая строка/карточка плотная, слоя композитора нет;
 · профиль кривой с мягким входом/выходом (0 → .35 → .78 → 1) —
-  читается как растворение, а не как шторка;
+читается как растворение, а не как шторка;
 · это МАСКА, а не цветной оверлей: под списком может лежать арт
-  альбома/профиля (.col-backdrop) — плашка закрасила бы его;
+альбома/профиля (.col-backdrop) — плашка закрасила бы его;
 · нижняя кромка гасится тем же правилом: контент уходит под
-  хотбар (--mini-inset), а не режется о его край.
+хотбар (--mini-inset), а не режется о его край.
 ============================================================ */
 .vlist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; border-radius: var(--radius-l); }
 .view > .vlist { padding-bottom: var(--mini-inset, 0px); }
@@ -56,7 +65,7 @@ low-тир и prefers-reduced-motion: статичная точка без ко�
 --onyx-fade-t: 0px;
 --onyx-fade-b: 0px; }
 /* Probe: абсолютный, нулевой ширины — высоту скролла не меняет,
-   но layout резолвит формулу токена в реальные пиксели. */
+но layout резолвит формулу токена в реальные пиксели. */
 .onyx-fade-probe { position: absolute; top: 0; left: 0; width: 0; height: var(--onyx-fade, 0px); visibility: hidden; pointer-events: none; }
 .onyx-fade.is-faded {
 -webkit-mask-image: linear-gradient(180deg,
@@ -117,6 +126,44 @@ color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease); 
 .track-row:has(.track-more:active), .track-row:has(.col-handle:active) { background: transparent; }
 .track-row.is-current:has(.track-more:active), .track-row.is-current:has(.col-handle:active) { background: var(--accent-soft); }
 }
+/* ============================================================
+МАССОВЫЙ ВЫБОР (queuePick) · ведущий квадрат отметки
+Разметка — ЕДИНЫЙ источник trackCard.pickHtml: иконка check
+присутствует ВСЕГДА, видимость гейтит CSS. Состояние — классы
+is-on (квадрат) и is-picked (строка); trackList.paintPick
+переключает классы на живом узле, поэтому transition отрабатывает
+«поп» галочки (scale + opacity), узел не пересоздаётся.
+Размер — общий токен чекбокса строки (--ctl-check), иконка —
+--icon-s, радиус — --radius-s. Тап по ЛЮБОМУ месту строки
+переключает отметку (поведение trackList): квадрат — визуальный
+якорь состояния, а не отдельная кнопка. Отмеченная строка —
+мягкая акцентная подложка + тонкое внутреннее кольцо, чтобы
+отметка читалась и рядом с играющим треком (is-current).
+============================================================ */
+.track-pick {
+width: var(--ctl-check); height: var(--ctl-check); flex: none;
+display: grid; place-items: center;
+border-radius: var(--radius-s);
+border: 1.5px solid var(--border-strong);
+background: var(--surface-1); color: var(--on-accent);
+transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease);
+}
+.track-pick svg {
+width: var(--icon-s); height: var(--icon-s);
+opacity: 0; transform: scale(0.4);
+transition: transform var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease);
+}
+.track-pick.is-on { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px var(--accent-glow); }
+.track-pick.is-on svg { opacity: 1; transform: scale(1); }
+/* Press-feedback квадрата — только transform, ряд не дёргается. */
+.track-row:active .track-pick { transform: scale(0.92); }
+.track-row.is-picked { background: var(--accent-soft);
+box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.track-row.is-picked .track-title { color: var(--accent); }
+.track-row.is-picked:hover { background: var(--accent-soft); }
+[data-perf="low"] .track-pick { box-shadow: none; transition: none; }
+[data-perf="low"] .track-pick svg { transition: opacity var(--motion-fast) linear; }
+[data-perf="low"] .track-row:active .track-pick { transform: none; }
 .credits { display: inline; }
 .credit-name { color: inherit; }
 .credit-name.is-unknown { color: var(--text-3); font-style: italic; }
@@ -187,6 +234,8 @@ transform: scale(0.26);
 .eq .pd-halo { display: none; }
 .track-row, .track-cover, .track-more { transition: none; }
 .track-more:active { transform: none; }
+.track-pick, .track-pick svg { transition: none; }
+.track-row:active .track-pick { transform: none; }
 }
 /* --- «Найти играющий трек»: подсветка найденной строки --- */
 .track-row.is-located { position: relative; }
