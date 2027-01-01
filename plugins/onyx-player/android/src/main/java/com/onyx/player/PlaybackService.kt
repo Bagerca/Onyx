@@ -24,36 +24,33 @@ import java.io.File
  * события и рисует UI. Плагин общается с сервисом напрямую (один
  * процесс), все обращения к плееру — строго на main looper.
  *
- * Иконка уведомления: DefaultMediaNotificationProvider берёт
- * R.drawable.media3_notification_small_icon; одноимённый ресурс
- * приложения (native-res/drawable/) перекрывает библиотечный при
- * слиянии ресурсов — код для иконки не нужен и не зависит от версии Media3.
+ * ИЗМЕНЕНО (УРОВЕНЬ D — ГРОМКОСТЬ В ФОНЕ, ГЛАВНЫЙ ФИКС).
+ * Прежде громкость и усиление нормализации приезжали ИЗ JS: на каждый
+ * трек он слал setVolume/setLoudness. При выключенном экране WebView
+ * ЗАМОРОЖЕН, JS не исполняется, а Media3 уходит по окну вперёд сам —
+ * новый трек играл с громкостью и усилением ПРЕДЫДУЩЕГО. Тихая запись
+ * после громкой могла уйти в почти неслышимость до пробуждения.
+ * Теперь громкость каждого элемента доставляется ВМЕСТЕ с очередью:
+ * · payload несёт gain (0…1, ослабление) и boost (mB, усиление);
+ * · сервис хранит их per-mediaId и применяет САМ в момент перехода
+ *   (onMediaItemTransition / setQueue / seekToIndex / updateQueue),
+ *   без участия JS — фон, локскрин и гарнитура звучат правильно;
+ * · setVolume теперь задаёт ПОЛЬЗОВАТЕЛЬСКУЮ громкость, эффективная
+ *   считается как userVolume × gain (mute = 0 остаётся нулём);
+ * · setLoudness остался ручным усилением и служит FALLBACK для
+ *   элементов без данных (старый JS) — контракт не сломан ни в одну
+ *   сторону: новый JS + старый APK шлют произведение и ручное
+ *   усиление как раньше, старый JS + новый APK получают gain=1.
  *
- * onTaskRemoved — смахивание приложения из «Недавних» ВСЕГДА
- * останавливает воспроизведение (stopPlayback) и снимает уведомление.
- * Позиция для resume персистится на JS-стороне (components/player.js).
- *
- * ИЗМЕНЕНО (УНИФИКАЦИЯ ПОРЯДКА ВОСПРОИЗВЕДЕНИЯ):
- * 1) updateQueue РЕКОНСИЛИРУЕТ состав И ПОРЯДОК (remove + add + move).
- *    Прежде существующие элементы не переставлялись: нативный список
- *    расходился с авторитетным порядком JS, и seekToIndex/seekNext
- *    попадали не туда или никуда — кнопка «далее» умирала. Обход
- *    лево-направо: префикс [0..target-1] уже финален, найденный
- *    элемент стоит на cur >= target и переезжает на target; играющий
- *    элемент Media3 переносит без прерывания воспроизведения.
- * 2) payload события "position" несёт поле "id" (mediaId текущего
- *    MediaItem) во ВСЕХ трёх эмите — единый positionPayload. Пока
- *    WebView заморожен, Media3 сам идёт по доставленному окну, а
- *    события "track" теряются; JS по несовпадению id восстанавливает
- *    актуальный трек. Контракт методов/событий аддитивный.
- * 3) seekPrevious стал ПОЗИЦИОННЫМ (как кнопка «назад» в UI): всегда
- *    предыдущий элемент списка, а не «рестарт при >3 с». Рестарт —
- *    только когда предыдущего элемента нет.
- * Порядок и shuffle задаёт JS: нативный shuffleMode приходит false,
- * repeat — только 'one' (циклический список кодирует repeat=all).
+ * ПРЕЖНИЕ ИНВАРИАНТЫ СОХРАНЕНЫ ДОСЛОВНО:
+ * · updateQueue РЕКОНСИЛИРУЕТ состав И порядок (remove + add + move),
+ *   играющий элемент переносится без прерывания;
+ * · payload события "position" несёт id (ресинк после фона);
+ * · seekPrevious позиционный (кнопка «назад» = предыдущий элемент);
+ * · нативный shuffle всегда выключен, repeat только 'one';
+ * · onTaskRemoved останавливает воспроизведение и снимает уведомление.
  */
 class PlaybackService : MediaSessionService() {
-
     companion object {
         private const val TAG = "OnyxService"
 
@@ -86,6 +83,12 @@ class PlaybackService : MediaSessionService() {
     private val handler = Handler(Looper.getMainLooper())
     private var artworkFile: File? = null
 
+    /* ---------- нормализация: данные приходят с очередью ---------- */
+    private val loudnessById = HashMap<String, ItemLoudness>()
+    private var userVolume = 1f
+    private var manualBoostMb = 0
+    private var lastApplied = ""
+
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
@@ -105,6 +108,9 @@ class PlaybackService : MediaSessionService() {
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             val p = player ?: return
             Log.i(TAG, "track → ${item?.mediaId} (index=${p.currentMediaItemIndex}, reason=$reason)")
+            /* КЛЮЧЕВОЕ: громкость нового трека применяется ЗДЕСЬ, а не
+               по команде из JS — работает и при замороженном WebView. */
+            applyLoudness("track")
             emit(
                 "track", mapOf(
                     "id" to (item?.mediaId ?: ""),
@@ -132,6 +138,7 @@ class PlaybackService : MediaSessionService() {
             // Без перечепления эффекты (EQ/бас/спектр) молча умирают.
             Log.i(TAG, "audio-session → $audioSessionId, перечепляю эффекты")
             effects.attach(audioSessionId)
+            applyLoudness("session")
             emit("eq", effects.info())
         }
 
@@ -172,10 +179,7 @@ class PlaybackService : MediaSessionService() {
         return if (d == C.TIME_UNSET || d < 0) 0.0 else d / 1000.0
     }
 
-    /**
-     * Payload события "position": id добавлен АДДИТИВНО для ресинка
-     * трека после фона. Единый источник для тика, паузы и discontinuity.
-     */
+    /** Payload события "position": id для ресинка трека после фона. */
     private fun positionPayload(p: ExoPlayer): Map<String, Any?> = mapOf(
         "id" to (p.currentMediaItem?.mediaId ?: ""),
         "position" to p.currentPosition / 1000.0,
@@ -192,15 +196,61 @@ class PlaybackService : MediaSessionService() {
 
     fun emitEq() = emit("eq", effects.info())
 
+    /* ---------- нормализация громкости (уровень D) ---------- */
+
+    /**
+     * Эффективная громкость текущего элемента.
+     * gain — ослабление из анализа (0…1), boost — усиление в mB.
+     * Элемент без данных (старый JS) → gain=1 и ручное усиление.
+     * Логируем только при реальной смене значений: setVolume зовётся
+     * часто во время перетаскивания ползунка.
+     */
+    private fun applyLoudness(why: String) {
+        val p = player ?: return
+        val id = p.currentMediaItem?.mediaId ?: ""
+        val item = loudnessById[id]
+        val gain = item?.gain ?: 1f
+        val boost = item?.boostMb ?: manualBoostMb
+        val vol = (userVolume * gain).coerceIn(0f, 1f)
+        p.volume = vol
+        effects.setLoudness(boost)
+        val sig = "$id|$gain|$boost|$vol"
+        if (sig != lastApplied) {
+            lastApplied = sig
+            Log.i(TAG, "loudness[$why]: gain=$gain boost=${boost}mB volume=$vol")
+        }
+    }
+
+    /** Данные очереди заменяются целиком, затем чистятся ушедшие id. */
+    private fun replaceLoudness(map: Map<String, ItemLoudness>) {
+        loudnessById.putAll(map)
+        val p = player ?: return
+        val alive = HashSet<String>()
+        for (i in 0 until p.mediaItemCount) alive.add(p.getMediaItemAt(i).mediaId)
+        val it = loudnessById.keys.iterator()
+        while (it.hasNext()) if (!alive.contains(it.next())) it.remove()
+    }
+
     private fun repeatModeOf(mode: String): Int = when (mode) {
         "all" -> Player.REPEAT_MODE_ALL
         "one" -> Player.REPEAT_MODE_ONE
         else -> Player.REPEAT_MODE_OFF
     }
 
-    fun setQueue(items: List<MediaItem>, index: Int, positionMs: Long, autoplay: Boolean, shuffle: Boolean, repeat: String) {
+    fun setQueue(
+        items: List<MediaItem>,
+        loudness: Map<String, ItemLoudness>,
+        index: Int,
+        positionMs: Long,
+        autoplay: Boolean,
+        shuffle: Boolean,
+        repeat: String
+    ) {
         val p = player ?: return
         if (items.isEmpty()) return
+        loudnessById.clear()
+        loudnessById.putAll(loudness)
+        lastApplied = ""
         p.setMediaItems(items, index.coerceIn(0, items.size - 1), positionMs)
         p.shuffleModeEnabled = shuffle
         p.repeatMode = repeatModeOf(repeat)
@@ -208,6 +258,9 @@ class PlaybackService : MediaSessionService() {
         p.playWhenReady = autoplay
         effects.attach(p.audioSessionId)
         emitEq()
+        /* Громкость ДО первого сэмпла: transition может не прийти,
+           если стартовый индекс совпал с уже подготовленным. */
+        applyLoudness("queue")
         Log.i(TAG, "Окно: ${items.size}, index=$index, autoplay=$autoplay, shuffle=$shuffle, repeat=$repeat")
     }
 
@@ -216,7 +269,7 @@ class PlaybackService : MediaSessionService() {
      * РЕКОНСИЛЯЦИЯ состава И порядка: remove лишних → add новых на
      * целевой индекс → move существующих на целевой индекс.
      */
-    fun updateQueue(items: List<MediaItem>) {
+    fun updateQueue(items: List<MediaItem>, loudness: Map<String, ItemLoudness>) {
         val p = player ?: return
         if (items.isEmpty()) return
         val want = items.map { it.mediaId }.toSet()
@@ -249,6 +302,10 @@ class PlaybackService : MediaSessionService() {
                 moved++
             }
         }
+        replaceLoudness(loudness)
+        /* Уровень текущего трека мог доехать позже анализа — применяем
+           сразу, не дожидаясь следующего перехода. */
+        applyLoudness("update")
         if (removed + added + moved > 0) {
             Log.i(TAG, "updateQueue: -$removed +$added ⇄$moved → ${p.mediaItemCount} (index=${p.currentMediaItemIndex})")
         }
@@ -266,7 +323,12 @@ class PlaybackService : MediaSessionService() {
     fun seekTo(seconds: Double) { player?.seekTo((seconds * 1000).toLong().coerceAtLeast(0)) }
 
     fun seekToIndex(index: Int, positionMs: Long) {
-        player?.let { if (index in 0 until it.mediaItemCount) it.seekTo(index, positionMs) }
+        player?.let {
+            if (index in 0 until it.mediaItemCount) {
+                it.seekTo(index, positionMs)
+                applyLoudness("seek")
+            }
+        }
     }
 
     fun seekNext() { player?.seekToNextMediaItem() }
@@ -277,7 +339,17 @@ class PlaybackService : MediaSessionService() {
         if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekTo(0)
     }
 
-    fun setVolume(v: Float) { player?.volume = v.coerceIn(0f, 1f) }
+    /** ПОЛЬЗОВАТЕЛЬСКАЯ громкость; per-item ослабение применится поверх. */
+    fun setVolume(v: Float) {
+        userVolume = v.coerceIn(0f, 1f)
+        applyLoudness("volume")
+    }
+
+    /** Ручное усиление: fallback для элементов без данных очереди. */
+    fun setLoudness(gainMb: Int) {
+        manualBoostMb = gainMb.coerceIn(0, 1500)
+        applyLoudness("manual")
+    }
 
     fun setShuffle(on: Boolean) { player?.shuffleModeEnabled = on }
 
@@ -310,6 +382,9 @@ class PlaybackService : MediaSessionService() {
             it.clearMediaItems()
         }
         handler.removeCallbacks(tick)
+        loudnessById.clear()
+        manualBoostMb = 0
+        lastApplied = ""
         effects.release()
         emit("state", mapOf("playing" to false))
         stopSelf()
@@ -328,6 +403,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         instance = null
         eventSink = null
+        loudnessById.clear()
         effects.release()
         session?.release()
         session = null
@@ -340,3 +416,11 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
+/**
+ * Нормализация одного элемента очереди (приходит из JS вместе с ним).
+ * gain — множитель громкости 0…1 (ослабление громких мастеров),
+ * boostMb — усиление в миллибелах для тихих (LoudnessEnhancer, mB).
+ * Отсутствие записи = нет данных: gain 1, ручное усиление.
+ */
+data class ItemLoudness(val gain: Float = 1f, val boostMb: Int = 0)

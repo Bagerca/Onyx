@@ -1,19 +1,26 @@
 // js/views/playerView.js
 /* ============================================================
 ONYX · Экран «Сейчас играет» — ОРКЕСТРАТОР.
-ИЗМЕНЕНО (рефакторинг, партия C · шов 4): резолв маршрута,
-grace-окно своего deep-link, legacy-алиас триммера и syncRoute
-переехали в player/deepLink.js; покраска инфо-блока (заголовок,
-авторство, чипы, бейдж очереди) — в player/info.js. Здесь
-остались вызовы link.activeTrack / link.syncRoute / info.paint —
-публичный контракт экрана (mount) не изменился.
+ИЗМЕНЕНО (ПЕРЕСБОРКА ПЛЕЕРА): карта refs вынесена в
+player/refs.js (паттерн miniPlayer/dom.js) — оркестратор только
+собирает модули. Нижние чипы «Теги»/«Обрезать» удалены из
+разметки; в шапке рядом с очередью кнопка настроек открывает
+шторку действий (player/actions.js через общие trackActions).
+Заполнение дорожек — градиентный фон самих дорожек
+(css/player-sliders.css v5); инлайн-критикал удалён — геометрия
+больше не живёт в JS. progress.js/transport.js не менялись:
+они пишут те же --pv-p/--pv-v, что красят градиент и кончик.
+Резолв маршрута, grace-окно своего deep-link, legacy-алиас
+триммера и syncRoute — в player/deepLink.js; покраска
+инфо-блока — в player/info.js. Публичный контракт экрана
+(mount) не изменился.
 УНИФИКАЦИЯ: deep-link → utils/resolveTrack.js (общий с editor/trim);
 «Назад» → router.back('/library').
 · год выпуска НЕ выводится на экране плеера — в чипах только
-  альбом и жанр (год остаётся в редакторе/деталях/health);
+альбом и жанр (год остаётся в редакторе/деталях/health);
 · имена авторов и фитующих кликабельны: creditsHtml(tr,{link:true})
-  рендерит кнопки [data-artist], делегированный клик открывает
-  профиль исполнителя (#/artists/:key).
+рендерит кнопки [data-artist], делегированный клик открывает
+профиль исполнителя (#/artists/:key).
 ЗАГОЛОВОК: ведёт player/title.js (владелец — player/info.js) —
 одна строка, длинный хвост растворяется в градиенте только при
 реальном переполнении.
@@ -22,26 +29,25 @@ grace-окно своего deep-link, legacy-алиас триммера и syn
 АДАПТИВНАЯ ТЕМА (Onyx Adaptive): акцент экрана = цвет ТЕКУЩЕГО
 трека, скоуп-переменные на .pv-root через accentPalette; шторка
 очереди (top-layer, ВНЕ .pv-root) получает палитру отдельно.
-ИЗМЕНЕНО (декомпозиция, партия D): локальные accentToken/accentSig/
-accentHex/applyTrackAccent/accentMo заменены ОБЩИМ
-components/screenAccent.js — тем же, что у альбома и профиля.
-Поведение сохранено 1:1 через три опции контроллера:
+Локальные accentToken/accentSig/accentHex/applyTrackAccent/
+accentMo заменены ОБЩИМ components/screenAccent.js — тем же,
+что у альбома и профиля. Поведение сохранено 1:1 через три опции:
 · resolveSync — мгновенная покраска сохранённым цветом из RAM
-  (без flash нейтральным), затем ленивый авто-расчёт;
+(без flash нейтральным), затем ленивый авто-расчёт;
 · sigOf — мемо «id + coverKey + тема + режим»: refreshTrack()
-  зовётся на каждый батч тегов, без мемо скоуп писался бы по кругу
-  и 'onyx:accent' перезапускал бы пульс обложки;
+зовётся на каждый батч тегов, без мемо скоуп писался бы по кругу
+и 'onyx:accent' перезапускал бы пульс обложки;
 · hex() — текущий цвет для палитры шторки очереди.
 ФИКС «BACK ИЗ РЕДАКТОРА ПОКАЗЫВАЕТ „ОТКРОЙТЕ БИБЛИОТЕКУ“»
 (логика в player/deepLink.js):
 · resolveTrackInfo доводит устаревший id до живого через
-  utils/trackLineage (viaLineage=true) — это ТОТ ЖЕ трек после
-  rename, поэтому он показывается и играется, а не подменяется
-  живым плеером;
+utils/trackLineage (viaLineage=true) — это ТОТ ЖЕ трек после
+rename, поэтому он показывается и играется, а не подменяется
+живым плеером;
 · если id не резолвится вовсе, а плеер жив — показываем живой
-  трек и приводим адрес, а не пустой экран;
+трек и приводим адрес, а не пустой экран;
 · пустое состояние остаётся только когда трека нет ни в маршруте,
-  ни в плеере — честное «ничего не играет».
+ни в плеере — честное «ничего не играет».
 АДРЕС ИДЁТ ЗА ЖИВЫМ ТРЕКОМ: router.replaceSilent без
 перемонтирования (обложка/пульс/скролл/фокус не сбрасываются),
 поэтому Back из профиля/альбома возвращает на тот трек, с
@@ -50,23 +56,24 @@ components/screenAccent.js — тем же, что у альбома и проф
 ОБЛОЖКА: визуальный субъект = id + coverKey (правка арта у
 играющего трека перерисовывает экран без перезахода).
 Модули:
-  player/dom.js        каркас + портал в <body> + нижний инсет
-  player/deepLink.js   резолв маршрута, grace-окно, syncRoute, алиас
-  player/adapter.js    команды к components/player.js
-  player/backdrop.js   кроссфейд запечённого стекла + цвет ауры
-  player/cover.js      обложка, плейсхолдер, 3D-наклон
-  player/info.js       заголовок/кредиты/чипы/бейдж очереди
-  components/coverPulse.js  контурный пульс + дыхание обложки
-  components/screenAccent.js  адаптивный акцент скоупа (общий)
-  player/progress.js   перемотка: drag/клавиатура/досчётка
-  player/transport.js  play/prev/next/shuffle/repeat + громкость
-  player/actions.js    Теги / Обрезать
-  player/queueSheet.js очередь воспроизведения
+player/dom.js        каркас + портал в <body> + нижний инсет
+player/refs.js       карта ссылок на узлы разметки (единственный владелец)
+player/deepLink.js   резолв маршрута, grace-окно, syncRoute, алиас
+player/adapter.js    команды к components/player.js
+player/backdrop.js   кроссфейд запечённого стекла + цвет ауры
+player/cover.js      обложка, плейсхолдер, 3D-наклон
+player/info.js       заголовок/кредиты/чипы/бейдж очереди
+components/coverPulse.js  контурный пульс + дыхание обложки
+components/screenAccent.js  адаптивный акцент скоупа (общий)
+player/progress.js   перемотка: drag/клавиатура/досчётка
+player/transport.js  play/prev/next/shuffle/repeat + громкость
+player/actions.js    меню настроек трека (теги/обрезка)
+player/queueSheet.js очередь воспроизведения
 Плюс: плавная полоса хотбара (components/miniProgress.js).
-ИЗМЕНЕНО (партия U1b-3): локальный resolvedMode() удалён —
-единое чтение режима документа themes.currentMode() (сигнатура
-акцента и палитра шторки очереди красятся тем же правилом, что
-общий контроллер акцента и карточка цвета редактора).
+Локальный resolvedMode() удалён — единое чтение режима документа
+themes.currentMode() (сигнатура акцента и палитра шторки очереди
+красятся тем же правилом, что общий контроллер акцента и
+карточка цвета редактора).
 ============================================================ */
 import store from '../store.js';
 import router from '../router.js';
@@ -80,6 +87,7 @@ import { initMiniProgress } from '../components/miniProgress.js';
 import { createCoverPulse } from '../components/coverPulse.js';
 import { createScreenAccent } from '../components/screenAccent.js';
 import { buildScreen, buildEmpty, mountPortal, bindBottomInset } from './player/dom.js';
+import { collectRefs } from './player/refs.js';
 import { createDeepLink, installLegacyAlias } from './player/deepLink.js';
 import { createBackdrop } from './player/backdrop.js';
 import { createCover } from './player/cover.js';
@@ -92,6 +100,7 @@ import * as cmd from './player/adapter.js';
 
 /* Legacy-алиасы триммера (#/trimmer… → #/trim…) — на всё приложение. */
 installLegacyAlias();
+
 /* Плавный хотбар — живёт всё время приложения, не только на экране плеера */
 try { initMiniProgress(); }
 catch (e) { console.warn('[PlayerScreen] miniProgress не стартовал:', e && e.message); }
@@ -104,10 +113,12 @@ export function mount(outlet, ctx) {
   anchor.className = 'view player-view';
   anchor.setAttribute('aria-hidden', 'true');
   outlet.appendChild(anchor);
+
   /* Резолв маршрута + решение «маршрут или живой плеер» + запуск. */
   const link = createDeepLink(ctx);
   const activeTrack = link.activeTrack;
   const current = activeTrack();
+
   /* - Пустое состояние: трека нет ни в маршруте, ни в плеере - */
   if (!current) {
     const empty = buildEmpty('Откройте библиотеку и запустите любой трек — он появится здесь.');
@@ -132,28 +143,11 @@ export function mount(outlet, ctx) {
       anchor.remove();
     };
   }
-  /* - Каркас и ссылки - */
+
+  /* - Каркас и ссылки (карта refs — player/refs.js) - */
   const root = buildScreen();
   const unmountPortal = mountPortal(root);
-  const q = sel => root.querySelector(sel);
-  const refs = {
-    root,
-    bdA: q('[data-bd-a]'), bdB: q('[data-bd-b]'),
-    back: q('[data-back]'), queueBtn: q('[data-queue]'), qBadge: q('[data-qbadge]'),
-    scroll: q('[data-scroll]'),
-    coverWrap: q('[data-cover-wrap]'), cover: q('[data-cover]'),
-    coverPh: q('[data-cover-ph]'),
-    pulseEl: q('[data-cover-pulse]'), pulse: q('[data-pulse]'),
-    title: q('[data-title]'), artist: q('[data-artist]'), tags: q('[data-tags]'),
-    progress: q('[data-progress]'), seekWrap: q('[data-seek-wrap]'),
-    seek: q('[data-seek]'), bubble: q('[data-bubble]'),
-    cur: q('[data-cur]'), dur: q('[data-dur]'),
-    play: q('[data-play]'), prev: q('[data-prev]'), next: q('[data-next]'),
-    shuffle: q('[data-shuffle]'), repeat: q('[data-repeat]'), repeatOne: q('[data-repeat-one]'),
-    mute: q('[data-mute]'), vol: q('[data-vol]'),
-    volWrap: q('[data-vol-wrap]'), volPct: q('[data-vol-pct]'),
-    actions: q('[data-actions]'),
-  };
+  const refs = collectRefs(root);
   const unbindBottom = bindBottomInset(root);
   const backdrop = createBackdrop(refs);
   const cover = createCover(refs);
@@ -162,6 +156,7 @@ export function mount(outlet, ctx) {
   const progress = createProgress(refs);
   const transport = createTransport(refs);
   const actions = createActions(refs, () => activeTrack());
+
   /* ---------- Адаптивная тема: общий контроллер акцента ----------
      resolveSync — сохранённый цвет мгновенно (без flash),
      resolve     — ленивый авто-расчёт из обложки,
@@ -187,6 +182,7 @@ export function mount(outlet, ctx) {
       return hex ? { hex } : null;
     },
   });
+
   /* Ручной цвет / массовый подбор / перезагрузка JSON. */
   const onTrackColor = e => {
     const id = e.detail && e.detail.id;
@@ -195,9 +191,11 @@ export function mount(outlet, ctx) {
     accent.refresh();   // сброс мемо + свежий субъект
   };
   window.addEventListener('onyx:trackcolor', onTrackColor);
+
   /* - Шапка - */
   const onBack = () => goBack();
   refs.back.addEventListener('click', onBack);
+
   const onQueue = () => {
     try {
       const p = cmd.state();
@@ -221,6 +219,7 @@ export function mount(outlet, ctx) {
     }
   };
   refs.queueBtn.addEventListener('click', onQueue);
+
   /* - Кликабельные имена авторов → профиль исполнителя - */
   const onArtistClick = e => {
     const btn = e.target.closest('[data-artist]');
@@ -238,6 +237,7 @@ export function mount(outlet, ctx) {
     router.navigate('/artists/' + encodeURIComponent(g.key));
   };
   refs.artist.addEventListener('click', onArtistClick);
+
   /* - Инфо о треке - */
   let shownId = null, shownCoverKey = null;
   function refreshTrack() {
@@ -261,6 +261,7 @@ export function mount(outlet, ctx) {
   const un1 = store.subscribe(['player', 'library'], refreshTrack,
     s => [s.player.currentId, s.player.queue, s.library.tracks]);
   refreshTrack();
+
   /* Space — play/pause, когда фокус не на контроле */
   const onKey = e => {
     if (e.code !== 'Space') return;
@@ -271,7 +272,9 @@ export function mount(outlet, ctx) {
   };
   root.addEventListener('keydown', onKey);
   requestAnimationFrame(() => { try { root.focus({ preventScroll: true }); } catch { /* noop */ } });
+
   console.log('[PlayerScreen] экран открыт:', shownId, '· вход:', link.kind);
+
   return () => {
     un1();
     window.removeEventListener('onyx:trackcolor', onTrackColor);

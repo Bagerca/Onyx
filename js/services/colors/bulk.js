@@ -1,8 +1,6 @@
 // js/services/colors/bulk.js
 /* ============================================================
 ONYX · Массовый авто-подбор цветов треков.
-Выделено из services/trackColorService.js (партия B): bulk —
-самостоятельная пакетная операция, а не часть персиста/API.
 Правила прежние, ДОСЛОВНО:
 · параллелизм = perf.caps().coversConcurrency (тир устройства);
 · отмена МЕЖДУ треками (каждый трек атомарен);
@@ -12,30 +10,40 @@ ONYX · Массовый авто-подбор цветов треков.
 · один persistNow в конце (и при падении — тоже);
 · форма результата {ok,total,done,colored,painted,skipped,kept,
   cancelled,ms} и busy-ответ — байт-в-байт прежние.
+
+ИЗМЕНЕНО: свежесть auto решает предикат isFresh(entry, track),
+инъектируемый фасадом; ФОЛБЭК теперь тоже общий — algo.autoFresh
+(coverKey + версия алгоритма), а не локальное сравнение coverKey.
+Legacy-записи v1 перекрашиваются массово (painted растёт), ручные
+не трогаются. Версия алгоритма берётся из чистого colors/algo.js,
+поэтому модуль не зависит от состояния sidecar.js.
 Зависимости ИНЪЕКТИРУЮТСЯ фасадом (паттерн player/queueSync):
-ensureReady/entryOf/computeAuto/emit/persistNow — обратных
-импортов фасада нет, циклов нет.
+ensureReady/entryOf/computeAuto/emit/persistNow/isFresh —
+обратных импортов фасада нет, циклов нет.
 ============================================================ */
 import store from '../../store.js';
 import perf from '../../utils/perf.js';
 import { sleep } from '../../utils/helpers.js';
 import { audit } from '../../utils/audit.js';
+import { autoFresh } from './algo.js';
 
 /**
-* @param {Object} deps
-* @param {()=>Promise} deps.ensureReady   init() фасада (ленивая загрузка)
-* @param {(track:Object)=>Object|null} deps.entryOf
-* @param {(track:Object)=>Promise<string|null>} deps.computeAuto
-* @param {(id:string|null)=>void} deps.emit
-* @param {()=>Promise} deps.persistNow
-*/
-export function createColorBulk({ ensureReady, entryOf, computeAuto, emit, persistNow }) {
+ * @param {Object} deps
+ * @param {()=>Promise} deps.ensureReady   init() фасада (ленивая загрузка)
+ * @param {(track:Object)=>Object|null} deps.entryOf
+ * @param {(track:Object)=>Promise<string|null>} deps.computeAuto
+ * @param {(id:string|null)=>void} deps.emit
+ * @param {()=>Promise} deps.persistNow
+ * @param {(entry:Object,track:Object)=>boolean} [deps.isFresh]
+ */
+export function createColorBulk({ ensureReady, entryOf, computeAuto, emit, persistNow, isFresh = null }) {
   let running = false;
+  const isEntryFresh = typeof isFresh === 'function' ? isFresh : autoFresh;
 
   /**
-  * @param {{onProgress?:Function,isCancelled?:Function}} hooks
-  * @returns {{ok,total,done,colored,painted,skipped,kept,cancelled,ms}}
-  */
+   * @param {{onProgress?:Function,isCancelled?:Function}} hooks
+   * @returns {{ok,total,done,colored,painted,skipped,kept,cancelled,ms}}
+   */
   async function run(hooks = {}) {
     if (running) return { ok: false, reason: 'busy', total: 0, done: 0, colored: 0, painted: 0, skipped: 0, kept: 0, cancelled: false, ms: 0 };
     await ensureReady();
@@ -57,14 +65,14 @@ export function createColorBulk({ ensureReady, entryOf, computeAuto, emit, persi
         const slice = tracks.slice(i, i + batch);
         await Promise.all(slice.map(async tr => {
           if (cancelled()) return;
-          const fresh = store.findTrack(tr.id);
-          if (!fresh) { skipped++; done++; report(); return; }
-          const e = entryOf(fresh);
+          const freshTrack = store.findTrack(tr.id);
+          if (!freshTrack) { skipped++; done++; report(); return; }
+          const e = entryOf(freshTrack);
           if (e && e.src === 'manual') { kept++; done++; report(); return; }
-          if (e && e.src === 'auto' && e.coverKey && e.coverKey === fresh.coverKey) { colored++; done++; report(); return; }
-          const hex = await computeAuto(fresh);
+          if (isEntryFresh(e, freshTrack)) { colored++; done++; report(); return; }
+          const hex = await computeAuto(freshTrack);
           done++;
-          if (hex) { colored++; painted++; emit(fresh.id); }
+          if (hex) { colored++; painted++; emit(freshTrack.id); }
           else skipped++;
           report();
         }));
@@ -80,7 +88,8 @@ export function createColorBulk({ ensureReady, entryOf, computeAuto, emit, persi
     }
     const ms = Math.round(performance.now() - t0);
     audit('color.bulk.done', { total, colored, painted, skipped, kept, cancelled: isCancelled || undefined, ms });
-    console.log(`[TrackColor] итог: окрашено ${colored} (новых ${painted}), без обложки ${skipped}, ручных ${kept}` + (isCancelled ? ', отменено' : '') + `, ${ms} мс`);
+    console.log(`[TrackColor] итог: окрашено ${colored} (новых ${painted}), без обложки ${skipped}, ручных ${kept}` +
+      (isCancelled ? ', отменено' : '') + `, ${ms} мс`);
     return { ok: true, total, done, colored, painted, skipped, kept, cancelled: isCancelled, ms };
   }
 

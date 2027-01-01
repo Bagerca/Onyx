@@ -1,0 +1,16 @@
+{
+  "app": "onyx",
+  "kind": "shaders",
+  "version": 1,
+  "order": [
+    "liquid",
+    "ripple",
+    "swirl",
+    "wipe",
+    "mosaic",
+    "glitch",
+    "embers",
+    "blinds",
+    "spiral"
+  ]
+}

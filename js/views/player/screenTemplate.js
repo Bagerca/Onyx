@@ -1,32 +1,36 @@
 // js/views/player/screenTemplate.js
 /* ============================================================
 ONYX · Разметка экрана «Сейчас играет» (полный и пустой).
-Выделено из views/player/dom.js (партия C · шов 5). Здесь только
-шаблон: классы и data-атрибуты перенесены ДОСЛОВНО — CSS
-(player-screen/cover/info/controls/sheet) и модули экрана
-(backdrop/cover/coverPulse/info/progress/transport/actions) не
-меняются.
+Классы и data-атрибуты — контракт с CSS (player-screen/cover/
+info/controls/sliders/sheet) и модулями экрана (backdrop/cover/
+coverPulse/info/progress/transport/actions).
 ИНВАРИАНТ ПЕРВОГО КАДРА: ensureStyles() зовётся ПЕРВОЙ строкой
-обоих билдеров — критикал и листы обязаны быть в документе ДО
-создания DOM (иначе иконки кадр-другой висят в натуральных
-размерах). Порядок не менять.
-КОНТУРНЫЙ ПУЛЬС v3: внутри .pv-cover-pulse живут обложка (z1),
+обоих билдеров — листы обязаны быть в документе ДО создания
+DOM. Инлайн-критикал удалён (criticalCss.js): геометрия живёт
+только в статических листах, ensureStyles лишь добирает <link>.
+КОНТУРНЫЙ ПУЛЬС: внутри .pv-cover-pulse живут обложка (z1),
 неоновый кант [data-pulse-rim] (z2), внешнее свечение
 [data-pulse-glow] (z3) и canvas [data-pulse] (z4).
 SAFE-ЗОНА: .pv-cover-wrap несёт padding под весь эффект и
 увеличенный max-width — скролл-контейнер не срезает свечение.
-ИЗМЕНЕНО: КОНЧИК ПОЛЗУНКОВ — ОБЩАЯ РАЗМЕТКА.
-Прежде здесь были две ручные копии мягкого слоя:
-.pv-seek-soft > carrier > trail/spill/halo/cap и
-.pv-vol-soft > carrier > cap (у громкости — только колпачок).
-Теперь обе вставки — tipMarkup() из components/sliderTip.js:
-структура одна на приложение (её же берёт хотбар), кожа —
-.onyx-tip* в css/components/controls.css. Громкость получила
-полный кончик, как перемотка.
-Бусина перемотки осталась отдельным слоем ВНЕ клипа (она обязана
-выступать за дорожку) и инсетнута на радиус — её центр совпадает
-с центром колпачка на любой позиции, включая 0% и 100%.
-УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js.
+ПОЛЗУНКИ v5: заполнение — НЕ отдельный элемент. Дорожка — ОДИН
+узел, её фон — градиент с жёсткой остановкой по --pv-p/--pv-v
+(владелец — css/player-sliders.css). Скругление делает
+border-radius самого фона дорожки: ни clip-path, ни дочерних
+слоёв, ни трансформов — класс багов клип-композитинга Android
+WebView устранён конструктивно (паттерн .range, как у Spotify /
+YouTube Music). Кончик — ОБЩАЯ разметка tipMarkup()
+(components/sliderTip.js), кожа .onyx-tip* в controls.css.
+Бусина перемотки — отдельный слой ВНЕ дорожки, инсетнута на
+радиус: её центр совпадает с центром колпачка на 0% и 100%.
+ИЗМЕНЕНО (ПЕРЕСБОРКА ШАПКИ): нижний блок <nav class="pv-actions">
+(чипы «Теги»/«Обрезать») УДАЛЁН — действия открываются из меню
+кнопки настроек. В шапке справа теперь ДВЕ кнопки в обёртке
+.pv-head-side: настройки (data-settings, иконка settings) и
+очередь (data-queue, бейдж сохранён). Шапка — grid 1fr auto 1fr
+(player-screen.css): титул строго по центру, «Назад» слева.
+УНИФИКАЦИЯ: пустое состояние строит components/emptyState.js
+(buildEmpty не менялся; его CTA наследует кожу .pv-chip).
 ============================================================ */
 import router from '../../router.js';
 import { icon } from '../../utils/icons.js';
@@ -56,9 +60,12 @@ export function buildScreen() {
 <div class="pv-head-mid">
 <span class="pv-head-title">${esc(t('player.nowPlaying'))}</span>
 </div>
+<div class="pv-head-side">
+<button class="pv-icon-btn" data-settings type="button" aria-label="${esc(t('player.settings'))}" title="${esc(t('player.settings'))}">${icon('settings')}</button>
 <button class="pv-icon-btn pv-queue-btn" data-queue type="button" aria-label="${esc(t('player.queue'))}">
 ${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
 </button>
+</div>
 </header>
 <div class="pv-scroll" data-scroll>
 <div class="pv-stage">
@@ -79,7 +86,7 @@ ${icon('queue')}<span class="pv-queue-badge" data-qbadge hidden>0</span>
 </div>
 <div class="pv-progress" data-progress>
 <div class="pv-seek-wrap" data-seek-wrap>
-<div class="pv-seek-track" aria-hidden="true"><div class="pv-seek-fill"></div></div>
+<div class="pv-seek-track" aria-hidden="true"></div>
 ${tipMarkup()}
 <div class="pv-seek-thumb-carrier" aria-hidden="true"><i class="pv-seek-thumb"></i></div>
 <input class="pv-seek" data-seek type="range" min="0" max="1000" step="1" value="0" aria-label="Перемотка">
@@ -100,17 +107,13 @@ ${icon('repeat')}<b class="pv-repeat-one" data-repeat-one hidden>1</b>
 <div class="pv-volume">
 <button class="pv-icon-btn pv-vol-btn" data-mute type="button" aria-label="${esc(t('player.mute'))}">${icon('volume')}</button>
 <div class="pv-vol-wrap" data-vol-wrap>
-<div class="pv-vol-track" aria-hidden="true"><div class="pv-vol-fill"></div></div>
+<div class="pv-vol-track" aria-hidden="true"></div>
 ${tipMarkup()}
 <input class="pv-vol" data-vol type="range" min="0" max="100" step="1" value="50"
 aria-label="${esc(t('player.volume'))}">
 </div>
 <span class="pv-vol-pct" data-vol-pct>50%</span>
 </div>
-<nav class="pv-actions" data-actions aria-label="Действия с треком">
-<button class="pv-chip" data-act="tags" type="button">${icon('tag')}<span>${esc(t('player.editTags'))}</span></button>
-<button class="pv-chip" data-act="trim" type="button">${icon('scissors')}<span>${esc(t('player.trim'))}</span></button>
-</nav>
 </div>
 </div>`;
   return root;
@@ -143,4 +146,5 @@ export function buildEmpty(text) {
   }));
   return root;
 }
+
 export default { buildScreen, buildEmpty };

@@ -1,0 +1,114 @@
+.onyx-holo {
+  --holo-x: 0.5;
+  --holo-y: 0.5;
+  --holo-a: 0;
+  --holo-o: 0;
+}
+
+.pv-cover-wrap.onyx-holo-wrap {
+  transform-style: preserve-3d;
+}
+.pv-cover-wrap.onyx-holo-wrap.is-live {
+  will-change: transform;
+}
+
+.onyx-holo-foil,
+.onyx-holo-glare,
+.onyx-holo-sparkle {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.onyx-holo.is-loaded:not(.holo-off) .onyx-holo-foil {
+  opacity: calc(var(--holo-o) * 0.55);
+  mix-blend-mode: overlay;
+  background-image:
+    repeating-linear-gradient(
+      calc(105deg + (var(--holo-x) - 0.5) * 50deg),
+      color-mix(in srgb, var(--accent) 72%, #ff5d8f) 0%,
+      color-mix(in srgb, var(--accent) 68%, #ffd76a) 9%,
+      color-mix(in srgb, var(--accent) 70%, #6affc8) 18%,
+      color-mix(in srgb, var(--accent) 68%, #6ab7ff) 27%,
+      color-mix(in srgb, var(--accent) 72%, #c86aff) 36%,
+      color-mix(in srgb, var(--accent) 72%, #ff5d8f) 45%
+    ),
+    repeating-linear-gradient(
+      calc(-40deg + (var(--holo-y) - 0.5) * 40deg),
+      transparent 0%,
+      var(--accent-glow) 6%,
+      transparent 12%
+    );
+  background-size: 240% 240%, 190% 190%;
+  background-position:
+    calc(var(--holo-x) * 100%) calc(var(--holo-y) * 100%),
+    calc((1 - var(--holo-x)) * 100%) calc((1 - var(--holo-y)) * 100%);
+  background-blend-mode: screen;
+  filter: saturate(1.15) brightness(1.05);
+}
+
+.onyx-holo.is-loaded:not(.holo-off) .onyx-holo-glare {
+  opacity: calc(var(--holo-o) * 0.8);
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    farthest-corner circle at calc(var(--holo-x) * 100%) calc(var(--holo-y) * 100%),
+    color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.30)) 0%,
+    var(--accent-glow) 24%,
+    transparent 62%
+  );
+}
+
+.onyx-holo.is-loaded:not(.holo-off) .onyx-holo-sparkle {
+  opacity: calc(var(--holo-o) * 0.5);
+  mix-blend-mode: color-dodge;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 9 -5.2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23s)'/%3E%3C/svg%3E"),
+    radial-gradient(
+      farthest-corner circle at calc(var(--holo-x) * 100%) calc(var(--holo-y) * 100%),
+      var(--accent) 0%,
+      var(--accent-glow) 20%,
+      transparent 55%
+    );
+  background-size: 120px 120px, 100% 100%;
+  background-position:
+    calc(var(--holo-x) * 60px) calc(var(--holo-y) * 60px),
+    center;
+  background-blend-mode: multiply;
+  -webkit-mask-image: radial-gradient(
+    farthest-corner circle at calc(var(--holo-x) * 100%) calc(var(--holo-y) * 100%),
+    #000 0%,
+    rgba(0, 0, 0, 0.45) 26%,
+    transparent 58%
+  );
+  mask-image: radial-gradient(
+    farthest-corner circle at calc(var(--holo-x) * 100%) calc(var(--holo-y) * 100%),
+    #000 0%,
+    rgba(0, 0, 0, 0.45) 26%,
+    transparent 58%
+  );
+}
+
+.onyx-holo.holo-off .onyx-holo-foil,
+.onyx-holo.holo-off .onyx-holo-glare,
+.onyx-holo.holo-off .onyx-holo-sparkle {
+  display: none;
+}
+.pv-cover-wrap.onyx-holo-wrap.holo-off {
+  transform: none;
+}
+
+[data-perf="low"] .onyx-holo-foil,
+[data-perf="low"] .onyx-holo-glare,
+[data-perf="low"] .onyx-holo-sparkle {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onyx-holo-foil,
+  .onyx-holo-glare,
+  .onyx-holo-sparkle { display: none; }
+  .pv-cover-wrap.onyx-holo-wrap { transform: none !important; }
+}

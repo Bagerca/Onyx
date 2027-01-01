@@ -1,45 +1,52 @@
 // js/views/player/actions.js
 /* ============================================================
-   ONYX · Действия экрана: только «Теги» и «Обрезать».
-   ФИКС 404: канонический маршрут триммера — /trim/:id (он и
-   зарегистрирован в app.js); прежняя кнопка шила мимо него.
-   Эквалайзер доступен в настройках и #/equalizer, коллекции —
-   во вкладке снизу; с экрана плеера кнопки убраны намеренно.
-   ============================================================ */
-import router from '../../router.js';
-import { toast } from '../../components/modal.js';
+ONYX · Действия экрана «Сейчас играет» — меню настроек трека.
+ИЗМЕНЕНО (ПЕРЕСБОРКА ПЛЕЕРА): нижние чипы «Теги»/«Обрезать»
+убраны из разметки; вместо них в шапке рядом с очередью живёт
+кнопка настроек (data-settings). Тап открывает ОБЩУЮ шторку
+sheetMenu с пунктами «Редактировать теги» / «Обрезать аудио».
+Пункты НЕ дублируются: их собирают готовые фабрики
+trackActions.editTags / trackActions.trim (components/trackMenu.js)
+— тот же единый источник, что у меню трека в библиотеке; маршруты
+канонические (#/editor/:id, #/trim/:id). Шторка — обычный <dialog>:
+системная кнопка Back закрывает её штатно (backButtonService).
+Контракт createActions(refs, getTrack) сохранён: playerView зовёт
+его как раньше, внутри читается refs.settings (карта — refs.js).
+============================================================ */
+import { sheetMenu, toast } from '../../components/modal.js';
+import { trackActions } from '../../components/trackMenu.js';
+import { t } from '../../utils/strings.js';
 
 export function createActions(refs, getTrack) {
-  const onClick = e => {
-    const btn = e.target.closest('[data-act]');
-    if (!btn) return;
+  const btn = refs && refs.settings;
+  if (!btn) {
+    console.warn('[PlayerActions] кнопка настроек не найдена — меню не подключено');
+    return { destroy() {} };
+  }
+  const onClick = () => {
     const tr = getTrack();
     if (!tr) {
-      toast('Сначала выберите трек', 'warning');
+      toast(t('player.locateNoTrack'), 'warning');
       return;
     }
-    const act = btn.dataset.act;
     try {
-      if (act === 'tags') {
-        const path = '/editor/' + encodeURIComponent(tr.id);
-        console.log('[PlayerActions] tags →', path);
-        router.navigate(path);
-      } else if (act === 'trim') {
-        const path = '/trim/' + encodeURIComponent(tr.id);
-        console.log('[PlayerActions] trim →', path);
-        router.navigate(path);
-      }
-    } catch (err) {
-      console.error('[PlayerActions] навигация не удалась:', err);
-      toast('Не удалось открыть экран', 'error');
+      console.log('[PlayerActions] настройки трека → меню (теги/обрезка):', tr.name);
+      sheetMenu({
+        title: tr.title || tr.name,
+        items: [
+          trackActions.editTags(tr),
+          trackActions.trim(tr),
+        ],
+      });
+    } catch (e) {
+      console.error('[PlayerActions] меню не открылось:', e);
     }
   };
-  refs.actions.addEventListener('click', onClick);
-
-  /* TODO: Future Enhancement — закрепляемые действия (пин EQ
-     из настроек), если пользователи попросят вернуть ярлык. */
+  btn.addEventListener('click', onClick);
+  /* TODO: Future Enhancement — третий пункт «Эквалайзер» (#/equalizer)
+     и закрепляемые действия, если пользователи попросят. */
   return {
-    destroy() { refs.actions.removeEventListener('click', onClick); }
+    destroy() { btn.removeEventListener('click', onClick); },
   };
 }
 

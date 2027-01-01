@@ -20,10 +20,20 @@ import org.json.JSONObject
 
 /**
  * ONYX · Capacitor-мост к PlaybackService.
- * Контракт фиксированный (никакого probing подписей, как у @capgo):
- * методы — команды, события — состояние. Все обращения к ExoPlayer
- * маршалируются на main looper; сервис стартует ДО posted-блока,
- * поэтому onCreate гарантированно выполняется раньше команды.
+ * Контракт фиксированный: методы — команды, события — состояние.
+ * Все обращения к ExoPlayer маршалируются на main looper; сервис
+ * стартует ДО posted-блока, поэтому onCreate гарантированно раньше
+ * команды.
+ *
+ * ИЗМЕНЕНО (УРОВЕНЬ D): parseQueue читает из каждого элемента
+ * АДДИТИВНЫЕ поля нормализации — gain (0…1) и boost (mB) — и отдаёт
+ * их сервису вместе со списком MediaItem. Сервис применяет их сам в
+ * момент перехода, поэтому фоновый автопереход при замороженном
+ * WebView звучит с правильной громкостью. Старый JS без этих полей
+ * даёт gain=1/boost=0 — поведение ровно прежнего APK.
+ * setVolume теперь означает ПОЛЬЗОВАТЕЛЬСКУЮ громкость (сервис
+ * домножает её на gain элемента); setLoudness остался ручным
+ * усилением-fallback. Ни один метод/событие не удалены.
  */
 @CapacitorPlugin(
     name = "OnyxPlayer",
@@ -33,9 +43,9 @@ import org.json.JSONObject
     ]
 )
 class OnyxPlayerPlugin : Plugin() {
-
     companion object {
         private const val TAG = "OnyxPlugin"
+        private const val BOOST_MAX_MB = 1500
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -50,7 +60,6 @@ class OnyxPlayerPlugin : Plugin() {
     }
 
     /* ---------- Сериализация событий ---------- */
-
     private fun toJs(v: Any?): Any = when (v) {
         null -> JSONObject.NULL
         is Map<*, *> -> JSObject().also { o -> v.forEach { (k, value) -> o.put(k.toString(), toJs(value)) } }
@@ -71,7 +80,6 @@ class OnyxPlayerPlugin : Plugin() {
     }
 
     /* ---------- Доступ к сервису ---------- */
-
     private fun ensureService(foreground: Boolean) {
         if (PlaybackService.instance != null) return
         val intent = Intent(context, PlaybackService::class.java)
@@ -101,25 +109,35 @@ class OnyxPlayerPlugin : Plugin() {
         }
     }
 
-    private fun parseTracks(call: PluginCall): List<androidx.media3.common.MediaItem> {
+    /**
+     * Список MediaItem + карта нормализации по mediaId.
+     * gain/boost АДДИТИВНЫ: их отсутствие = нет данных (1 / 0).
+     */
+    private fun parseQueue(call: PluginCall): Pair<List<androidx.media3.common.MediaItem>, Map<String, ItemLoudness>> {
         val arr = call.getArray("tracks") ?: JSArray()
-        val out = ArrayList<androidx.media3.common.MediaItem>()
+        val items = ArrayList<androidx.media3.common.MediaItem>()
+        val loudness = HashMap<String, ItemLoudness>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val uri = o.optString("uri", "")
             if (uri.isEmpty()) continue
-            out.add(
+            val id = o.optString("id", "t$i")
+            items.add(
                 PlaybackService.mediaItem(
-                    o.optString("id", "t$i"), uri,
+                    id, uri,
                     o.optString("title", ""), o.optString("artist", ""), o.optString("album", "")
                 )
             )
+            if (o.has("gain") || o.has("boost")) {
+                val gain = (o.optDouble("gain", 1.0)).toFloat().coerceIn(0f, 1f)
+                val boost = o.optInt("boost", 0).coerceIn(0, BOOST_MAX_MB)
+                loudness[id] = ItemLoudness(gain, boost)
+            }
         }
-        return out
+        return items to loudness
     }
 
     /* ---------- Транспорт ---------- */
-
     @PluginMethod
     fun ping(call: PluginCall) {
         call.resolve(JSObject().put("pong", true).put("service", PlaybackService.instance != null))
@@ -127,7 +145,7 @@ class OnyxPlayerPlugin : Plugin() {
 
     @PluginMethod
     fun setQueue(call: PluginCall) {
-        val items = parseTracks(call)
+        val (items, loudness) = parseQueue(call)
         if (items.isEmpty()) {
             call.reject("Пустая очередь")
             return
@@ -138,16 +156,16 @@ class OnyxPlayerPlugin : Plugin() {
         val shuffle = call.getBoolean("shuffle", false) ?: false
         val repeat = call.getString("repeat", "off") ?: "off"
         withService(call, foreground = autoplay) { svc, c ->
-            svc.setQueue(items, index, (position * 1000).toLong(), autoplay, shuffle, repeat)
+            svc.setQueue(items, loudness, index, (position * 1000).toLong(), autoplay, shuffle, repeat)
             c.resolve()
         }
     }
 
     @PluginMethod
     fun updateQueue(call: PluginCall) {
-        val items = parseTracks(call)
+        val (items, loudness) = parseQueue(call)
         withService(call) { svc, c ->
-            svc.updateQueue(items)
+            svc.updateQueue(items, loudness)
             c.resolve()
         }
     }
@@ -188,6 +206,7 @@ class OnyxPlayerPlugin : Plugin() {
         withService(call) { svc, c -> svc.seekPrevious(); c.resolve() }
     }
 
+    /** Пользовательская громкость: сервис домножит её на gain элемента. */
     @PluginMethod
     fun setVolume(call: PluginCall) {
         val volume = (call.getDouble("volume", 1.0) ?: 1.0).toFloat()
@@ -219,7 +238,6 @@ class OnyxPlayerPlugin : Plugin() {
     }
 
     /* ---------- Эквалайзер и эффекты ---------- */
-
     @PluginMethod
     fun getEq(call: PluginCall) {
         withService(call) { svc, c ->
@@ -255,15 +273,14 @@ class OnyxPlayerPlugin : Plugin() {
         withService(call) { svc, c -> svc.effects.setBass(strength.toShort()); c.resolve() }
     }
 
-    // TODO: Future Enhancement — UI постоянная громкость через LoudnessEnhancer
+    /** Ручное усиление (fallback для элементов без данных очереди). */
     @PluginMethod
     fun setLoudness(call: PluginCall) {
         val gain = call.getInt("gain", 0) ?: 0
-        withService(call) { svc, c -> svc.effects.setLoudness(gain); c.resolve() }
+        withService(call) { svc, c -> svc.setLoudness(gain); c.resolve() }
     }
 
     /* ---------- Спектр (Visualizer, нужен RECORD_AUDIO) ---------- */
-
     @PluginMethod
     fun setVisualizer(call: PluginCall) {
         val enable = call.getBoolean("enabled", false) ?: false
@@ -290,7 +307,6 @@ class OnyxPlayerPlugin : Plugin() {
     }
 
     /* ---------- Уведомления (Android 13+) ---------- */
-
     @PluginMethod
     fun requestNotifications(call: PluginCall) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {

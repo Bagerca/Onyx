@@ -6,26 +6,25 @@ ONYX · Единый Store. Pub/Sub с батчингом через rAF.
 · Позиция воспроизведения идёт по отдельному каналу.
 · Индекс треков Map → findTrack за O(1).
 · patchTracks / touchLibrary — тихое накопление патчей.
-
 ИЗМЕНЕНО (УНИФИКАЦИЯ ОЧЕРЕДИ И КОНТЕКСТА): в срезе player объявлены
 поля единой модели порядка —
 · context    — дескриптор списка, который слушают (library/album/
-               artist/list); null = библиотека;
+artist/list); null = библиотека;
 · anchorId   — последний трек, сыгранный ИЗ контекста: после ручной
-               очереди воспроизведение продолжается ПОСЛЕ него;
+очереди воспроизведение продолжается ПОСЛЕ него;
 · queueTrail — уже прозвучавшие ручные треки (для «назад» внутри
-               очереди);
+очереди);
 · shuffleSeed— сид детерминированного перемешивания контекста.
 Карта «queueSources» больше не используется: продолжение не зависит
 от того, откуда добавлен трек очереди.
 replaceTrack переносит ВСЕ ссылки на id: очередь, сыгранную очередь,
 currentId, якорь и ids списка-контекста — иначе после переименования
 навигация теряла точку отсчёта.
-
 ПРЕЕМСТВЕННОСТЬ id: rememberRename (utils/trackLineage.js) — устаревший
 маршрут #/track/:id доводится до живого трека в utils/resolveTrack.js.
 ОСНОВНАЯ ТЕМА — Onyx Adaptive; резолв темы живёт в инлайн-бутстрапе
 index.html и публикуется в window.__ONYX_BOOT_THEME__.
+ИЗМЕНЕНО (Этап 1): в срез equalizer добавлено поле preamp (0…12 дБ).
 ============================================================ */
 import { debounce } from './utils/helpers.js';
 import perf from './utils/perf.js';
@@ -33,10 +32,13 @@ import { ADAPTIVE_THEME_ID } from './themes.js';
 import { rememberRename } from './utils/trackLineage.js';
 
 const LS_SETTINGS = 'onyx.settings', LS_RESUME = 'onyx.resume';
+
 function loadLS(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
+
 const savedSettings = loadLS(LS_SETTINGS, {});
 const bootTheme = (typeof window !== 'undefined' && window.__ONYX_BOOT_THEME__) || null;
 const startTheme = (bootTheme && bootTheme.theme) || savedSettings.theme || ADAPTIVE_THEME_ID;
+
 if (bootTheme && bootTheme.migrated) {
   console.log('[Store] тема по умолчанию →', startTheme, '(прежний дефолт не был выбран явно)');
 }
@@ -59,7 +61,9 @@ const state = {
     volume: savedSettings.volume ?? 0.85, muted: false,
     repeat: 'off', shuffle: false, shuffleSeed: 0
   },
-  equalizer: { enabled: false, preset: 'flat', bands: [0, 0, 0, 0, 0], bass: 0, mode: 'off', info: null },
+  equalizer: { 
+    enabled: false, preset: 'flat', bands: [0, 0, 0, 0, 0], bass: 0, preamp: 0, mode: 'off', info: null 
+  },
   ui: {
     search: '', sort: 'title', sortDir: 'asc', sortSeed: 0,
     colMode: 'albums',
@@ -136,6 +140,7 @@ export function get() { return state; }
 export function set(slice, patch) { state[slice] = { ...state[slice], ...patch }; scheduleNotify(); }
 
 const persistSettings = debounce(() => { try { localStorage.setItem(LS_SETTINGS, JSON.stringify(state.settings)); } catch (e) { console.warn('[Store] settings persist', e); } }, 250);
+
 export function setSettings(patch) { set('settings', patch); persistSettings(); }
 export function setUi(patch) { set('ui', patch); }
 
@@ -172,7 +177,7 @@ export function touchLibrary() {
 }
 
 /* Замена трека с новым id (переименование файла): библиотека + очередь
-   + сыгранная очередь + якорь + список-контекст. */
++ сыгранная очередь + якорь + список-контекст. */
 export function replaceTrack(oldId, next) {
   if (!next || !next.id) return;
   let found = false;
@@ -195,7 +200,7 @@ export function replaceTrack(oldId, next) {
   }
   state.player = { ...state.player, queue, queueTrail, currentId, anchorId, context };
   /* Историю браузера править нельзя — запоминаем преемника, чтобы
-     устаревший #/track/:id (Back после rename) резолвился в этот трек. */
+  устаревший #/track/:id (Back после rename) резолвился в этот трек. */
   if (oldId !== next.id) {
     try { rememberRename(oldId, next.id); }
     catch (e) { console.warn('[Store] преемственность id:', e && e.message); }
@@ -221,19 +226,24 @@ export function setPosition(position, duration) {
 }
 
 export function setEqualizer(patch) { set('equalizer', patch); }
+
 export function findTrack(id) { return trackIndex.get(id) || null; }
 
 export function setCollections(list) { state.collections = list.slice(); scheduleNotify(); }
+
 export function upsertCollection(col) {
   const i = state.collections.findIndex(c => c.id === col.id);
   const next = state.collections.slice();
   if (i >= 0) next[i] = col; else next.push(col);
   state.collections = next; scheduleNotify();
 }
+
 export function removeCollection(id) { state.collections = state.collections.filter(c => c.id !== id); scheduleNotify(); }
+
 export function findCollection(id) { return state.collections.find(c => c.id === id) || null; }
 
 export function persistResume(snapshot) { try { localStorage.setItem(LS_RESUME, JSON.stringify(snapshot)); } catch (e) { console.warn('[Store] resume persist', e); } }
+
 export function loadResume() { return loadLS(LS_RESUME, null); }
 
 export default {

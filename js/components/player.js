@@ -12,24 +12,26 @@ player/volume.js        громкость/нормализация/спектр
 player/metadata.js      обложка → mediaSession + native artwork
 player/resumeStore.js   персист позиции и контекста
 
-ИЗМЕНЕНО (УНИФИКАЦИЯ ОЧЕРЕДИ И КОНТЕКСТА):
-1) Двух правд больше нет. Порядок задаёт queueSync.sequence():
-   контекст до якоря + сыгранная очередь + очередь + контекст после.
-   «Далее» и «назад» — соседи в этом списке, поэтому тап по треку в
-   СЕРЕДИНЕ библиотеки и «назад» дают трек ВЫШЕ по порядку экрана,
-   а не «последний прослушанный». История прослушивания удалена.
-2) Запуск трека: ops.noteStart(id, source) — источник становится
-   контекстом; трек из очереди контекст НЕ меняет; после очереди
-   воспроизведение возвращается в контекст на место якоря.
-3) Доставка в натив ДВУХПУТЕВАЯ: цель уже есть в доставленном окне →
-   бесшовный seekToIndex (без паузы и ребалансировки); иначе полная
-   пересборка окна с центром на цели. После доставки queue.sync()
-   перецентрирует окно (updateQueue реконсилирует состав и порядок).
-4) shuffle кодируется В ПОРЯДКЕ контекста (сид), нативный shuffle
-   выключен: JS и Media3 идут по одному и тому же списку и в фоне.
-5) repeat=all делает окно циклическим; переключение repeat/shuffle
-   пересобирает окно без перезапуска трека.
-Поведение громкости, восстановления, resume и метаданных прежнее.
+ПОРЯДОК ВОСПРОИЗВЕДЕНИЯ (не менялся):
+1) порядок задаёт queueSync.sequence();
+2) ops.noteStart(id, source) — источник становится контекстом;
+3) доставка в натив двухпутевая: бесшовный seekToIndex, иначе
+   пересборка окна с центром на цели; затем queue.sync();
+4) shuffle кодируется В ПОРЯДКЕ контекста (сид);
+5) repeat=all делает окно циклическим.
+
+ИЗМЕНЕНО (УРОВЕНЬ D — ГРОМКОСТЬ В ФОНЕ):
+· уровень нормализации уезжает в натив ВМЕСТЕ с очередью (payload
+  несёт gain/boost), поэтому автопереход при ЗАМОРОЖЕННОМ WebView
+  звучит правильно — прежде новый трек играл с уровнем предыдущего;
+· onGain переотправляет окно (queue.sync): сигнатура окна включает
+  уровни, поэтому доехавший анализ обновляет громкость ТЕКУЩЕГО
+  трека сразу и без перезапуска — и заполняет данные будущих;
+· смена настроек нормализации тоже переотправляет окно: выключение
+  тумблера обязано снять ослабление со всех доставленных элементов.
+Прежние гарантии уровня A сохранены: playToken отсекает устаревший
+запуск после ожидания уровня, prepareGain даёт бюджет 120 мс,
+prefetchAhead греет следующие треки, syncGain красит нативный переход.
 ============================================================ */
 import store from '../store.js';
 import visualizer from '../services/visualizerService.js';
@@ -52,6 +54,9 @@ import { createResumeStore } from './player/resumeStore.js';
 
 const P = () => store.get().player;
 const S = () => store.get().settings;
+
+/* Токен запуска: отсекает устаревший playTrack после ожидания gain. */
+let playToken = 0;
 
 /* ---------- сборка листьев (порядок инициализации важен) ---------- */
 const h5 = createHtml5Engine({
@@ -80,6 +85,25 @@ const recovery = createRecovery({
 });
 const volume = createVolumePolicy({ getEngine: () => engine });
 
+/* ---------- предзагрузка уровня следующих треков ---------- */
+function prefetchAhead() {
+  if (!S().normalize) return;
+  const ids = [];
+  const cur = P().currentId;
+  if (engine.queueMode) {
+    const win = queue.delivered();
+    const i = win.indexOf(cur);
+    if (i >= 0) ids.push(...win.slice(i + 1, i + 3));
+  }
+  if (!ids.length) {
+    try {
+      const c = ops.continuation();
+      if (c && c.id) ids.push(c.id);
+    } catch (e) { console.warn('[Player] continuation для prefetch', e && e.message); }
+  }
+  if (ids.length) volume.prefetch(ids);
+}
+
 /* ---------- кэш blob-URL (публичные обёртки прежние) ---------- */
 export function invalidateTrackUrl(id) { return cache.invalidate(id); }
 export function clearUrlCache() { cache.clear(); }
@@ -88,17 +112,29 @@ function onHtml5Ready() { return recovery.onHtml5Ready(); }
 
 /* ---------- воспроизведение ---------- */
 export async function playTrack(id, { autoplay = true, position = 0, source = null } = {}) {
+  const mine = ++playToken;
   const live = liveId(id) || id;
   const track = store.findTrack(live);
   if (!track) { toast(t('player.loadError'), 'error'); return; }
-  /* Контекст/якорь/очередь обновляются ДО построения последовательности:
-     иначе целевой трек не найдёт своё место в порядке. */
+
+  /* Контекст/якорь/очередь обновляются ДО построения последовательности. */
   ops.noteStart(live, source);
   recovery.setIntent({ autoplay: !!autoplay, position: position || 0 });
+
+  /* Уровень ДО первого сэмпла (бюджет 120 мс, никогда не бросает). */
+  await volume.prepareGain(track);
+  if (mine !== playToken) {
+    console.log('[Player] запуск устарел пока ждали уровень — пропускаю:', track.name);
+    return;
+  }
+
   try {
     if (engine.queueMode) {
       if (track.source !== 'native') console.warn('[Player] web-источник в APK может не играть нативно:', track.name);
       store.setPlayer({ currentId: live, position, duration: track.duration || 0, playing: false });
+      /* Пользовательская громкость ДО доставки окна; per-item gain
+         уйдёт внутри payload и применится нативом на старте. */
+      volume.applyVolume();
       const di = queue.deliveredIndex(live);
       if (di >= 0) {
         /* Бесшовно: цель уже доставлена в нативном окне. */
@@ -110,10 +146,9 @@ export async function playTrack(id, { autoplay = true, position = 0, source = nu
         await engine.setQueue(queue.payload(win.ids), index, position, autoplay);
         queue.remember(win.ids);
       }
-      /* Окно обязано быть центрировано на новом текущем треке —
-         иначе фоновый автопереход упрётся в край окна раньше времени. */
       queue.sync();
       volume.syncVisualizer();
+      prefetchAhead();
     } else {
       const url = await cache.urlFor(track);
       h5.setPendingSeek(position);
@@ -124,6 +159,7 @@ export async function playTrack(id, { autoplay = true, position = 0, source = nu
       if (engine === h5.engine && S().spectrum !== false) {
         visualizer.attachAudio(h5.audio).then(() => visualizer.resume()).catch(() => {});
       }
+      prefetchAhead();
     }
     volume.applyVolume();
     volume.prepareTrack(track);
@@ -218,8 +254,6 @@ export function cycleRepeat() {
   store.setPlayer({ repeat: r });
   if (engine.queueMode) {
     engine.setRepeat(r);
-    /* repeat=all делает окно циклическим, repeat=one меняет режим
-       натива — состав пересобирается без перезапуска трека. */
     queue.sync(true);
   }
   toast(t('player.repeat.' + r), 'info', 1600);
@@ -228,8 +262,6 @@ export function cycleRepeat() {
 export function toggleShuffle() {
   const s = !P().shuffle;
   const patch = { shuffle: s };
-  /* Сид стабилен: выключил/включил — вернулся к тому же порядку,
-     поэтому «назад» всегда зеркален «далее». */
   if (s && !P().shuffleSeed) patch.shuffleSeed = newShuffleSeed();
   store.setPlayer(patch);
   if (engine.queueMode) queue.replace(P().position || 0, !!P().playing);
@@ -243,6 +275,7 @@ export function setSpectrum(on) {
 }
 
 export function stopAll() {
+  playToken++;
   engine.stop();
   queue.reset();
   cache.clear();
@@ -264,16 +297,20 @@ export function init() {
         const id = liveId(e && e.id) || (e && e.id);
         if (!id) return;
         const tr = store.findTrack(id);
-        /* Натив перешёл сам (очередь, контекст или фоновый автопереход):
-           книга учёта + перецентровка окна, транспорт не участвует. */
+        /* Натив перешёл сам (очередь, контекст, фоновый автопереход):
+           громкость он уже применил из данных окна; здесь книга
+           учёта, перецентровка и добор уровня, если его не было. */
         ops.noteTrack(id);
         store.setPlayer({
           currentId: id,
           position: (e && e.position) || 0,
           duration: (e && e.duration) || (tr && tr.duration) || 0,
         });
+        if (tr) volume.syncGain(tr);
+        else volume.applyVolume();
         queue.sync();
         if (tr) { volume.prepareTrack(tr); meta.publish(tr); }
+        prefetchAhead();
         console.log('[Player] ⏭ native track →', tr ? tr.title : id);
       },
       onPlayRequested: () => volume.syncVisualizer(),
@@ -287,7 +324,12 @@ export function init() {
     toggle: () => playPause(), next: () => next(), prev: () => prev(),
     seek: sec => seek(sec), stop: () => stopAll()
   });
-  normalization.onGain(id => { if (id === P().currentId) volume.applyVolume(); });
+  /* Уровень доехал: красим текущий трек и переотправляем окно —
+     натив получит свежие gain/boost для текущего и будущих треков. */
+  normalization.onGain(id => {
+    if (id === P().currentId) volume.applyVolume();
+    if (engine.queueMode) queue.sync();
+  });
   store.subscribe(['player'], s => {
     resume.flush(s.player.playing ? 'state' : 'pause');
     mediaSession.setPlaying(s.player.playing);
@@ -300,8 +342,12 @@ export function init() {
   store.subscribe(['settings'], () => {
     volume.applyVolume();
     volume.syncVisualizer();
+    /* Выключение нормализации обязано снять ослабление со ВСЕХ
+       доставленных элементов: payload пересчитается с gain=1. */
+    if (engine.queueMode) queue.sync();
     const tr = P().currentId && store.findTrack(P().currentId);
     if (tr && S().normalize) normalization.warm(tr).then(() => volume.applyVolume()).catch(() => {});
+    prefetchAhead();
   }, s => [s.settings.normalize, s.settings.normalizeTarget, s.settings.spectrum]);
   store.subscribe(['library'], () => {
     const id = P().currentId;
@@ -335,6 +381,7 @@ export function init() {
       '· контекст', (r.context && r.context.kind) || 'library');
   }
 }
+
 // TODO: Future Enhancement — gapless/crossfade и playbackSpeed поверх
 // контракта движков (queueSync/html5Engine/nativeEngine уже изолированы).
 export default {

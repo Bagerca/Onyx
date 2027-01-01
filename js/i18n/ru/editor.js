@@ -1,0 +1,72 @@
+// js/i18n/ru/editor.js
+/* ============================================================
+ONYX · Словарь RU · РЕДАКТОР ТЕГОВ (#/editor/:id).
+Поля и режимы сохранения, имя файла и переименование, движок
+FFmpeg, авторство/альбомы чипами, карточка «Цвет трека» и
+модалка-пипетка (picker.*), тост сайдкара цветов.
+Потребители: views/editor/* (dom, draft, creditsFields, saveFlow,
+colorZone), components/colorPicker, services/trackColorService.
+Значения перенесены из монолитного ru.js ДОСЛОВНО.
+============================================================ */
+export default {
+  'editor.title': 'Редактор тегов', 'editor.notFound': 'Трек не найден', 'editor.back': 'Назад',
+  'editor.cover': 'Обложка', 'editor.pickCover': 'Выбрать', 'editor.removeCover': 'Убрать',
+  'editor.dropCover': 'Перетащите обложку сюда',
+  'editor.live': 'Как в библиотеке',
+  'editor.tags': 'Метаданные', 'editor.saveMode': 'Способ сохранения', 'editor.save': 'Сохранение',
+  'editor.overwrite': 'Перезаписать оригинал', 'editor.overwriteDesc': 'Заменить исходный файл; новое имя применится к самому файлу',
+  'editor.copy': 'Сохранить как новый', 'editor.copyDesc': 'Создать новый файл, оригинал не тронут',
+  'editor.fileName': 'Имя файла', 'editor.processing': 'Запись тегов…',
+  'editor.stage.read': 'Чтение файла…', 'editor.stage.save': 'Сохранение на диск…',
+  'editor.nameAuto': 'Имя собирается из названия автоматически',
+  'editor.nameManual': 'Имя задано вручную',
+  'editor.nameSync': 'Собрать из названия',
+  'editor.nameWillRename': 'Файл будет переименован: {from} → {to}',
+  'editor.nameSame': 'Имя файла совпадает с текущим',
+  'editor.nameApplied': 'Файл сохранён как {name}',
+  'editor.renameDone': 'Файл переименован: {name}',
+  'editor.dirty': 'Есть несохранённые изменения',
+  'editor.engineLoading': 'FFmpeg загружается…', 'editor.engineReady': 'FFmpeg готов — все форматы',
+  'editor.engineFallback': 'FFmpeg недоступен — MP3 через ID3Writer', 'editor.engineFail': 'FFmpeg недоступен — нужен интернет для загрузки',
+  'editor.credits': 'Авторство и альбомы',
+  'editor.artists': 'Авторы', 'editor.featured': 'При участии (feat.)', 'editor.albums': 'Альбомы',
+  'editor.artistPh': 'Имя автора…', 'editor.featuredPh': 'Кто участвует в записи…', 'editor.albumPh': 'Название альбома…',
+  'editor.artistHint': 'Несколько авторов — отдельными тегами. «feat» вручную писать не нужно.',
+  'editor.albumHint': 'Трек может входить в несколько альбомов — добавьте каждый отдельным тегом.',
+  'editor.collabs': 'Замечен в коллаборациях', 'editor.collabsHint': 'Нажмите, чтобы добавить автора в фиты.',
+  'editor.featWith': 'фит с {names}', 'editor.asMain': 'основной автор', 'editor.asFeat': 'участвовал в фитах',
+  'editor.new': 'новый тег', 'editor.preview': 'В файл будет записано',
+  'editor.chipCopied': 'Скопировано: {name}',
+  'editor.chipCopyFail': 'Не удалось скопировать имя',
+  'editor.chipCopyHint': 'Скопировать «{name}»',
+  'editor.chipRemove': 'Убрать {name}',
+  'editor.color': 'Цвет трека',
+  'editor.colorHint': 'Цвет для адаптивной темы. Сохраняется отдельно и не меняет аудиофайл.',
+  'editor.color.src.none': 'не задан',
+  'editor.color.src.manual': 'ручной',
+  'editor.color.src.auto': 'авто',
+  'editor.color.auto': 'Из обложки',
+  'editor.color.pick': 'Пипетка',
+  'editor.color.reset': 'Сбросить',
+  'editor.color.hexPh': '#RRGGBB',
+  'editor.color.hexLabel': 'HEX-код цвета',
+  'editor.color.apply': 'Применить',
+  'editor.color.noCover': 'Нет обложки для автоподбора. Выберите цвет вручную.',
+  'editor.color.derived': 'Цвет из обложки: {hex}',
+  'editor.color.deriveFail': 'Не удалось подобрать цвет из обложки',
+  'editor.color.applied': 'Цвет применён: {hex}',
+  'editor.color.invalid': 'Введите HEX в формате #RRGGBB',
+  'editor.color.resetDone': 'Ручной цвет сброшен',
+  'editor.color.preview': 'Так цвет выглядит в плеере',
+  'editor.color.tones': 'Оттенки',
+  'editor.color.toneApply': 'Применить оттенок {hex}',
+  'editor.color.swatchPick': 'Выбрать цвет с обложки',
+
+  'picker.title': 'Выбор цвета',
+  'picker.hint': 'Нажмите или проведите по обложке, чтобы выбрать цвет',
+  'picker.apply': 'Применить',
+  'picker.system': 'Системная пипетка',
+  'picker.fail': 'Не удалось загрузить обложку',
+
+  'trackColor.fileWarn': 'Цвета треков сохранены только на этом устройстве: нет доступа к записи в папку музыки.',
+};

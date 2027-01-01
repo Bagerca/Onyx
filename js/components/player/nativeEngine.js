@@ -1,24 +1,20 @@
 // js/components/player/nativeEngine.js
 /* ============================================================
 ONYX · Нативный движок OnyxPlayer (Media3/ExoPlayer).
-Контракт движка прежний: name/queueMode/setQueue/seekToIndex/
-updateQueue/play/pause/seek/volume/next/prev/setShuffle/setRepeat/
+Контракт движка: name/queueMode/setQueue/seekToIndex/updateQueue/
+play/pause/seek/volume/loudness/next/prev/setShuffle/setRepeat/
 setArtwork/setVisualizer/stop/markVisualizerAsked.
 
-ИЗМЕНЕНО (УНИФИКАЦИЯ ПОРЯДКА):
-1) НАТИВНЫЙ SHUFFLE ВСЕГДА ВЫКЛЮЧЕН. Порядок задаёт JS
-   (queueSync.sequence + детерминированный shuffle по сиду), поэтому
-   список в Media3 и список в Store — один и тот же. Прежде натив
-   тасовал сам, а JS считал соседей по-своему: «далее» и «назад»
-   расходились с фоновым автопереходом.
-2) REPEAT: нативу отдаётся только 'one'. Режим 'all' закодирован
-   ЦИКЛИЧЕСКИМ окном (queueSync.windowAt), поэтому повтор крутит весь
-   контекст, а не доставленный кусок списка.
-3) РЕСИНК ПОСЛЕ ФОНА: событие 'position' несёт аддитивное поле id
-   текущего MediaItem. Пока WebView заморожен, Media3 уходит вперёд
-   по окну сам, а события 'track' теряются; несовпадение id со Store
-   прогоняется через хук onTrack (стор, книга учёта, метаданные,
-   перецентровка окна). Старый APK без поля → ресинк молча пропускается.
+1) НАТИВНЫЙ SHUFFLE ВСЕГДА ВЫКЛЮЧЕН — порядок задаёт JS.
+2) REPEAT: нативу отдаётся только 'one', 'all' закодирован окном.
+3) РЕСИНК ПОСЛЕ ФОНА по position.id.
+
+ИЗМЕНЕНО (уровень C): добавлен loudness(dB) — системный
+LoudnessEnhancer (метод плагина setLoudness уже существует,
+контракт моста НЕ меняется). Он работает ПОСЛЕ регулятора
+громкости плеера и имеет встроенный лимитер, поэтому подъём
+тихих треков не клиппует. Значение мемоизируется: applyVolume
+зовётся часто, мост не спамим. stop() гасит усиление.
 ============================================================ */
 import store from '../../store.js';
 import visualizer from '../../services/visualizerService.js';
@@ -28,6 +24,8 @@ import { t } from '../../utils/strings.js';
 
 const P = () => store.get().player;
 const nativeRepeat = mode => (mode === 'one' ? 'one' : 'off');
+const BOOST_EPS = 0.05;
+const MAX_BOOST_DB = 15;
 
 /**
  * @param {{onTrack?:Function, onPlayRequested?:Function, onEnded?:Function}} hooks
@@ -36,12 +34,18 @@ const nativeRepeat = mode => (mode === 'one' ? 'one' : 'off');
 export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () => {}, onEnded = () => {} } = {}) {
   const OP = capPlugin('OnyxPlayer');
   if (!OP || typeof OP.setQueue !== 'function') return null;
+
   let notifAsked = false, vizAsked = false;
+  let lastBoost = -1;
+
   const bind = (ev, fn) => { try { OP.addListener(ev, fn); } catch (e) { console.warn('[Player] listener ' + ev, e); } };
+
   bind('track', e => {
     try { onTrack(e); } catch (err) { console.error('[Player] onTrack', err); }
   });
+
   bind('state', e => store.setPlayer({ playing: !!e.playing }));
+
   bind('position', e => {
     const id = e && e.id;
     if (id && id !== P().currentId) {
@@ -52,20 +56,34 @@ export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () =>
     }
     store.setPosition((e && e.position) || 0, (e && e.duration) || 0);
   });
+
   bind('ended', () => {
     store.setPlayer({ playing: false });
     console.log('[Player] окно завершено (native)');
     try { onEnded(); } catch (err) { console.error('[Player] onEnded', err); }
   });
+
   bind('error', e => {
     console.error('[Player] native error', e && e.message);
     toast(t('player.loadError'), 'error');
     store.setPlayer({ playing: false });
   });
+
   bind('fft', e => { if (e && e.bands) visualizer.pushNativeBands(e.bands); });
+
+  async function applyBoost(db) {
+    const v = Math.max(0, Math.min(MAX_BOOST_DB, Number(db) || 0));
+    if (Math.abs(v - lastBoost) < BOOST_EPS) return;
+    lastBoost = v;
+    if (typeof OP.setLoudness !== 'function') return;
+    try { await OP.setLoudness({ gain: Math.round(v * 100) }); }
+    catch (e) { console.warn('[Player] setLoudness', e && e.message); }
+  }
+
   return {
     name: 'onyx',
     queueMode: true,
+
     async setQueue(tracks, index, position, autoplay) {
       await OP.setQueue({
         tracks,
@@ -76,8 +94,14 @@ export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () =>
         repeat: nativeRepeat(P().repeat),
       });
     },
+
     async seekToIndex(index, position) { await OP.seekToIndex({ index, position: position || 0 }); },
-    async updateQueue(tracks) { try { await OP.updateQueue({ tracks }); } catch (e) { console.warn('[Player] updateQueue', e && e.message); } },
+
+    async updateQueue(tracks) {
+      try { await OP.updateQueue({ tracks }); }
+      catch (e) { console.warn('[Player] updateQueue', e && e.message); }
+    },
+
     async play() {
       if (!notifAsked) {
         notifAsked = true;
@@ -87,18 +111,25 @@ export function createNativeEngine({ onTrack = () => {}, onPlayRequested = () =>
       }
       await OP.play();
     },
+
     async pause() { await OP.pause(); },
     async seek(sec) { await OP.seekTo({ position: sec }); },
     async volume(v) { try { await OP.setVolume({ volume: v }); } catch (_) { /* noop */ } },
+    async loudness(db) { await applyBoost(db); },
     async next() { await OP.seekNext(); },
     async prev() { await OP.seekPrevious(); },
-    /* Порядок уже перемешан на стороне JS — нативный shuffle не включаем. */
     async setShuffle() { try { await OP.setShuffle({ enabled: false }); } catch (_) { /* noop */ } },
     async setRepeat(mode) { try { await OP.setRepeat({ mode: nativeRepeat(mode) }); } catch (_) { /* noop */ } },
     async setArtwork(b64) { try { await OP.setArtwork({ base64: b64 }); } catch (e) { console.warn('[Player] artwork', e && e.message); } },
     async setVisualizer(on) { try { await OP.setVisualizer({ enabled: !!on }); } catch (_) { /* noop */ } },
-    async stop() { try { await OP.stop(); } catch (_) { /* noop */ } },
-    markVisualizerAsked() { vizAsked = true; }
+
+    async stop() {
+      try { await OP.stop(); } catch (_) { /* noop */ }
+      await applyBoost(0);
+    },
+
+    markVisualizerAsked() { vizAsked = true; },
   };
 }
+
 export default { createNativeEngine };

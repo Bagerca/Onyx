@@ -5,20 +5,28 @@
 ============================================================
 ONYX · Сборщик исходников проекта в один текстовый файл
 (для передачи LLM, ревью или архива контекста).
-
 Запуск из корня проекта:
     python scripts/collect_context.py
     python scripts/collect_context.py -o context.txt --max-kb 300
-    python scripts/collect_context.py D:\path\to\project
-    python scripts/collect_context.py --with-mirrors   # + www/ и android/assets (×3 размер)
-
+    python scripts/collect_context.py path/to/project
+    python scripts/collect_context.py --with-mirrors   # + www/ и android/assets (x3 размер)
 Формат совместим с _llm_context.txt:
     - START OF FILE <относительный/путь> -
     <содержимое файла>
     - END OF FILE <путь> -
-
 Исключаются: node_modules, vendor (сторонние либы), сборочные
 артефакты, бинарники, lock-файлы, зеркала веба (по умолчанию).
+
+ИЗМЕНЕНО (ФИКС SyntaxError: unmatched ')'): docstring содержал
+последовательность r"", которая закрывала строку раньше времени,
+а путь D:\\path\\to\\project давал невалидный escape. Оба дефекта
+устранены: docstring обычный (без r), путь заменён на path/to/project.
+
+ВАЖНО: этот модуль — ЕДИНСТВЕННЫЙ источник правил обхода.
+scripts/scan_size.py импортирует отсюда INCLUDE_EXT / SPECIAL_NAMES /
+EXCLUDE_* / *_PREFIXES / is_excluded_rel, поэтому при импорте здесь
+не должно быть побочных эффектов: вся работа живёт под
+if __name__ == '__main__'.
 ============================================================
 """
 import argparse
@@ -32,7 +40,9 @@ INCLUDE_EXT = {
     '.html', '.htm', '.css', '.js', '.mjs', '.cjs', '.ts', '.mts',
     '.json', '.md', '.kt', '.kts', '.gradle', '.xml', '.yml', '.yaml',
     '.properties', '.pro', '.svg', '.sh', '.bat', '.py',
+    '.glsl',  # шейдеры Onyx: shaders/<id>/fragment.glsl
 }
+
 # Файлы без расширения, которые всё равно нужны
 SPECIAL_NAMES = {'.gitignore', '.gitattributes', '.editorconfig'}
 
@@ -42,16 +52,19 @@ EXCLUDE_DIR_NAMES = {
     'build', 'intermediates', 'outputs', 'generated', '.cxx', '.kotlin',
     'captures', 'vendor', 'dist',
 }
+
 # Конкретные файлы-шумы
 EXCLUDE_FILE_NAMES = {
     'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'local.properties',
     'gradlew', 'gradlew.bat', '_llm_context.txt', 'onyx_context.txt',
 }
+
 # Префиксы путей (от корня), исключаемые всегда
 ALWAYS_EXCLUDE_PREFIXES = [
     'assets/ffmpeg',                              # wasm + минифицированное ядро
     'android/capacitor-cordova-android-plugins',  # генерируемые заглушки
 ]
+
 # Зеркала веба: копии корня, включаются только флагом --with-mirrors
 MIRROR_PREFIXES = ['www', 'android/app/src/main/assets']
 
@@ -64,7 +77,7 @@ def is_excluded_rel(rel_lower, prefixes):
 
 
 def read_text(path):
-    """UTF-8 (с BOM и без) → cp1251 (русские Windows-комментарии) → replace."""
+    """UTF-8 (с BOM и без) -> cp1251 (русские Windows-комментарии) -> replace."""
     try:
         raw = path.read_bytes()
     except OSError:
@@ -84,6 +97,7 @@ def collect(root, max_bytes, prefixes):
     for cur, dirs, files in os.walk(root):
         rel_dir = Path(cur).relative_to(root).as_posix()
         base = '' if rel_dir == '.' else rel_dir
+
         # prune: не спускаемся в мусорные папки (node_modules огромный)
         keep = []
         for d in dirs:
@@ -92,6 +106,7 @@ def collect(root, max_bytes, prefixes):
                 continue
             keep.append(d)
         dirs[:] = keep
+
         for name in files:
             nl = name.lower()
             if nl in EXCLUDE_FILE_NAMES:
@@ -128,21 +143,26 @@ def collect(root, max_bytes, prefixes):
 
 
 def main():
+    # Windows-консоль (cp1251) не печатает часть символов без этого
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description='ONYX · сборка исходников в один txt')
-    ap.add_argument('root', nargs='?', default=None, help='корень проекта (по умолчанию — родитель scripts/)')
+
+    ap = argparse.ArgumentParser(description='ONYX: сборка исходников в один txt')
+    ap.add_argument('root', nargs='?', default=None,
+                    help='корень проекта (по умолчанию - родитель scripts/)')
     ap.add_argument('-o', '--out', default='onyx_context.txt', help='выходной файл')
     ap.add_argument('--max-kb', type=int, default=400, help='лимит размера одного файла, КБ')
-    ap.add_argument('--with-mirrors', action='store_true', help='включить зеркала www/ и android/assets')
+    ap.add_argument('--with-mirrors', action='store_true',
+                    help='включить зеркала www/ и android/assets')
     args = ap.parse_args()
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
     if not root.is_dir():
         print('[collect] Корень не найден:', root)
         sys.exit(1)
+
     out = Path(args.out)
     if not out.is_absolute():
         out = root / out
@@ -155,46 +175,49 @@ def main():
         prefixes += MIRROR_PREFIXES
 
     included, skipped_big, skipped_read = collect(root, args.max_kb * 1024, prefixes)
+
     # не включаем сам выходной файл (при кастомном -o внутри проекта)
     included = [e for e in included if (root / e[0]).resolve() != out]
+
     if not included:
-        print('[collect] Нечего собирать — проверь корень:', root)
+        print('[collect] Нечего собирать - проверь корень:', root)
         sys.exit(1)
 
     total_kb = sum(len(t) for _, _, t in included) // 1024
     lines = []
     lines.append('=' * 60)
-    lines.append('ONYX · КОНТЕКСТ ПРОЕКТА')
-    lines.append(f'Собран: {datetime.now():%Y-%m-%d %H:%M} · файлов: {len(included)} · ~{total_kb} КБ')
-    lines.append(f'Корень: {root}')
-    mirror_note = '' if args.with_mirrors else ' · зеркала www/ и android/assets исключены (копии корня)'
+    lines.append('ONYX: КОНТЕКСТ ПРОЕКТА')
+    lines.append('Собран: ' + datetime.now().strftime('%Y-%m-%d %H:%M') +
+                 ' : файлов: ' + str(len(included)) + ' : ~' + str(total_kb) + ' КБ')
+    lines.append('Корень: ' + str(root))
+    mirror_note = '' if args.with_mirrors else ' : зеркала www/ и android/assets исключены (копии корня)'
     lines.append('Исключены: node_modules, vendor, бинарники, lock-файлы' + mirror_note)
     lines.append('=' * 60)
     lines.append('')
     lines.append('СОСТАВ:')
     for rel, size, _ in included:
-        lines.append(f'  {rel} ({size / 1024:.1f} КБ)')
+        lines.append('  ' + rel + ' (' + f'{size / 1024:.1f}' + ' КБ)')
     lines.append('')
     for rel, _, text in included:
-        lines.append(f'- START OF FILE {rel} -')
+        lines.append('- START OF FILE ' + rel + ' -')
         lines.append(text.rstrip('\n'))
-        lines.append(f'- END OF FILE {rel} -')
+        lines.append('- END OF FILE ' + rel + ' -')
         lines.append('')
 
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines))
 
     out_kb = out.stat().st_size / 1024
-    print(f'[collect] ✓ {out}')
-    print(f'[collect] файлов: {len(included)} · размер: {out_kb / 1024:.2f} МБ')
+    print('[collect] OK: ' + str(out))
+    print('[collect] файлов: ' + str(len(included)) + ' : размер: ' + f'{out_kb / 1024:.2f}' + ' МБ')
     if skipped_big:
-        print(f'[collect] пропущено по лимиту {args.max_kb} КБ: {len(skipped_big)}')
+        print('[collect] пропущено по лимиту ' + str(args.max_kb) + ' КБ: ' + str(len(skipped_big)))
         for rel, size in skipped_big[:10]:
-            print(f'  — {rel} ({size / 1024:.0f} КБ)')
+            print('  - ' + rel + ' (' + str(size // 1024) + ' КБ)')
     if skipped_read:
-        print(f'[collect] не прочитано/бинарных: {skipped_read}')
+        print('[collect] не прочитано/бинарных: ' + str(skipped_read))
     if out_kb > 6 * 1024:
-        print('[collect] ВНИМАНИЕ: файл > 6 МБ — для LLM уменьши --max-kb или сузь список.')
+        print('[collect] ВНИМАНИЕ: файл > 6 МБ - для LLM уменьши --max-kb или сузь список.')
 
 
 if __name__ == '__main__':

@@ -11,21 +11,27 @@ ONYX · IndexedDB v4.
 инвалидации, deleteMany у tracks.
 ИЗМЕНЕНО (ФИКС «вечный сплэш на втором запуске»):
 · tx() получил onabort → reject. Abort транзакции без error
-  (например, явный abort) раньше оставлял Promise навечно
-  pending — тихое зависание записи; все вызовы tx уже обёрнуты
-  в try/catch, отказ теперь логируется, а не висит.
+раньше оставлял Promise навечно pending — тихое зависание записи.
 · evictByTs: та же защита onabort у курсорной транзакции.
-· init(): onblocked → warn. Открытие той же версии не блокируется,
-  но если соединение держит старую вкладку/процесс — это видно
-  в logcat. Таймаута open НАМЕРЕННО нет: агрессивный fallback
-  в память показал бы пустую библиотеку и потерял бы записи;
-  симптом вечного сплэша закрывает watchdog в app.js.
+· init(): onblocked → warn. Таймаута open НАМЕРЕННО нет: агрессивный
+fallback в память показал бы пустую библиотеку и потерял бы записи.
+
+ИЗМЕНЕНО (УРОВЕНЬ D — КЭШ УРОВНЕЙ НЕ ВЫТЕСНЯЕТ БИБЛИОТЕКУ):
+потолок loudness поднят 600 → 6000. Запись уровня — это ЧИСЛА
+(lufs/peak/algo/mtime ≈ сотня байт), а не блоб: 6000 записей ≈ 0.6 МБ.
+Прежние 600 означали, что массовый анализ библиотеки на 1500+ треков
+сам себя вытеснял (эвикция каждые 40 записей): покрытие упиралось в
+600, а вытесненные треки переизмерялись whole-file декодом заново —
+батарея и время впустую. Потолок теперь выше CAP обхода (5000).
+profiles остаётся 600: там огибающие, а не числа.
 ============================================================ */
 const NAME = 'onyx', VER = 4;
 let db = null;
 const mem = { tracks: new Map(), covers: new Map(), kv: new Map(), demo: new Map(), collections: new Map(), profiles: new Map(), loudness: new Map() };
 const putCounters = { covers: 0, profiles: 0, loudness: 0 };
 const EVICT_EVERY = 40;
+/* Уровни громкости — числа, а не блобы: держим всю библиотеку. */
+const LOUDNESS_CAP = 6000;
 
 function req(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 
@@ -174,10 +180,18 @@ export const profiles = {
 
 export const loudness = {
   get: id => get('loudness', id),
-  put: async r => { await put('loudness', { ...r, ts: Date.now() }); maybeEvict('loudness', 600); },
+  getAll: () => getAll('loudness'),
+  put: async r => { await put('loudness', { ...r, ts: Date.now() }); maybeEvict('loudness', LOUDNESS_CAP); },
+  putMany: async rows => {
+    const list = (rows || []).filter(Boolean);
+    if (!list.length) return;
+    const ts = Date.now();
+    await putMany('loudness', list.map(r => ({ ...r, ts })));
+    maybeEvict('loudness', LOUDNESS_CAP);
+  },
   delete: id => del('loudness', id),
   clear: () => clear('loudness'), count: () => count('loudness'),
-  evict: (max = 600) => evictByTs('loudness', max)
+  evict: (max = LOUDNESS_CAP) => evictByTs('loudness', max)
 };
 
 export async function stats() { return { tracks: await count('tracks'), covers: await count('covers'), collections: await count('collections') }; }

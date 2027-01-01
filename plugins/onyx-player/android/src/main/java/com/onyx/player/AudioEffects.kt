@@ -11,11 +11,24 @@ import kotlin.math.pow
 /**
  * ONYX · Системные аудио-эффекты поверх audio-session ExoPlayer.
  *
- * ОПТИМИЗАЦИЯ: Visualizer больше не работает на максимальной
- * частоте (getMaxCaptureRate = 20000 mHz = 20/с). Берём 12/с и
- * троттлим события до ~14/с — этого достаточно для плавных полос,
- * но заметно меньше FFT-работы, JSON через мост и пробуждений CPU.
+ * ОПТИМИЗАЦИЯ: Visualizer работает на 12 кадрах/с и троттлит
+ * события до ~14/с — достаточно для плавных полос, но заметно
+ * меньше FFT-работы, JSON через мост и пробуждений CPU.
  * Повторный attach с тем же session не пересоздаёт Visualizer.
+ *
+ * ИЗМЕНЕНО (постоянная громкость, уровень C): LoudnessEnhancer
+ * получил ЯВНОЕ управление включением. Прежде он создавался с
+ * setTargetGain, но никогда не включался явно и не восстанавливал
+ * состояние при перечеплении audio-session — подъём тихих треков
+ * мог молча не работать. Теперь:
+ * · setLoudness(gainMb) включает эффект при gain > 0 и выключает
+ *   при нуле (нулевой усиленный тракт не тратит DSP);
+ * · attach() восстанавливает и усиление, и состояние включения
+ *   на новой сессии (смена вывода/формата её меняет);
+ * · потолок усиления снижен до 1500 mB (+15 dB) — политика JS
+ *   ограничивает подъём пиками трека, запас нужен только лимитеру.
+ * LoudnessEnhancer имеет встроенный лимитер, поэтому подъём
+ * не приводит к жёсткому клиппингу.
  */
 class AudioEffects {
     companion object {
@@ -23,12 +36,14 @@ class AudioEffects {
         const val FFT_BANDS = 16
         private const val CAPTURE_RATE_MHZ = 12000   // 12 кадров/с
         private const val FFT_MIN_INTERVAL_MS = 70L  // ≤14 событий/с в JS
+        private const val LOUDNESS_MAX_MB = 1500     // +15 dB
     }
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var loudness: LoudnessEnhancer? = null
     private var visualizer: Visualizer? = null
+
     private var sessionId = 0
     private var visualizerSession = 0
 
@@ -51,11 +66,13 @@ class AudioEffects {
     fun attach(newSessionId: Int) {
         val sameSession = newSessionId == sessionId && sessionId > 0
         releaseExceptVisualizer()
+
         if (newSessionId <= 0) {
             Log.w(TAG, "audio-session не задан — эффекты ждут первого трека")
             return
         }
         sessionId = newSessionId
+
         try {
             val eq = Equalizer(0, sessionId)
             val lv = levels
@@ -68,6 +85,7 @@ class AudioEffects {
         } catch (e: Exception) {
             Log.w(TAG, "Equalizer недоступен на этом устройстве", e)
         }
+
         try {
             bassBoost = BassBoost(0, sessionId).apply {
                 setStrength(bassStrength)
@@ -76,11 +94,17 @@ class AudioEffects {
         } catch (e: Exception) {
             Log.w(TAG, "BassBoost недоступен", e)
         }
+
         try {
-            loudness = LoudnessEnhancer(sessionId).apply { setTargetGain(loudnessGain) }
+            loudness = LoudnessEnhancer(sessionId).apply {
+                setTargetGain(loudnessGain)
+                setEnabled(loudnessGain > 0)
+            }
+            if (loudnessGain > 0) Log.i(TAG, "LoudnessEnhancer восстановлен: +$loudnessGain mB")
         } catch (e: Exception) {
             Log.w(TAG, "LoudnessEnhancer недоступен", e)
         }
+
         if (visualizerWanted) {
             if (sameSession && visualizer != null && visualizerSession == sessionId) {
                 Log.i(TAG, "Visualizer уже на session=$sessionId — не пересоздаю")
@@ -139,10 +163,18 @@ class AudioEffects {
         }
     }
 
-    // TODO: Future Enhancement — UI-слайдер LoudnessEnhancer
+    /** Подъём громкости нормализации: >0 включает эффект, 0 выключает. */
     fun setLoudness(gainMb: Int) {
-        loudnessGain = gainMb.coerceIn(0, 3000)
-        try { loudness?.setTargetGain(loudnessGain) } catch (e: Exception) { Log.w(TAG, "setLoudness", e) }
+        val next = gainMb.coerceIn(0, LOUDNESS_MAX_MB)
+        val changed = next != loudnessGain
+        loudnessGain = next
+        try {
+            loudness?.setTargetGain(loudnessGain)
+            loudness?.setEnabled(loudnessGain > 0)
+            if (changed) Log.i(TAG, "Loudness: +$loudnessGain mB (${if (loudnessGain > 0) "on" else "off"})")
+        } catch (e: Exception) {
+            Log.w(TAG, "setLoudness", e)
+        }
     }
 
     fun setVisualizerEnabled(value: Boolean) {
@@ -194,6 +226,7 @@ class AudioEffects {
             "bass" to bassStrength.toInt(),
             "bassAvailable" to (bassBoost != null),
             "loudnessAvailable" to (loudness != null),
+            "loudness" to loudnessGain,
             "visualizer" to (visualizer != null)
         )
     }

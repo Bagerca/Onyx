@@ -1,0 +1,256 @@
+/* css/player-sliders.css */
+/* ============================================================
+ONYX · Player Sliders — перемотка и громкость, ЕДИНЫЙ владелец.
+ВЕРСИЯ: v5. Живой маркер: --pv-sliders-ver = 5 на
+.pv-progress/.pv-volume (проверяется getComputedStyle).
+
+ИЗМЕНЕНО (ФИКС «ЛЕВЫЙ КРАЙ КВАДРАТНЫЙ, ЛОМАЕТСЯ ПОСЛЕ СМЕНЫ
+ТРЕКА/ПЕРЕЗАГРУЗКИ»). Причина — не комментарии, а гонка трёх
+владельцев геометрии: DOM уже v5 (дорожка — ОДИН узел), лист v4
+описывал дочерний fill (мёртвые селекторы), а criticalCss.js при
+каждом монтировании инжектил инлайн-скелет с transform на
+дорожке. После remount порядок/набор узлов менялся — побеждала
+legacy-конструкция: слева квадратно, на 100% клип/трансформ
+становились тождественными и край «чинился сам».
+
+КОНСТРУКЦИЯ v5 (канон .range из controls.css; тот же паттерн у
+Spotify / YouTube Music):
+· заполнение — ЖЁСТКАЯ остановка linear-gradient в фоне САМОЙ
+  дорожки: accent до calc(--pv-p * 100%), track-fill после;
+· скругление — border-radius самой дорожки: фон режется кривой
+  border-box, левый конец круглый на ЛЮБОЙ позиции, правый на 100%;
+· ни дочерних fill-слоёв, ни clip-path, ни overflow-клипа
+  потомков, ни transform на дорожке — класс багов
+  клип-композитинга Android WebView устранён конструктивно;
+· критичные объявления защищены !important + спецификой (0,2,0):
+  любой старый инлайн/кэш (0,1,0) проигрывает НЕЗАВИСИМО от
+  порядка инжекта и времени загрузки. Инжекта больше нет:
+  criticalCss.js только снимает осиротевший #onyx-pv-critical
+  и добирает отсутствующие <link>.
+
+КАРТА КОНЧИКА ИСПРАВЛЕНА: .onyx-tip (controls.css) объявляет
+--tip-h/--tip-p/--tip-heat НА СЕБЕ, поэтому значения, заданные
+на обёртке, тенировались его собственными объявлениями и кончик
+не ехал за позицией. Теперь карта ставится НА САМ .onyx-tip с
+большей спецификой и читает ТЕ ЖЕ --pv-p/--pv-v, что красят
+градиент дорожки, — рассинхрон полосы и кончика невозможен by
+construction. Гейт --tip-in пишет драйвер sliderTip инлайном
+(здесь не трогаем). Тиры, reduced-motion и медиа владеют своими
+селекторами целиком.
+============================================================ */
+
+/* - Перемотка - */
+.pv-progress { display: flex; flex-direction: column; gap: var(--space-1); --pv-sliders-ver: 5; }
+
+.pv-progress .pv-seek-wrap {
+  --pv-track-h: 4px;
+  position: relative;
+  height: var(--tap-s);
+}
+
+/* Карта на канонический кончик — НА САМОМ .onyx-tip (специфика
+0,3,0 бьёт .onyx-tip 0,1,0 из controls.css). Позиция — тот же
+вар, что красит градиент дорожки. */
+.pv-progress .pv-seek-wrap .onyx-tip {
+  --tip-h: var(--pv-track-h);
+  --tip-p: var(--pv-p, 0);
+  --tip-heat: 0.5;
+}
+/* Жар от состояния плеера: пауза остывает плавно (opacity glow). */
+.pv-root.is-playing .pv-progress .pv-seek-wrap .onyx-tip { --tip-heat: 1; }
+
+/* Дорожка-пилюля: заполнение — жёсткая остановка градиента,
+скругление — собственный border-radius фона. Левый конец
+круглый ВСЕГДА; на 0% видна только пустая дорожка. !important
+гасит любой legacy-инлайн (transform/overflow/плоский фон). */
+.pv-progress .pv-seek-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--pv-track-h) / 2) !important;
+  height: var(--pv-track-h) !important;
+  transform: none !important;
+  will-change: auto !important;
+  overflow: visible !important;
+  -webkit-clip-path: none !important;
+  clip-path: none !important;
+  border-radius: 999px !important;
+  background: linear-gradient(90deg,
+    var(--accent) calc(var(--pv-p, 0) * 100%),
+    var(--track-fill) calc(var(--pv-p, 0) * 100%)) !important;
+  box-shadow: 0 1px 3px var(--scrim);
+}
+
+/* Нейтрализация наследия: дочерних fill в DOM v5 нет; если
+старый кэш/зеркало вернёт узел — он не должен рисоваться. */
+.pv-progress .pv-seek-fill,
+.pv-volume .pv-vol-fill { display: none !important; }
+.pv-progress .pv-seek-fill::before,
+.pv-volume .pv-vol-fill::before { content: none !important; }
+
+/* Бусина вне дорожки: выступает за неё; носитель инсетнут на
+радиус — центр совпадает с колпачком кончика на 0% и 100%. */
+.pv-progress .pv-seek-thumb-carrier {
+  position: absolute;
+  left: calc(var(--pv-track-h) / 2);
+  right: calc(var(--pv-track-h) / 2);
+  top: 50%;
+  height: 0;
+  pointer-events: none;
+  transform: translateX(calc(var(--pv-p, 0) * 100%));
+  will-change: transform;
+}
+.pv-progress .pv-seek-thumb {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px var(--accent-soft), 0 0 12px var(--accent-glow);
+  transition: width var(--motion-fast) var(--ease), height var(--motion-fast) var(--ease);
+}
+.pv-progress .pv-seek-wrap.is-dragging .pv-seek-thumb { width: 20px; height: 20px; }
+
+.pv-progress .pv-seek {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.pv-progress .pv-bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: calc(var(--pv-bubble-x, 0) * 100%);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: var(--radius-m);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text-1);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.pv-progress .pv-times {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--pv-meta-ink, var(--text-2));
+  font-size: var(--fs-s);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-shadow: var(--pv-meta-halo, none);
+}
+.pv-progress .pv-times span { flex: none; }
+
+/* - Громкость - */
+.pv-volume { display: flex; align-items: center; gap: var(--space-2); --pv-sliders-ver: 5; }
+
+.pv-volume .pv-vol-btn {
+  width: var(--tap-s);
+  height: var(--tap-s);
+  color: var(--pv-meta-ink, var(--text-2));
+  filter: drop-shadow(0 1px 2px var(--scrim));
+}
+.pv-volume .pv-vol-btn svg { width: var(--icon-s); height: var(--icon-s); }
+
+/* Mute — семантический красный, не акцент темы. */
+.pv-volume .pv-vol-btn[aria-pressed="true"] { color: var(--danger); }
+
+.pv-volume .pv-vol-wrap {
+  --pv-track-h: 4px;
+  position: relative;
+  flex: 1;
+  height: var(--tap-s);
+  min-width: 0;
+}
+
+/* Та же карта кончика, что у перемотки: --pv-v красит и градиент,
+и позицию колпачка. Mute остужает жар (opacity glow в коже). */
+.pv-volume .pv-vol-wrap .onyx-tip {
+  --tip-h: var(--pv-track-h);
+  --tip-p: var(--pv-v, 0.5);
+  --tip-heat: 1;
+}
+.pv-volume .pv-vol-wrap.is-muted .onyx-tip { --tip-heat: 0.35; }
+
+/* Та же конструкция, что у перемотки: градиентный фон САМОЙ
+дорожки по --pv-v, скругление собственным border-radius. */
+.pv-volume .pv-vol-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--pv-track-h) / 2) !important;
+  height: var(--pv-track-h) !important;
+  transform: none !important;
+  will-change: auto !important;
+  overflow: visible !important;
+  -webkit-clip-path: none !important;
+  clip-path: none !important;
+  border-radius: 999px !important;
+  background: linear-gradient(90deg,
+    var(--accent) calc(var(--pv-v, 0.5) * 100%),
+    var(--track-fill) calc(var(--pv-v, 0.5) * 100%)) !important;
+  box-shadow: 0 1px 3px var(--scrim);
+}
+
+.pv-volume .pv-vol {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.pv-volume .pv-vol-pct {
+  flex: none;
+  min-width: 3.5ch;
+  text-align: right;
+  color: var(--pv-meta-ink, var(--text-2));
+  font-size: var(--fs-s);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-shadow: var(--pv-meta-halo, none);
+}
+
+/* - Тиры - */
+[data-perf="low"] .pv-progress .pv-seek-thumb { box-shadow: none; }
+[data-perf="low"] .pv-progress .pv-times,
+[data-perf="low"] .pv-volume .pv-vol-pct { text-shadow: none; }
+[data-perf="low"] .pv-volume .pv-vol-btn { filter: none; }
+[data-perf="low"] .pv-progress .pv-seek-track,
+[data-perf="low"] .pv-volume .pv-vol-track { box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-progress .pv-seek-thumb { transition: none; }
+}
+
+/* - ПК (≥1024px): дорожки толще, тач-цель больше, кончик длиннее.
+Габариты кончика ставятся НА .onyx-tip (он объявляет их на себе,
+значения на обёртке тенировались бы — та же ловушка, что у --tip-p). - */
+@media (min-width: 1024px) {
+  .pv-progress .pv-seek-wrap { --pv-track-h: 6px; height: var(--tap); }
+  .pv-progress .pv-seek-wrap .onyx-tip { --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
+  .pv-progress .pv-seek-thumb { width: 16px; height: 16px; }
+  .pv-progress .pv-seek-wrap.is-dragging .pv-seek-thumb { width: 22px; height: 22px; }
+  .pv-progress .pv-times { font-size: var(--fs-m); }
+  .pv-volume { gap: var(--space-3); }
+  .pv-volume .pv-vol-wrap { --pv-track-h: 6px; height: var(--tap); }
+  .pv-volume .pv-vol-wrap .onyx-tip { --tip-trail: 68px; --tip-spill: 26px; --tip-halo: 40px; }
+  .pv-volume .pv-vol-pct { font-size: var(--fs-m); }
+}
