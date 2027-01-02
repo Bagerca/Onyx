@@ -3,14 +3,24 @@
   "kind": "shaders",
   "version": 1,
   "order": [
-    "liquid",
-    "ripple",
-    "swirl",
-    "wipe",
     "mosaic",
+    "ripple",
+    "wipe",
     "glitch",
     "embers",
     "blinds",
-    "spiral"
+    "inkBrush",
+    "eqBars",
+    "vinyl",
+    "dither",
+    "crt",
+    "inkBloom",
+    "bassPulse",
+    "waveform",
+    "prism",
+    "mercury",
+    "dust",
+    "halftone",
+    "slitscan"
   ]
 }
